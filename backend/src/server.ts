@@ -1,3 +1,5 @@
+// Must stay first: pins the process timezone to IST before any Date is created.
+import { APP_TIMEZONE } from './core/timezone.js';
 import { config } from './config/index.js';
 import app from './app.js';
 import { connectDatabase, disconnectDatabase } from './core/db/connect.js';
@@ -11,7 +13,7 @@ async function startServer() {
     startJobs();
 
     const server = app.listen(config.port, () => {
-      console.log(`[api] listening on http://localhost:${config.port} (${config.nodeEnv})`);
+      console.log(`[api] listening on http://localhost:${config.port} (${config.nodeEnv}, TZ=${APP_TIMEZONE})`);
       if (config.otp.exposeInResponse) {
         console.log(
           '[auth] DEV MODE: login OTPs are printed here and returned in the API response',

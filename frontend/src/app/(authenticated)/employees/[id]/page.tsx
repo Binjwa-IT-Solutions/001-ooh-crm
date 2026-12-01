@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, use, useEffect, useState, type ReactNode } from 'react';
 
 import { toErrorMessage } from '@/shared/api/errors';
+import { openProtectedFile } from '@/shared/api/open-file';
 import { useAuth } from '@/shared/auth/auth-context';
 import { RequireAuth } from '@/shared/auth/require-auth';
 import { AppShell } from '@/shared/layout/app-shell';
@@ -331,15 +332,14 @@ function EmployeeDetail({ id }: { id: string }) {
                         </div>
                       </div>
                       {doc.fileUrl && (
-                        <a
-                          href={doc.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-[#6E1D1D] hover:underline font-medium"
+                        <button
+                          type="button"
+                          onClick={() => void openProtectedFile(doc.fileUrl!)}
+                          className="inline-flex items-center gap-1 text-xs text-[#6E1D1D] hover:underline font-medium cursor-pointer"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
                           View
-                        </a>
+                        </button>
                       )}
                     </div>
                   ))}

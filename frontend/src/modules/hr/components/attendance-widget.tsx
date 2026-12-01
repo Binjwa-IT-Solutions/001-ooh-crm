@@ -43,42 +43,11 @@ export function AttendanceWidget({
   const [error, setError] = useState<string | null>(null);
   const [workType, setWorkType] = useState<WorkType>('Office');
 
-  // Break Feature State
+  // Break Feature State — breaks live on the server (todayRecord.breaks)
   const [selectedBreakType, setSelectedBreakType] = useState<BreakType>('Lunch');
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [checkoutNote, setCheckoutNote] = useState<string | null>(null);
-
-  const todayStr = new Date().toISOString().split('T')[0];
-  const storageKey = `attendance_breaks_${todayStr}`;
-
-  const [activeBreak, setActiveBreak] = useState<ActiveBreak | null>(() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const saved = localStorage.getItem(storageKey);
-      return saved ? JSON.parse(saved).activeBreak || null : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [pastBreaks, setPastBreaks] = useState<CompletedBreak[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const saved = localStorage.getItem(storageKey);
-      return saved ? JSON.parse(saved).pastBreaks || [] : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Sync to localStorage
-  const saveBreaks = (active: ActiveBreak | null, past: CompletedBreak[]) => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify({ activeBreak: active, pastBreaks: past }));
-    } catch (e) {
-      console.warn('Failed to save breaks in localStorage', e);
-    }
-  };
+  const [breakBusy, setBreakBusy] = useState(false);
 
   const now = new Date();
   const todayRecord = attendance?.find((r) => {
@@ -91,63 +60,63 @@ export function AttendanceWidget({
   const isCheckedIn = !!todayRecord?.checkInTime;
   const isCheckedOut = !!todayRecord?.checkOutTime;
 
+  const serverBreaks = todayRecord?.breaks ?? [];
+  const running = serverBreaks.find((b) => !b.endTime);
+  const activeBreak: ActiveBreak | null = running
+    ? { type: running.type, startTime: new Date(running.startTime).getTime() }
+    : null;
+  const pastBreaks: CompletedBreak[] = serverBreaks
+    .filter((b) => b.endTime)
+    .map((b) => ({
+      type: b.type,
+      startTime: new Date(b.startTime).getTime(),
+      endTime: new Date(b.endTime as string).getTime(),
+      durationMinutes: Number(b.durationMinutes) || 0,
+    }));
+
   // Live timer tick for active break and total hours
+  const hasActiveBreak = !!running;
   useEffect(() => {
-    if (!activeBreak && !isCheckedIn) return;
+    if (!hasActiveBreak && !isCheckedIn) return;
     const interval = setInterval(() => {
       setCurrentTime(Date.now());
     }, 1000);
     return () => clearInterval(interval);
-  }, [activeBreak, isCheckedIn]);
+  }, [hasActiveBreak, isCheckedIn]);
+
+  const runBreakAction = async (fn: () => Promise<unknown>) => {
+    setBreakBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await mutate();
+      onChange?.();
+    } catch (err: any) {
+      setError(err?.message || 'Could not update break. Please try again.');
+    } finally {
+      setBreakBusy(false);
+    }
+  };
 
   // Start a new break
   const handleStartBreak = () => {
     if (!isCheckedIn || isCheckedOut) return;
-    const newBreak: ActiveBreak = {
-      type: selectedBreakType,
-      startTime: Date.now(),
-    };
-    setActiveBreak(newBreak);
     setCheckoutNote(null);
-    saveBreaks(newBreak, pastBreaks);
+    void runBreakAction(() => attendanceApi.startBreak(selectedBreakType));
   };
 
   // End the currently active break
   const handleEndBreak = () => {
     if (!activeBreak) return;
-    const endTime = Date.now();
-    const durationMinutes = (endTime - activeBreak.startTime) / (1000 * 60);
-    const completed: CompletedBreak = {
-      type: activeBreak.type,
-      startTime: activeBreak.startTime,
-      endTime,
-      durationMinutes,
-    };
-    const updatedPast = [...pastBreaks, completed];
-    setPastBreaks(updatedPast);
-    setActiveBreak(null);
-    saveBreaks(null, updatedPast);
+    void runBreakAction(() => attendanceApi.endBreak());
   };
 
   const handleAction = async (action: 'check-in' | 'check-out') => {
     setLoading(true);
     setError(null);
     try {
-      let finalBreaks = [...pastBreaks];
-      // Auto-end active break upon checkout
+      // The server ends a running break automatically on checkout
       if (action === 'check-out' && activeBreak) {
-        const endTime = Date.now();
-        const durationMinutes = (endTime - activeBreak.startTime) / (1000 * 60);
-        const completed: CompletedBreak = {
-          type: activeBreak.type,
-          startTime: activeBreak.startTime,
-          endTime,
-          durationMinutes,
-        };
-        finalBreaks = [...pastBreaks, completed];
-        setPastBreaks(finalBreaks);
-        setActiveBreak(null);
-        saveBreaks(null, finalBreaks);
         setCheckoutNote('Break ended automatically on checkout.');
       }
 
@@ -175,15 +144,7 @@ export function AttendanceWidget({
       if (action === 'check-in') {
         await attendanceApi.checkIn({ gps, workType, deviceInfo: navigator.userAgent });
       } else {
-        await attendanceApi.checkOut({
-          gps,
-          breaks: finalBreaks.map(b => ({
-            type: b.type,
-            startTime: new Date(b.startTime),
-            endTime: new Date(b.endTime),
-            durationMinutes: Number(b.durationMinutes.toFixed(2)),
-          })),
-        });
+        await attendanceApi.checkOut({ gps });
       }
 
       await mutate();
@@ -366,6 +327,7 @@ export function AttendanceWidget({
                 variant="secondary"
                 fullWidth
                 onClick={handleEndBreak}
+                disabled={breakBusy}
                 className="border-amber-400 bg-white text-amber-900 hover:bg-amber-100 hover:text-amber-950 transition-colors h-10 text-xs font-semibold"
               >
                 End Break
@@ -391,6 +353,7 @@ export function AttendanceWidget({
                   type="button"
                   variant="secondary"
                   onClick={handleStartBreak}
+                  disabled={breakBusy}
                   className="border-amber-300 text-amber-900 bg-amber-50 hover:bg-amber-100 hover:border-amber-400 transition-colors text-xs font-medium px-4"
                 >
                   Start Break

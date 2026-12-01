@@ -16,8 +16,8 @@ export async function initializeHRDefaults(): Promise<void> {
         try {
           await ShiftConfig.create({
             department,
-            startTime: '09:30',
-            endTime: '18:30',
+            startTime: '10:00',
+            endTime: '18:00',
             graceMinutes: 15,
             halfDayThresholdHours: 4,
           });

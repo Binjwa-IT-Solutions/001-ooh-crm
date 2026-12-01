@@ -666,7 +666,11 @@ export class LeadsService {
     const prefix = payload.prefix ? `${payload.prefix.trim()} ` : '';
     const contactPerson = payload.prefix && !rawContact.startsWith(prefix) ? `${prefix}${rawContact}` : rawContact;
 
-    const companyName = payload.company || payload.company_name || payload.companyName || emailCompanyName || contactPerson || 'Web Lead';
+    // JustDial's `company` field is the JD listing owner (our own company,
+    // e.g. "Media Octus"), not the customer's company — never use it.
+    const isJustDialPayload = source === 'JustDial' || Boolean(payload.leadid || payload.parentid);
+    const payloadCompany = isJustDialPayload ? undefined : payload.company;
+    const companyName = payloadCompany || payload.company_name || payload.companyName || emailCompanyName || contactPerson || 'Web Lead';
     const email = payload.email ? String(payload.email).trim().toLowerCase() : (emailAddress || undefined);
     const city = payload.city || payload.Area || payload.area || payload.brancharea || emailCity || undefined;
 

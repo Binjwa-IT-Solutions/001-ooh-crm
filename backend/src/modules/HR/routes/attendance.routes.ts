@@ -10,6 +10,8 @@ attendanceRoutes.use(requireAuth);
 
 attendanceRoutes.post('/check-in', requirePermission('attendance.self'), controller.checkIn);
 attendanceRoutes.post('/check-out', requirePermission('attendance.self'), controller.checkOut);
+attendanceRoutes.post('/break/start', requirePermission('attendance.self'), controller.startBreak);
+attendanceRoutes.post('/break/end', requirePermission('attendance.self'), controller.endBreak);
 attendanceRoutes.get('/me', requirePermission('attendance.self'), controller.getMine);
 attendanceRoutes.get('/me/summary', requirePermission('attendance.self'), controller.getMineSummary);
 attendanceRoutes.get('/team', requirePermission('attendance.view_team'), controller.getTeam);
@@ -18,3 +20,5 @@ attendanceRoutes.get('/team', requirePermission('attendance.view_team'), control
 attendanceRoutes.post('/employees/:employeeId/check-in', requirePermission('attendance.view_team'), controller.hrCheckIn);
 attendanceRoutes.post('/employees/:employeeId/check-out', requirePermission('attendance.view_team'), controller.hrCheckOut);
 attendanceRoutes.post('/employees/:employeeId/resume', requirePermission('attendance.view_team'), controller.hrResume);
+attendanceRoutes.patch('/employees/:employeeId/check-in-time', requirePermission('attendance.view_team'), controller.hrEditCheckInTime);
+attendanceRoutes.patch('/employees/:employeeId/check-out-time', requirePermission('attendance.view_team'), controller.hrEditCheckOutTime);

@@ -16,34 +16,56 @@ function startOfDay(d: Date): Date {
   return copy;
 }
 
+/** Office timing when a department has no saved shift config. */
+export const DEFAULT_SHIFT = { startTime: '10:00', endTime: '18:00', graceMinutes: 15, halfDayThresholdHours: 4 };
+
+/** Net working hours (breaks deducted) after which overtime starts. */
+export const REQUIRED_HOURS = 8;
+
 /** Shift snapshot for a department and whether `checkInAt` is past the grace period. */
 async function resolveShift(department: string | null | undefined, checkInAt: Date) {
   const shiftConfig = department ? await ShiftConfig.findOne({ department }) : null;
 
-  let isLate = false;
-  if (shiftConfig) {
-    const [startHour, startMin] = shiftConfig.startTime.split(':').map(Number);
-    const expectedStart = new Date(checkInAt);
-    expectedStart.setHours(startHour, startMin, 0, 0);
-    const graceEnd = new Date(expectedStart.getTime() + shiftConfig.graceMinutes * 60000);
-    isLate = checkInAt > graceEnd;
-  }
+  const startTime = shiftConfig?.startTime || DEFAULT_SHIFT.startTime;
+  const graceMinutes = shiftConfig?.graceMinutes ?? DEFAULT_SHIFT.graceMinutes;
+  const [startHour, startMin] = startTime.split(':').map(Number);
+  const expectedStart = new Date(checkInAt);
+  expectedStart.setHours(startHour, startMin, 0, 0);
+  const graceEnd = new Date(expectedStart.getTime() + graceMinutes * 60000);
+  const isLate = checkInAt > graceEnd;
 
   return {
     isLate,
     halfDayThresholdHours: shiftConfig?.halfDayThresholdHours ?? 4,
     shiftSnapshot: {
       name: department ? `${department} Shift` : 'General Shift',
-      startTime: shiftConfig?.startTime || '09:30',
-      endTime: shiftConfig?.endTime || '18:30',
-      requiredHours: 8,
+      startTime,
+      endTime: shiftConfig?.endTime || DEFAULT_SHIFT.endTime,
+      requiredHours: REQUIRED_HOURS,
     },
   };
 }
 
-/** Fills totalHours / actualHours / overtime / half-day from check-in, check-out and breaks. */
-function applyCheckOutTotals(record: IAttendance, halfDayThresholdHours: number): void {
+/** Ends a break that is still running at `at` (used on check-out). */
+function closeOpenBreak(record: IAttendance, at: Date): void {
+  let changed = false;
+  for (const b of record.breaks || []) {
+    if (!b.endTime) {
+      b.endTime = at;
+      b.durationMinutes = Number(Math.max(0, (at.getTime() - new Date(b.startTime).getTime()) / 60000).toFixed(2));
+      changed = true;
+    }
+  }
+  if (changed) record.markModified('breaks');
+}
+
+/**
+ * Fills totalHours / actualHours / overtime / half-day from check-in, check-out and breaks.
+ * Overtime = net hours (breaks deducted) above REQUIRED_HOURS (8).
+ */
+export function applyCheckOutTotals(record: IAttendance, halfDayThresholdHours: number): void {
   if (!record.checkInTime || !record.checkOutTime) return;
+  closeOpenBreak(record, record.checkOutTime);
 
   const totalBreakMinutes = (record.breaks || []).reduce(
     (acc, b) => acc + (Number(b.durationMinutes) || 0),
@@ -58,7 +80,6 @@ function applyCheckOutTotals(record: IAttendance, halfDayThresholdHours: number)
   record.actualHours = Math.max(0, Number((record.totalHours - record.totalBreakMinutes / 60).toFixed(2)));
 
   // Overtime over a standard 8-hour day
-  const REQUIRED_HOURS = 8.0;
   record.overtimeHours = Math.max(0, Number((record.actualHours - REQUIRED_HOURS).toFixed(2)));
 
   if (record.actualHours < halfDayThresholdHours) {
@@ -160,8 +181,9 @@ export async function checkOut(
   record.checkOutTime = new Date();
   if (data.gps) record.checkOutGps = data.gps;
 
-  // Record breaks if provided
-  if (data.breaks && Array.isArray(data.breaks) && data.breaks.length > 0) {
+  // Breaks are recorded live on the server (startBreak / endBreak). Only fall
+  // back to the client's list when the server has none (older app versions).
+  if (!(record.breaks?.length) && data.breaks && Array.isArray(data.breaks) && data.breaks.length > 0) {
     record.breaks = data.breaks as any;
   }
 
@@ -171,6 +193,41 @@ export async function checkOut(
   record.updatedBy = employeeId as any;
   await record.save();
 
+  return record;
+}
+
+// ---------------------------------------------------------------------------
+// Live breaks — saved on the server the moment they start / end, so HR can see
+// who is on break right now and nothing is lost if the browser changes.
+// ---------------------------------------------------------------------------
+
+async function loadMyOpenDay(ctx: RequestContext) {
+  const employee = await employeeService.getMine(ctx);
+  const record = await Attendance.findOne({ employeeId: employee.id, date: startOfDay(new Date()), deletedAt: null });
+  if (!record?.checkInTime) throw new ValidationError('Please check in first.');
+  if (record.checkOutTime) throw new ValidationError('You have already checked out today.');
+  return record;
+}
+
+export async function startBreak(data: { type?: 'Lunch' | 'Tea' | 'Other' }, ctx: RequestContext) {
+  const record = await loadMyOpenDay(ctx);
+  if ((record.breaks || []).some((b) => !b.endTime)) {
+    throw new ConflictError('A break is already running. End it first.');
+  }
+  record.breaks = [...(record.breaks || []), { type: data.type || 'Lunch', startTime: new Date(), durationMinutes: 0 } as any];
+  await record.save();
+  return record;
+}
+
+export async function endBreak(ctx: RequestContext) {
+  const record = await loadMyOpenDay(ctx);
+  const running = (record.breaks || []).find((b) => !b.endTime);
+  if (!running) throw new ValidationError('No break is running.');
+  closeOpenBreak(record, new Date());
+  record.totalBreakMinutes = Number(
+    (record.breaks || []).reduce((acc, b) => acc + (Number(b.durationMinutes) || 0), 0).toFixed(2),
+  );
+  await record.save();
   return record;
 }
 
@@ -239,8 +296,6 @@ export async function getMyAttendanceSummary(ctx: RequestContext, month: number,
     date: { $gte: start, $lte: end },
     deletedAt: null,
   }).sort({ date: 1 });
-
-  const REQUIRED_HOURS = 8.0;
 
   let presentCount = 0;
   let leaveHalfCount = 0;
@@ -443,6 +498,98 @@ export async function hrCheckOut(employeeId: string, input: HrPunchInput, ctx: R
   if (actor) record.updatedBy = actor;
   await record.save();
   await notifyEmployeeOfCorrection(employee, `checked you out for today at ${clock(at)}`, ctx, input.reason);
+  return record.populate('employeeId', 'fullName name department employeeCode workEmail email');
+}
+
+/**
+ * Change today's check-out time for someone already checked out (wrong punch,
+ * forgot to check out and was auto-closed, etc.). Breaks after the new time are
+ * dropped / cut short; hours, overtime, Half-Day and Late / Present are recalculated.
+ */
+export async function hrEditCheckOutTime(employeeId: string, input: HrPunchInput, ctx: RequestContext) {
+  if (!input.time) throw new ValidationError('New check-out time is required.');
+  const { employee, today, record } = await loadForHrCorrection(employeeId, ctx);
+  const at = resolvePunchTime(input.time, today);
+
+  if (!record?.checkInTime) {
+    throw new ValidationError(`${employee.fullName} hasn't checked in today.`);
+  }
+  if (!record.checkOutTime) {
+    throw new ValidationError(`${employee.fullName} hasn't checked out yet. Use Check out instead.`);
+  }
+  if (at <= record.checkInTime) {
+    throw new ValidationError('Check-out time must be after the check-in time.');
+  }
+
+  const oldTime = record.checkOutTime;
+
+  // Keep only the part of each break that falls before the new check-out
+  record.breaks = (record.breaks || [])
+    .filter((b) => new Date(b.startTime) < at)
+    .map((b) => {
+      const end = b.endTime && new Date(b.endTime) <= at ? new Date(b.endTime) : at;
+      return {
+        type: b.type,
+        startTime: b.startTime,
+        endTime: end,
+        durationMinutes: Number(Math.max(0, (end.getTime() - new Date(b.startTime).getTime()) / 60000).toFixed(2)),
+      } as any;
+    });
+  record.markModified('breaks');
+
+  const { isLate, halfDayThresholdHours } = await resolveShift(employee.department, record.checkInTime);
+  record.checkOutTime = at;
+  record.autoClosed = false;
+  record.status = isLate ? 'Late' : 'Present'; // Half-Day is re-applied below if hours are short
+  applyCheckOutTotals(record, halfDayThresholdHours);
+  appendNote(record, `Check-out time changed from ${clock(oldTime)} to ${clock(at)}`, ctx, input.reason);
+
+  const actor = await actorEmployeeId(ctx);
+  if (actor) record.updatedBy = actor;
+  await record.save();
+  await notifyEmployeeOfCorrection(
+    employee,
+    `changed your check-out time today from ${clock(oldTime)} to ${clock(at)}`,
+    ctx,
+    input.reason,
+  );
+  return record.populate('employeeId', 'fullName name department employeeCode workEmail email');
+}
+
+/**
+ * Change today's check-in time for someone already checked in (e.g. device
+ * failed and they punched late). Late / Present and, if already checked out,
+ * hours and half-day are recalculated from the new time.
+ */
+export async function hrEditCheckInTime(employeeId: string, input: HrPunchInput, ctx: RequestContext) {
+  if (!input.time) throw new ValidationError('New check-in time is required.');
+  const { employee, today, record } = await loadForHrCorrection(employeeId, ctx);
+  const at = resolvePunchTime(input.time, today);
+
+  if (!record?.checkInTime) {
+    throw new ValidationError(`${employee.fullName} hasn't checked in today. Use Check in instead.`);
+  }
+  if (record.checkOutTime && at >= record.checkOutTime) {
+    throw new ValidationError('Check-in time must be before the check-out time.');
+  }
+
+  const oldTime = record.checkInTime;
+  const { isLate, halfDayThresholdHours } = await resolveShift(employee.department, at);
+
+  record.checkInTime = at;
+  record.status = isLate ? 'Late' : 'Present';
+  if (record.checkOutTime) applyCheckOutTotals(record, halfDayThresholdHours);
+  appendNote(record, `Check-in time changed from ${clock(oldTime)} to ${clock(at)}`, ctx, input.reason);
+
+  const actor = await actorEmployeeId(ctx);
+  if (actor) record.updatedBy = actor;
+  await record.save();
+  await notifyEmployeeOfCorrection(
+    employee,
+    `changed your check-in time today from ${clock(oldTime)} to ${clock(at)}`,
+    ctx,
+    input.reason,
+  );
   return record.populate('employeeId', 'fullName name department employeeCode workEmail email');
 }
 

@@ -27,17 +27,23 @@ type CreateCampaignInput = {
   name: string;
   leadId: string;
   quotationId?: string;
+  quotationNo?: string;
+  quotationName?: string;
+  piNo?: string;
+  state?: string;
   city: string;
   startDate: Date;
   endDate: Date;
-  siteIds: string[];
+  siteIds?: string[];
   contractedValue: number;
+  status?: CampaignStatus;
   assignedManager?: string;
 };
 
 type CampaignFilters = {
   status?: CampaignStatus;
   leadId?: string;
+  state?: string;
   city?: string;
   manager?: string;
   startDate?: Date;
@@ -47,6 +53,14 @@ type CampaignFilters = {
   agentId?: string;
   tab?: "all" | "live" | "closed" | "renewals";
 };
+
+const CLOSED_STATUSES = [
+  CampaignStatus.COMPLETED,
+  CampaignStatus.COMPLETE,
+  CampaignStatus.CANCELLED,
+  CampaignStatus.CAMPAIGN_END,
+  CampaignStatus.REJECTED,
+];
 
 /* -------------------------------------------------------------------------- */
 /* Status Transitions                                                         */
@@ -373,10 +387,21 @@ export async function createCampaign(
 
       /* -------------------------- Validate Sites ------------------------- */
 
-      await validateSitesExist(
-        input.siteIds,
-        session ?? undefined,
-      );
+      // Sites are optional. If none are passed but a quotation is
+      // linked, fall back to the quotation's sites.
+      let siteIds = input.siteIds ?? [];
+      if (siteIds.length === 0 && quotation?.sites?.length) {
+        siteIds = quotation.sites
+          .map((s: any) => String(s.siteId))
+          .filter((id: string) => Types.ObjectId.isValid(id));
+      }
+
+      if (siteIds.length > 0) {
+        await validateSitesExist(
+          siteIds,
+          session ?? undefined,
+        );
+      }
 
       /* --------------------------- Validate Lead ------------------------ */
 
@@ -432,6 +457,18 @@ export async function createCampaign(
           quotationId:
             quotation?._id,
 
+          quotationNo:
+            input.quotationNo || quotation?.quoteNumber || "",
+
+          quotationName:
+            input.quotationName || "",
+
+          piNo:
+            input.piNo || "",
+
+          state:
+            input.state || "",
+
           city: input.city,
 
           startDate:
@@ -441,7 +478,7 @@ export async function createCampaign(
             input.endDate,
 
           siteIds:
-            input.siteIds.map(
+            siteIds.map(
               (id) =>
                 new Types.ObjectId(id),
             ),
@@ -450,7 +487,7 @@ export async function createCampaign(
             input.contractedValue,
 
           status:
-            CampaignStatus.DRAFT,
+            input.status || CampaignStatus.IN_PROGRESS_UI,
 
           assignedManager,
         });
@@ -712,20 +749,33 @@ export async function listCampaigns(
 
   /* --------------------------- Tab Filters (Live / Closed / Renewals) -------- */
   if (filters.tab === "live") {
-    query.status = CampaignStatus.IN_PROGRESS;
+    query.status = {
+      $in: [
+        CampaignStatus.IN_PROGRESS,
+        CampaignStatus.IN_PROGRESS_UI,
+        CampaignStatus.CAMPAIGN_LIVE,
+      ],
+    };
   } else if (filters.tab === "closed") {
     query.status = {
-      $in: [CampaignStatus.COMPLETED, CampaignStatus.CANCELLED],
+      $in: CLOSED_STATUSES,
     };
   } else if (filters.tab === "renewals") {
     const now = new Date();
     const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
     query.status = {
-      $nin: [CampaignStatus.COMPLETED, CampaignStatus.CANCELLED],
+      $nin: CLOSED_STATUSES,
     };
     query.endDate = { $gte: now, $lte: in7Days };
   } else if (filters.status) {
     query.status = filters.status;
+  }
+
+  if (filters.state?.trim()) {
+    query.state = new RegExp(
+      filters.state.trim(),
+      "i",
+    );
   }
 
   if (filters.city?.trim()) {
@@ -799,6 +849,10 @@ export async function listCampaigns(
       { name: searchRegex },
       { campaignCode: searchRegex },
       { city: searchRegex },
+      { state: searchRegex },
+      { quotationNo: searchRegex },
+      { quotationName: searchRegex },
+      { piNo: searchRegex },
     ];
 
     if (leadIds.length > 0) {
@@ -944,10 +998,23 @@ export async function updateCampaign(
     campaign.leadId = new Types.ObjectId(input.leadId);
   }
   if (input.city !== undefined) campaign.city = input.city;
+  if (input.state !== undefined) campaign.state = input.state;
+  if (input.quotationNo !== undefined) campaign.quotationNo = input.quotationNo;
+  if (input.quotationName !== undefined) campaign.quotationName = input.quotationName;
+  if (input.piNo !== undefined) campaign.piNo = input.piNo;
+  if (input.status !== undefined) campaign.status = input.status;
+  if (input.quotationId !== undefined) {
+    campaign.quotationId =
+      input.quotationId && Types.ObjectId.isValid(input.quotationId)
+        ? new Types.ObjectId(input.quotationId)
+        : undefined;
+  }
   if (input.startDate !== undefined) campaign.startDate = input.startDate;
   if (input.endDate !== undefined) campaign.endDate = input.endDate;
   if (input.siteIds !== undefined) {
-    await validateSitesExist(input.siteIds);
+    if (input.siteIds.length > 0) {
+      await validateSitesExist(input.siteIds);
+    }
     campaign.siteIds = input.siteIds.map((sid) => new Types.ObjectId(sid));
   }
   if (input.contractedValue !== undefined) campaign.contractedValue = input.contractedValue;
