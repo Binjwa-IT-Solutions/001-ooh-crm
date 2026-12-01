@@ -74,7 +74,6 @@ export function useCampaigns(
       ) => {
         try {
           setCreating(true);
-          setError(null);
 
           const response =
             await createCampaign(
@@ -90,13 +89,8 @@ export function useCampaigns(
 
           return response.data;
         } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Failed to create campaign";
-
-          setError(message);
-
+          // Callers (form / page) surface this error themselves;
+          // do not overwrite the list-fetch error banner.
           throw error;
         } finally {
           setCreating(false);
@@ -113,7 +107,6 @@ export function useCampaigns(
       ) => {
         try {
           setCreating(true);
-          setError(null);
 
           const response =
             await updateCampaign(
@@ -130,13 +123,8 @@ export function useCampaigns(
 
           return response.data;
         } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Failed to update campaign";
-
-          setError(message);
-
+          // Callers (form / page) surface this error themselves;
+          // do not overwrite the list-fetch error banner.
           throw error;
         } finally {
           setCreating(false);
@@ -157,8 +145,6 @@ export function useCampaigns(
             true,
           );
 
-          setError(null);
-
           const response =
             await updateCampaignStatus(
               id,
@@ -178,13 +164,8 @@ export function useCampaigns(
 
           return response.data;
         } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Failed to update campaign status";
-
-          setError(message);
-
+          // Callers (form / page) surface this error themselves;
+          // do not overwrite the list-fetch error banner.
           throw error;
         } finally {
           setUpdatingStatus(

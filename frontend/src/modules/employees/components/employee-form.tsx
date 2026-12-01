@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FileText, Trash2, Upload, ExternalLink } from 'lucide-react';
 
 import { ApiError, toErrorMessage } from '@/shared/api/errors';
+import { openProtectedFile } from '@/shared/api/open-file';
 import { useAuth } from '@/shared/auth/auth-context';
 import { Alert, Button, Card, Field, SelectField, TextAreaField, DatePicker } from '@/shared/ui';
 
@@ -513,15 +514,14 @@ export function EmployeeForm({
                       <td className="px-4 py-2.5 text-right">
                         <div className="flex items-center justify-end gap-2">
                           {doc.fileUrl && (
-                            <a
-                              href={doc.fileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[#6E1D1D] hover:underline font-medium"
+                            <button
+                              type="button"
+                              onClick={() => void openProtectedFile(doc.fileUrl!)}
+                              className="inline-flex items-center gap-1 text-[#6E1D1D] hover:underline font-medium cursor-pointer"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
                               View
-                            </a>
+                            </button>
                           )}
                           <button
                             type="button"

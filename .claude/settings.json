@@ -2,7 +2,11 @@
   "permissions": {
     "allow": [
       "PowerShell(npx tsx scratch/trusted-devices.ts)",
-      "PowerShell(npx tsx scratch/recent-logins.ts)"
+      "PowerShell(npx tsx scratch/recent-logins.ts)",
+      "Bash(python -)",
+      "Bash(npm test *)",
+      "Bash(cd \"c:/Users/Tarun/Documents/binjwa/001/code/backend/src\" && grep -n \"function applyCheckOutTotals\" -A30 modules/HR/services/attendance.service.ts; sed -n 40,60p modules/HR/services/attendance.service.ts; sed -n 1,30p server.ts; grep -rn \"HrCorrectionPanel\" ../../frontend/src | head)",
+      "Read(//c/Users/Tarun/Documents/binjwa/frontend/**)"
     ]
   }
 }

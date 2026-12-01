@@ -25,6 +25,10 @@ export const attendanceApi = {
     const res = await api.post<Attendance>('/api/attendance/check-out', data);
     return res;
   },
+  /** Breaks are saved on the server live, so HR can see who is on break. */
+  startBreak: (type: 'Lunch' | 'Tea' | 'Other') =>
+    api.post<Attendance>('/api/attendance/break/start', { type }),
+  endBreak: () => api.post<Attendance>('/api/attendance/break/end', {}),
 
   getMyAttendance: async (params?: Record<string, string | number | boolean>) => {
     const qs = params ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : '';
@@ -39,14 +43,20 @@ export const attendanceApi = {
     return res;
   },
   /** HR / admin: punch in for someone whose device isn't working. */
-  hrCheckIn: (employeeId: string, data: { time?: string; reason?: string } = {}) =>
+  hrCheckIn: (employeeId: string, data: { date?: string; time?: string; reason?: string } = {}) =>
     api.post<Attendance>(`/api/attendance/employees/${employeeId}/check-in`, data),
-  /** HR / admin: punch out for someone. */
-  hrCheckOut: (employeeId: string, data: { time?: string; reason?: string } = {}) =>
+  /** HR / admin: punch out for someone — or change the check-out time if already out. */
+  hrCheckOut: (employeeId: string, data: { date?: string; time?: string; reason?: string } = {}) =>
     api.post<Attendance>(`/api/attendance/employees/${employeeId}/check-out`, data),
   /** HR / admin: undo a mistaken check-out — the person is still working. */
-  hrResume: (employeeId: string, data: { reason?: string } = {}) =>
+  hrResume: (employeeId: string, data: { date?: string; reason?: string } = {}) =>
     api.post<Attendance>(`/api/attendance/employees/${employeeId}/resume`, data),
+  /** HR / admin: change today's check-in time (Late / Present is recalculated). */
+  hrEditCheckInTime: (employeeId: string, data: { time: string; reason?: string }) =>
+    api.patch<Attendance>(`/api/attendance/employees/${employeeId}/check-in-time`, data),
+  /** HR / admin: change today's check-out time (hours, overtime, half-day recalculated). */
+  hrEditCheckOutTime: (employeeId: string, data: { time: string; reason?: string }) =>
+    api.patch<Attendance>(`/api/attendance/employees/${employeeId}/check-out-time`, data),
   getTeamAttendance: async (params?: Record<string, string | number | boolean>) => {
     const qs = params ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : '';
     const res = await api.get<Attendance[]>(`/api/attendance/team${qs ? `?${qs}` : ''}`, { skipAuth: false });

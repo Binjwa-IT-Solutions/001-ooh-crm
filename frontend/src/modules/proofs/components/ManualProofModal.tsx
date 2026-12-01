@@ -234,6 +234,10 @@ export default function ManualProofModal({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile) {
+      if (selectedFile.size > 15 * 1024 * 1024) {
+        setError("Image is too large. Maximum size is 15 MB.");
+        return;
+      }
       setFile(selectedFile);
       setPreviewUrl(URL.createObjectURL(selectedFile));
       setError("");

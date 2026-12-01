@@ -1,6 +1,8 @@
 import { Router } from "express";
 import multer from "multer";
 
+import { config } from "../../config/index.js";
+
 import * as proofController from "./proof.controller.js";
 import { requireAuth } from "../../core/auth/auth-middleware.js";
 import { requirePermission } from "../../core/rbac/index.js";
@@ -18,7 +20,9 @@ const upload = multer({
   storage: multer.memoryStorage(),
 
   limits: {
-    fileSize: 5 * 1024 * 1024,
+    // Phone / GPS-camera photos are often larger than 5 MB.
+    // Controlled by MAX_UPLOAD_MB in .env (default 15).
+    fileSize: config.storage.maxUploadBytes,
   },
 });
 

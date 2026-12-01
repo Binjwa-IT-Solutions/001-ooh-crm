@@ -1,7 +1,7 @@
 // src/modules/attendance/attendance.controller.ts
 import { Request, Response, NextFunction } from 'express';
 import * as service from '../services/attendance.service.js';
-import { checkInSchema, checkOutSchema, hrPunchSchema } from '../validators/attendance.validator.js';
+import { checkInSchema, checkOutSchema, hrPunchSchema, startBreakSchema } from '../validators/attendance.validator.js';
 
 export async function checkIn(req: Request, res: Response, next: NextFunction) {
   try {
@@ -71,3 +71,22 @@ function hrAction(
 export const hrCheckIn = hrAction(service.hrCheckIn);
 export const hrCheckOut = hrAction(service.hrCheckOut);
 export const hrResume = hrAction(service.hrResume);
+export const hrEditCheckInTime = hrAction(service.hrEditCheckInTime);
+export const hrEditCheckOutTime = hrAction(service.hrEditCheckOutTime);
+
+export async function startBreak(req: Request, res: Response, next: NextFunction) {
+  try {
+    const parsed = startBreakSchema.parse(req.body ?? {});
+    res.status(200).json(await service.startBreak(parsed, req.ctx!));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function endBreak(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await service.endBreak(req.ctx!));
+  } catch (err) {
+    next(err);
+  }
+}

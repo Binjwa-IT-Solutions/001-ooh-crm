@@ -20,6 +20,7 @@ import { Card, Spinner, DatePicker, Dropdown, Alert, cx } from '@/shared/ui';
 import { useAuth } from '@/shared/auth/auth-context';
 import { attendanceApi } from '@/modules/hr/api';
 import { LateCalendarModal } from './late-calendar-modal';
+import { AttendanceBreakdown, computeBreakdown, fmtMins } from './attendance-breakdown';
 import { useTeamAttendance } from '@/modules/hr/hooks/use-attendance';
 import { useEmployeeList } from '@/modules/employees/hooks/use-employees';
 import { DEPARTMENTS } from '@/modules/employees/types';
@@ -220,11 +221,18 @@ export function TeamAttendanceView() {
         hoursWorked: r.actualHours ?? r.totalHours ?? 0,
         overtimeHours: r.overtimeHours,
         totalBreakMinutes: r.totalBreakMinutes,
+        totalHours: r.totalHours,
+        actualHours: r.actualHours,
+        requiredHours: r.shiftDetails?.requiredHours,
+        breaks: r.breaks || [],
         workType: r.workType || 'Office',
         notes: r.deviceInfo,
         reviewNotes: r.reviewNotes,
       };
       row.lateMinutes = row.status === 'Late' ? getLateMinutes(row) : null;
+      // Live-aware numbers: net worked, break minutes, overtime, on-break-now
+      row.breakdown = computeBreakdown(row);
+      if (row.breakdown) row.hoursWorked = row.breakdown.netMinutes / 60;
       return row;
     };
 
@@ -862,6 +870,8 @@ export function TeamAttendanceView() {
                   </th>
                   <th className="px-5 py-3">Left</th>
                   <th className="px-5 py-3">Worked</th>
+                  <th className="px-5 py-3">Break</th>
+                  <th className="px-5 py-3">Overtime</th>
                   <th className="px-5 py-3 cursor-pointer hover:text-slate-900" onClick={() => toggleSort('status')}>
                     Status{sortArrow('status')}
                   </th>
@@ -914,6 +924,11 @@ export function TeamAttendanceView() {
                       <td className="px-5 py-3">
                         {record.checkOutTime ? (
                           <span className="font-medium text-slate-800">{formatTime(record.checkOutTime)}</span>
+                        ) : record.breakdown?.onBreak ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            On {record.breakdown.onBreak.type} break · {fmtMins(record.breakdown.onBreak.minutes)}
+                          </span>
                         ) : working ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -926,6 +941,25 @@ export function TeamAttendanceView() {
 
                       <td className="px-5 py-3 font-semibold text-slate-800">
                         {record.hoursWorked ? formatHoursToHM(record.hoursWorked) : <span className="text-slate-400 font-normal">—</span>}
+                      </td>
+
+                      <td className="px-5 py-3 text-slate-700">
+                        {record.breakdown && record.breakdown.breaks.length > 0 ? (
+                          <span title={`${record.breakdown.breaks.length} break(s)`}>
+                            {fmtMins(record.breakdown.breakMinutes)}
+                            <span className="text-[11px] text-slate-400"> · {record.breakdown.breaks.length}x</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-5 py-3">
+                        {record.breakdown && record.breakdown.overtimeMinutes > 0 ? (
+                          <span className="font-semibold text-emerald-700">+{fmtMins(record.breakdown.overtimeMinutes)}</span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
 
                       <td className="px-5 py-3">
@@ -948,7 +982,7 @@ export function TeamAttendanceView() {
 
                 {paginatedRecords.length === 0 && (
                   <tr>
-                    <td colSpan={isSingle ? 6 : 7} className="px-6 py-12 text-center text-slate-400">
+                    <td colSpan={isSingle ? 8 : 9} className="px-6 py-12 text-center text-slate-400">
                       Nobody matches these filters.
                     </td>
                   </tr>
@@ -1002,7 +1036,7 @@ export function TeamAttendanceView() {
           onClick={() => setDetailModalItem(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between p-4 border-b border-slate-100 bg-slate-50">
@@ -1048,17 +1082,11 @@ export function TeamAttendanceView() {
                 })}
               </div>
 
+              {detailModalItem.checkInTime && <AttendanceBreakdown record={detailModalItem} />}
+
               <dl className="space-y-2">
                 {[
-                  [
-                    'Shift',
-                    detailModalItem.shiftStart
-                      ? `${detailModalItem.shift} (${detailModalItem.shiftStart}–${detailModalItem.shiftEnd || '?'})`
-                      : detailModalItem.shift,
-                  ],
-                  ['Worked', detailModalItem.hoursWorked ? formatHoursToHM(detailModalItem.hoursWorked) : '—'],
-                  ['Overtime', detailModalItem.overtimeHours > 0 ? `+${formatHoursToHM(detailModalItem.overtimeHours)}` : 'None'],
-                  ['Breaks', detailModalItem.totalBreakMinutes ? formatMinutes(Math.round(detailModalItem.totalBreakMinutes)) : 'None'],
+                  ['Shift name', detailModalItem.shift],
                   ['Work type', detailModalItem.workType],
                   ['Device', detailModalItem.notes || '—'],
                 ].map(([label, value]) => (
@@ -1252,6 +1280,9 @@ function HrCorrectionPanel({ record, onDone }: { record: any; onDone: (message: 
   };
 
   return (
+    <>
+    {record.checkInTime && <EditPunchTimePanel side="in" record={record} employeeId={employeeId} first={first} onDone={onDone} />}
+    {record.checkOutTime && <EditPunchTimePanel side="out" record={record} employeeId={employeeId} first={first} onDone={onDone} />}
     <div className="mx-5 mb-4 p-4 rounded-xl border border-[#6E1D1D]/20 bg-[#FFF8F8] space-y-3 text-xs">
       <div>
         <p className="font-bold text-slate-800 text-sm">{copy.title(first)}</p>
@@ -1291,6 +1322,117 @@ function HrCorrectionPanel({ record, onDone }: { record: any; onDone: (message: 
         disabled={busy || (needsTime && !time)}
         onClick={submit}
         className="w-full h-9 rounded-lg bg-[#6E1D1D] hover:bg-[#5a1717] text-white font-semibold disabled:opacity-50 cursor-pointer"
+      >
+        {busy ? 'Saving…' : copy.button}
+      </button>
+    </div>
+    </>
+  );
+}
+
+function hhmmOf(value: string | Date): string {
+  const d = new Date(value);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+const PUNCH_EDIT_COPY = {
+  in: {
+    title: 'Edit check-in time',
+    hint: (first: string, current: string) =>
+      `${first} checked in at ${current}. Late / Present will be recalculated from the new time.`,
+    placeholder: 'e.g. Device failed, was in office at 10:00',
+    button: 'Save new check-in time',
+    done: (first: string, time: string) => `${first}'s check-in time was changed to ${time}.`,
+  },
+  out: {
+    title: 'Edit check-out time',
+    hint: (first: string, current: string) =>
+      `${first} checked out at ${current}. Hours, overtime and Half-Day will be recalculated; breaks after the new time are cut.`,
+    placeholder: 'e.g. Forgot to check out, left at 7:30 PM',
+    button: 'Save new check-out time',
+    done: (first: string, time: string) => `${first}'s check-out time was changed to ${time}.`,
+  },
+} as const;
+
+/** HR: change today's check-in or check-out time. Backend recalculates status, hours and overtime. */
+function EditPunchTimePanel({
+  side,
+  record,
+  employeeId,
+  first,
+  onDone,
+}: {
+  side: 'in' | 'out';
+  record: any;
+  employeeId: string;
+  first: string;
+  onDone: (message: string) => void | Promise<void>;
+}) {
+  const copy = PUNCH_EDIT_COPY[side];
+  const current = hhmmOf(side === 'in' ? record.checkInTime : record.checkOutTime);
+  const [time, setTime] = useState(current);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // check-in must stay before check-out; check-out after check-in and not in the future
+  const min = side === 'out' ? hhmmOf(record.checkInTime) : undefined;
+  const max = side === 'in' && record.checkOutTime ? hhmmOf(record.checkOutTime) : nowHHMM();
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const payload = { time: todayAt(time), reason: reason.trim() || undefined };
+      if (side === 'in') await attendanceApi.hrEditCheckInTime(employeeId, payload);
+      else await attendanceApi.hrEditCheckOutTime(employeeId, payload);
+      await onDone(copy.done(first, time));
+    } catch (err: any) {
+      setError(err?.message || 'Something went wrong. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-5 mb-3 p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs">
+      <div>
+        <p className="font-bold text-slate-800 text-sm">{copy.title}</p>
+        <p className="text-slate-500 mt-0.5">{copy.hint(first, current)}</p>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">New time</span>
+          <input
+            type="time"
+            value={time}
+            min={min}
+            max={max}
+            onChange={(e) => setTime(e.target.value)}
+            className="h-9 px-2 rounded-lg border border-slate-200 bg-white text-xs"
+          />
+        </label>
+        <label className="flex flex-col gap-1 flex-1 min-w-[160px]">
+          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Reason (optional)</span>
+          <input
+            type="text"
+            value={reason}
+            maxLength={300}
+            placeholder={copy.placeholder}
+            onChange={(e) => setReason(e.target.value)}
+            className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
+          />
+        </label>
+      </div>
+
+      {error && <p className="text-rose-700 font-medium">{error}</p>}
+
+      <button
+        type="button"
+        disabled={busy || !time || time === current}
+        onClick={submit}
+        className="w-full h-9 rounded-lg border border-[#6E1D1D] text-[#6E1D1D] hover:bg-[#FFF8F8] font-semibold disabled:opacity-50 cursor-pointer"
       >
         {busy ? 'Saving…' : copy.button}
       </button>

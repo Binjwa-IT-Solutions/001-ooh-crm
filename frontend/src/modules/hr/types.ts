@@ -21,7 +21,8 @@ export interface IGps {
 export interface BreakRecord {
   type: 'Lunch' | 'Tea' | 'Other';
   startTime: string | number | Date;
-  endTime: string | number | Date;
+  /** Empty while the break is still running. */
+  endTime?: string | number | Date | null;
   durationMinutes: number;
 }
 

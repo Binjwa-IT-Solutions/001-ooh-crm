@@ -75,6 +75,8 @@ export async function listCampaignsController(
             ? (query.status as CampaignStatus)
             : undefined,
 
+          state: query.state,
+
           city: query.city,
 
           manager: query.manager,

@@ -2,16 +2,18 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Clock, Users, FileBarChart } from 'lucide-react';
+import { ArrowLeft, Clock, Users, FileBarChart, Timer } from 'lucide-react';
 import { cx } from '@/shared/ui';
 import { useAuth } from '@/shared/auth/auth-context';
 
 import { MyAttendanceView } from '@/modules/hr/components/my-attendance-view';
 import { TeamAttendanceView } from '@/modules/hr/components/team-attendance-view';
 import { AttendanceReportsView } from '@/modules/hr/components/attendance-reports-view';
+import { ShiftSettingsView } from '@/modules/hr/components/shift-settings-view';
 import { usePageSubTitle } from '@/shared/layout/page-header-context';
 
-type TabType = 'my' | 'team' | 'reports';
+type TabType = 'my' | 'team' | 'reports' | 'shifts';
+const TAB_IDS: TabType[] = ['my', 'team', 'reports', 'shifts'];
 
 export default function AttendanceContainerPage() {
   const router = useRouter();
@@ -20,19 +22,20 @@ export default function AttendanceContainerPage() {
 
   const canViewTeam = hasPermission('attendance.view_team');
   const canViewSelf = hasPermission('attendance.self');
+  const canManageShifts = hasPermission('employees.manage');
 
   // Determine initial tab from query param or user permission
   const paramTab = searchParams.get('tab');
-  const initialTab: TabType = (paramTab === 'my' || paramTab === 'reports' || paramTab === 'team')
-    ? paramTab
+  const initialTab: TabType = TAB_IDS.includes(paramTab as TabType)
+    ? (paramTab as TabType)
     : (paramTab === 'metrics' ? 'team' : (canViewSelf ? 'my' : 'team'));
 
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
 
   // Sync state if query param changes
   useEffect(() => {
-    if (paramTab === 'my' || paramTab === 'reports' || paramTab === 'team') {
-      setActiveTab(paramTab);
+    if (TAB_IDS.includes(paramTab as TabType)) {
+      setActiveTab(paramTab as TabType);
     } else if (paramTab === 'metrics') {
       setActiveTab('team');
     }
@@ -43,6 +46,7 @@ export default function AttendanceContainerPage() {
     { id: 'my', label: 'My Attendance', icon: Clock, show: canViewSelf },
     { id: 'team', label: 'Attendance Metrics', icon: Users, show: canViewTeam },
     { id: 'reports', label: 'Attendance Reports', icon: FileBarChart, show: canViewTeam },
+    { id: 'shifts', label: 'Shift Timings', icon: Timer, show: canManageShifts },
   ].filter(tab => tab.show);
 
   // If the user doesn't have permission for the active tab, default to the first available tab
@@ -116,6 +120,7 @@ export default function AttendanceContainerPage() {
             {currentTab === 'my' && <MyAttendanceView />}
             {currentTab === 'team' && <TeamAttendanceView />}
             {currentTab === 'reports' && <AttendanceReportsView />}
+            {currentTab === 'shifts' && <ShiftSettingsView />}
           </div>
         </div>
       </div>

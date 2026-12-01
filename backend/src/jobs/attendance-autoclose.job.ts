@@ -1,6 +1,7 @@
 import Attendance from '../modules/HR/models/attendance.model.js';
 import ShiftConfig from '../modules/HR/models/shift-config.model.js';
 import { Employee } from '../modules/employees/employees.model.js';
+import { applyCheckOutTotals, DEFAULT_SHIFT } from '../modules/HR/services/attendance.service.js';
 
 /**
  * ATTENDANCE AUTO-CLOSE JOB — G2
@@ -36,7 +37,7 @@ export async function attendanceAutoCloseJob(): Promise<{ closedCount: number }>
         ? await ShiftConfig.findOne({ department: employee.department })
         : null;
 
-      const [endH, endM] = (shiftConfig?.endTime || '18:30').split(':').map(Number);
+      const [endH, endM] = (shiftConfig?.endTime || DEFAULT_SHIFT.endTime).split(':').map(Number);
       const checkOutTime = new Date(record.date);
       checkOutTime.setHours(endH, endM, 0, 0);
 
@@ -48,20 +49,12 @@ export async function attendanceAutoCloseJob(): Promise<{ closedCount: number }>
         checkOutTime.setTime(outTime);
       }
 
-      const diffMs = Math.max(0, outTime - inTime);
-      const totalHours = Number((diffMs / (1000 * 60 * 60)).toFixed(2));
-
-      const threshold = shiftConfig?.halfDayThresholdHours ?? 4;
-      let finalStatus = record.status;
-      if (totalHours < threshold) {
-        finalStatus = 'Half-Day';
-      } else if (record.status !== 'Late') {
-        finalStatus = 'Present';
-      }
+      const threshold = shiftConfig?.halfDayThresholdHours ?? DEFAULT_SHIFT.halfDayThresholdHours;
+      if (record.status !== 'Late') record.status = 'Present';
 
       record.checkOutTime = checkOutTime;
-      record.totalHours = totalHours;
-      record.status = finalStatus;
+      // Closes a still-running break, deducts breaks, sets net hours, overtime and Half-Day
+      applyCheckOutTotals(record, threshold);
       record.autoClosed = true;
       record.flaggedForReview = true;
       record.reviewNotes = 'Auto-closed at end of day due to missing check-out (flagged for HR review)';

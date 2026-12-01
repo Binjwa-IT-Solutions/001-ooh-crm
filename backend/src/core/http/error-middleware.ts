@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
+import multer from 'multer';
 import { ZodError } from 'zod';
 
 import { config } from '../../config/index.js';
@@ -20,6 +21,18 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof AppError) {
     res.status(err.statusCode).json({
       error: { code: err.code, message: err.message, details: err.details },
+    });
+    return;
+  }
+
+  // File upload errors (file too large, unexpected field, ...)
+  if (err instanceof multer.MulterError) {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'File is too large. Please upload a smaller file.'
+        : err.message;
+    res.status(400).json({
+      error: { code: 'UPLOAD_ERROR', message },
     });
     return;
   }

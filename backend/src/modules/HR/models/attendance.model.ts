@@ -8,7 +8,8 @@ interface IGps {
 export interface IAttendanceBreak {
     type: 'Lunch' | 'Tea' | 'Other';
     startTime: Date;
-    endTime: Date;
+    /** Empty while the break is still running. */
+    endTime?: Date;
     durationMinutes: number;
 }
 
@@ -55,8 +56,9 @@ const breakSchema = new Schema<IAttendanceBreak>(
     {
         type: { type: String, enum: ['Lunch', 'Tea', 'Other'], default: 'Lunch' },
         startTime: { type: Date, required: true },
-        endTime: { type: Date, required: true },
-        durationMinutes: { type: Number, required: true, default: 0 },
+        // Not set while the break is still running (live break tracking)
+        endTime: { type: Date },
+        durationMinutes: { type: Number, default: 0 },
     },
     { _id: false }
 );

@@ -8,6 +8,11 @@ export enum CampaignStatus {
   COMPLETED = "Completed",
   COMPLETE = "Complete",
   CANCELLED = "Cancelled",
+  // Statuses used by the Campaigns UI
+  IN_PROGRESS_UI = "In Progress",
+  CAMPAIGN_LIVE = "Campaign Live",
+  CAMPAIGN_END = "Campaign End",
+  REJECTED = "Rejected",
 }
 
 export interface ICampaign extends BaseDocument {
@@ -15,7 +20,10 @@ export interface ICampaign extends BaseDocument {
   name: string;
 
   leadId: Types.ObjectId;
-  quotationId: Types.ObjectId;
+  quotationId?: Types.ObjectId;
+  quotationNo?: string;
+  quotationName?: string;
+  piNo?: string;
 
   city: string;
   state?: string;
@@ -67,6 +75,25 @@ const campaignSchema = new Schema<ICampaign>(
   sparse: true,
   index: true,
 },
+
+    quotationNo: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    quotationName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    piNo: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
     city: {
       type: String,
       required: true,

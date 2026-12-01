@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Calendar as CalendarIcon,
-  Clock,
   MapPin,
   X,
 } from 'lucide-react';
@@ -17,6 +16,7 @@ import {
   formatDurationHM,
 } from '@/shared/utils/formatters';
 import { Attendance, EmployeeRef, DayAttendanceDetail } from '../types';
+import { AttendanceBreakdown, computeBreakdown, fmtMins } from './attendance-breakdown';
 
 export interface AttendanceCalendarProps {
   /** Optional raw records array for backward compatibility */
@@ -543,11 +543,14 @@ export function AttendanceCalendar({
 
                   const checkIn = formatBusinessTime(detail?.checkInTime);
                   const checkOut = formatBusinessTime(detail?.checkOutTime);
+                  const bd = detail?.checkInTime ? computeBreakdown(toBreakdownInput(detail)) : null;
                   const actualH = detail?.actualHours !== undefined ? detail.actualHours : detail?.totalHours;
-                  const workDuration = formatDurationHM(actualH);
-                  const otDuration = detail?.overtimeHours && detail.overtimeHours > 0
-                    ? formatDurationHM(detail.overtimeHours)
-                    : null;
+                  const workDuration = bd ? fmtMins(bd.netMinutes) : formatDurationHM(actualH);
+                  const otDuration = bd
+                    ? (bd.overtimeMinutes > 0 ? fmtMins(bd.overtimeMinutes) : null)
+                    : detail?.overtimeHours && detail.overtimeHours > 0
+                      ? formatDurationHM(detail.overtimeHours)
+                      : null;
 
                   return (
                     <button
@@ -603,12 +606,23 @@ export function AttendanceCalendar({
                           <>
                             <div className="flex items-center justify-between text-[10px] text-slate-600 font-medium">
                               <span className="text-slate-400">In:</span>
-                              <span className="truncate">{checkIn !== '-' ? checkIn : '—'}</span>
+                              <span className="truncate">
+                                {checkIn !== '-' ? checkIn : '—'}
+                                {bd && bd.lateMinutes > 0 && <span className="text-amber-700 font-bold"> +{fmtMins(bd.lateMinutes)}</span>}
+                              </span>
                             </div>
                             <div className="flex items-center justify-between text-[10px] text-slate-600 font-medium">
                               <span className="text-slate-400">Out:</span>
                               <span className="truncate">{checkOut !== '-' ? checkOut : '—'}</span>
                             </div>
+                            {bd && bd.breaks.length > 0 && (
+                              <div className="flex items-center justify-between text-[10px] text-slate-600 font-medium">
+                                <span className="text-slate-400">Break:</span>
+                                <span className={cx('truncate', bd.onBreak && 'text-amber-700 font-bold')}>
+                                  {fmtMins(bd.breakMinutes)}{bd.onBreak ? ' (now)' : ''}
+                                </span>
+                              </div>
+                            )}
                             <div className="flex items-center justify-between text-[10px] pt-0.5 border-t border-slate-200/50">
                               <span className="font-bold text-slate-800">{workDuration}</span>
                               {otDuration && (
@@ -677,7 +691,7 @@ export function AttendanceCalendar({
       {/* DAY DETAILS MODAL - Consistent with My Attendance */}
       {selectedDay && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-4 border-b border-slate-100 bg-slate-50">
               <div>
@@ -723,81 +737,20 @@ export function AttendanceCalendar({
                 </span>
               </div>
 
-              <div className="flex items-center justify-between py-2 border-b border-slate-100">
-                <span className="font-medium text-slate-500">Shift</span>
-                <span className="font-semibold text-slate-800">
-                  {selectedDay.detail?.shiftDetails?.name || 'General (8:00 AM - 5:00 PM)'}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 py-1">
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <p className="text-[11px] text-slate-500 font-medium">Check-In</p>
-                  <p className="text-sm font-bold text-slate-800 mt-0.5">
-                    {formatBusinessTime(selectedDay.detail?.checkInTime)}
-                  </p>
-                  <p className="text-[10px] text-slate-400 mt-1 flex items-center gap-1">
-                    <MapPin className="h-3 w-3" />
-                    {selectedDay.detail?.location || selectedDay.detail?.workType || 'Office'}
-                  </p>
-                </div>
-
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <p className="text-[11px] text-slate-500 font-medium">Check-Out</p>
-                  <p className="text-sm font-bold text-slate-800 mt-0.5">
-                    {formatBusinessTime(selectedDay.detail?.checkOutTime)}
-                  </p>
-                  <p className="text-[10px] text-slate-400 mt-1 flex items-center gap-1">
-                    <MapPin className="h-3 w-3" />
-                    {selectedDay.detail?.location || selectedDay.detail?.workType || 'Office'}
-                  </p>
-                </div>
-              </div>
+              {selectedDay.detail?.checkInTime ? (
+                <AttendanceBreakdown record={toBreakdownInput(selectedDay.detail)} />
+              ) : (
+                <p className="text-slate-500">No check-in recorded for this day.</p>
+              )}
 
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between text-slate-600">
                   <span className="flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-slate-400" />
-                    Working Hours
+                    <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                    Location
                   </span>
-                  <span className="font-bold text-slate-900">
-                    {formatDurationHM(
-                      selectedDay.detail?.actualHours !== undefined
-                        ? selectedDay.detail.actualHours
-                        : selectedDay.detail?.totalHours
-                    )}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Regular Hours</span>
-                  <span className="font-semibold text-slate-800">
-                    {formatDurationHM(
-                      Math.min(
-                        8,
-                        selectedDay.detail?.actualHours !== undefined
-                          ? selectedDay.detail.actualHours
-                          : selectedDay.detail?.totalHours || 0
-                      )
-                    )}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Overtime</span>
-                  <span className="font-bold text-emerald-700">
-                    {selectedDay.detail?.overtimeHours && selectedDay.detail.overtimeHours > 0
-                      ? `+${formatDurationHM(selectedDay.detail.overtimeHours)}`
-                      : 'None'}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Break Duration</span>
                   <span className="font-medium text-slate-700">
-                    {selectedDay.detail?.totalBreakMinutes
-                      ? `${Math.round(selectedDay.detail.totalBreakMinutes)} minutes`
-                      : '0 minutes'}
+                    {selectedDay.detail?.location || selectedDay.detail?.workType || 'Office'}
                   </span>
                 </div>
 
@@ -825,4 +778,20 @@ export function AttendanceCalendar({
       )}
     </div>
   );
+}
+
+/** Maps a monthly-register day detail to the shared breakdown input. */
+function toBreakdownInput(d: DayAttendanceDetail) {
+  return {
+    checkInTime: d.checkInTime,
+    checkOutTime: d.checkOutTime,
+    status: d.status,
+    shiftStart: d.shiftDetails?.startTime,
+    shiftEnd: d.shiftDetails?.endTime,
+    requiredHours: d.shiftDetails?.requiredHours,
+    breaks: d.breaks,
+    totalHours: d.totalHours,
+    actualHours: d.actualHours,
+    overtimeHours: d.overtimeHours,
+  };
 }
