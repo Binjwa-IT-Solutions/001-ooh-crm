@@ -1,4 +1,15 @@
+import { appConfig } from '@/shared/config';
 import { api } from './client';
+
+/**
+ * Stored file links can carry the wrong host (e.g. "http://localhost:5000" when
+ * PUBLIC_BASE_URL wasn't set on the server at upload time). Anything under
+ * /api/files/ is re-pointed at the API this app is actually talking to.
+ */
+export function resolveFileUrl(url: string): string {
+  const i = url.indexOf('/api/files/');
+  return i >= 0 ? `${appConfig.apiUrl}${url.slice(i)}` : url;
+}
 
 /**
  * Opens a protected file (e.g. /api/files/...) in a new tab.
@@ -18,7 +29,7 @@ export async function openProtectedFile(url: string): Promise<void> {
   }
 
   try {
-    const blob = await api.getBlob(url);
+    const blob = await api.getBlob(resolveFileUrl(url));
     const objectUrl = URL.createObjectURL(blob);
     if (tab) tab.location.href = objectUrl;
     else window.location.href = objectUrl; // popup blocked: open in this tab

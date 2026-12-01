@@ -1,5 +1,6 @@
 'use client';
 
+import { resolveFileUrl } from '@/shared/api/open-file';
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
@@ -1882,7 +1883,7 @@ export default function LeadDetailPage() {
               {lead.documents.map((doc: LeadDocument) => {
                 const docId = doc._id || doc.id || '';
                 const token = sessionStore.getAccessToken();
-                const baseFileUrl = doc.fileUrl || (doc.fileKey ? `${appConfig.apiUrl}/api/files/${encodeURIComponent(doc.fileKey)}` : '');
+                const baseFileUrl = doc.fileUrl ? resolveFileUrl(doc.fileUrl) : (doc.fileKey ? `${appConfig.apiUrl}/api/files/${encodeURIComponent(doc.fileKey)}` : '');
                 const viewUrl = baseFileUrl
                   ? `${baseFileUrl}${baseFileUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token || '')}`
                   : '';
