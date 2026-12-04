@@ -11,10 +11,13 @@ import { Alert, Button, Card, Field, SelectField, TextAreaField, DatePicker } fr
 
 import { employeesApi } from '../api';
 import { useManagerOptions } from '../hooks/use-employees';
+import { USER_ASSIGNABLE_ROLES, ROLE_LABELS } from '@/modules/users/types';
+
 import {
   DEPARTMENTS,
   EMPLOYEE_STATUSES,
   EMPLOYMENT_TYPES,
+  MIN_PROBATION_MONTHS,
   type Department,
   type Employee,
   type EmployeeDocument,
@@ -55,6 +58,12 @@ const EMPTY: EmployeeFormValues = {
   emergencyContactRelationship: '',
   emergencyContactMobile: '',
   address: '',
+  onProbation: false,
+  probationMonths: String(MIN_PROBATION_MONTHS),
+  createLogin: true,
+  loginRole: 'employee',
+  loginPassword: '',
+  loginConfirmPassword: '',
 };
 
 function fromEmployee(employee: Employee): EmployeeFormValues {
@@ -82,7 +91,28 @@ function fromEmployee(employee: Employee): EmployeeFormValues {
     emergencyContactRelationship: employee.emergencyContact?.relationship ?? '',
     emergencyContactMobile: employee.emergencyContact?.mobile ?? '',
     address: employee.address ?? '',
+    onProbation: Boolean(employee.onProbation),
+    probationMonths: String(employee.probationMonths ?? MIN_PROBATION_MONTHS),
+    // Creating a login is only offered on the create form; on edit this is their current role
+    createLogin: false,
+    loginRole: employee.login?.role ?? 'employee',
+    loginPassword: '',
+    loginConfirmPassword: '',
   };
+}
+
+/** Joining date + months, as a readable date (preview of the probation end). */
+function probationEndPreview(dateOfJoining: string, months: string): string | null {
+  const m = Number(months);
+  if (!dateOfJoining || !Number.isInteger(m) || m < MIN_PROBATION_MONTHS) return null;
+  const start = new Date(`${dateOfJoining}T00:00:00`);
+  if (Number.isNaN(start.getTime())) return null;
+  const day = start.getDate();
+  const end = new Date(start);
+  end.setDate(1);
+  end.setMonth(end.getMonth() + m);
+  end.setDate(Math.min(day, new Date(end.getFullYear(), end.getMonth() + 1, 0).getDate()));
+  return end.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function Section({
@@ -130,8 +160,22 @@ export function EmployeeForm({
   submitLabel,
 }: EmployeeFormProps) {
   const router = useRouter();
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
   const isEdit = Boolean(employee);
+  // Probation is set / ended by HR and admin only (the server checks this too)
+  const canManageProbation = !isSelfCompletion && (user?.role === 'hr' || user?.role === 'admin');
+  // Login account can be created together with a new employee by anyone with users.create
+  const canCreateLogin = !isEdit && !isSelfCompletion && hasPermission('users.create');
+  // On edit, the same form changes their CRM role (needs users.update). Only an admin
+  // may grant or remove Administrator, and nobody changes their own role.
+  const existingLogin = isEdit && !isSelfCompletion ? employee?.login ?? null : null;
+  const isOwnLogin = Boolean(existingLogin && user && existingLogin.userId === user.id);
+  const canChangeRole =
+    Boolean(existingLogin) &&
+    hasPermission('users.update') &&
+    !isOwnLogin &&
+    (existingLogin?.role !== 'admin' || user?.role === 'admin');
+  const roleOptions = USER_ASSIGNABLE_ROLES.filter((r) => r !== 'admin' || user?.role === 'admin');
 
   const [values, setValues] = useState<EmployeeFormValues>(
     employee ? fromEmployee(employee) : EMPTY,
@@ -232,20 +276,55 @@ export function EmployeeForm({
     setValues((current) => ({ ...current, [key]: value }));
   }
 
+  /** Client-side checks for the new probation and login fields (the server checks too). */
+  function validateExtras(): Record<string, string> {
+    const errors: Record<string, string> = {};
+    if (canManageProbation && values.onProbation) {
+      const m = Number(values.probationMonths);
+      if (!Number.isInteger(m) || m < MIN_PROBATION_MONTHS) {
+        errors.probationMonths = `Probation must be at least ${MIN_PROBATION_MONTHS} whole months`;
+      } else if (m > 24) {
+        errors.probationMonths = 'Probation cannot be longer than 24 months';
+      }
+    }
+    if (canCreateLogin && values.createLogin) {
+      if (!values.loginRole) errors['login.role'] = 'Pick a role';
+      if (values.loginPassword.length < 8) errors['login.password'] = 'Password must be at least 8 characters';
+      else if (values.loginPassword !== values.loginConfirmPassword) errors.loginConfirmPassword = 'Passwords do not match';
+    }
+    return errors;
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setFieldErrors({});
+
+    const extraErrors = validateExtras();
+    if (Object.keys(extraErrors).length > 0) {
+      setFieldErrors(extraErrors);
+      setError('Please fix the highlighted fields.');
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
       let saved: Employee;
+      // Probation / login fields are only sent when this user may set them
+      const toSend: EmployeeFormValues = {
+        ...values,
+        onProbation: canManageProbation ? values.onProbation : undefined,
+        createLogin: canCreateLogin && values.createLogin,
+      };
       if (isSelfCompletion) {
         saved = await employeesApi.updateMine(values);
       } else if (employee) {
-        saved = await employeesApi.update(employee.id, values);
+        const roleChanged =
+          canChangeRole && existingLogin && values.loginRole !== existingLogin.role ? values.loginRole : undefined;
+        saved = await employeesApi.update(employee.id, toSend, roleChanged);
       } else {
-        saved = await employeesApi.create(values);
+        saved = await employeesApi.create(toSend);
       }
 
       if (onSuccess) {
@@ -392,6 +471,156 @@ export function EmployeeForm({
           onChange={(e) => set('reportingManagerId', e.target.value)}
         />
       </Section>
+
+      {canManageProbation && (
+        <Section
+          title="Probation"
+          description="For new joiners. HR is reminded 7 days before it ends and it shows on the HR dashboard."
+        >
+          <div className="sm:col-span-2 space-y-3">
+            <label className="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(values.onProbation)}
+                onChange={(e) => set('onProbation', e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#6E1D1D] cursor-pointer"
+              />
+              <span>
+                <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">
+                  This person is on probation
+                </span>
+                {isEdit && employee?.onProbation && !values.onProbation && (
+                  <span className="block text-xs text-amber-700 mt-0.5">
+                    Saving will end their probation now.
+                  </span>
+                )}
+                {isEdit && !employee?.onProbation && employee?.probationEndedAt && (
+                  <span className="block text-xs text-emerald-700 mt-0.5">
+                    Probation ended on{' '}
+                    {new Date(employee.probationEndedAt).toLocaleDateString('en-IN', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                    .
+                  </span>
+                )}
+              </span>
+            </label>
+
+            {values.onProbation && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="Probation period (months)"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_PROBATION_MONTHS}
+                  max={24}
+                  value={values.probationMonths}
+                  error={fieldErrors.probationMonths}
+                  hint={`Minimum ${MIN_PROBATION_MONTHS} months.`}
+                  onChange={(e) => set('probationMonths', e.target.value.replace(/\D/g, '').slice(0, 2))}
+                  required
+                />
+                <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+                  <span className="text-slate-500">Probation ends on</span>
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {probationEndPreview(values.dateOfJoining, values.probationMonths) ??
+                      (values.dateOfJoining ? '—' : 'Set the date of joining first')}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {existingLogin && (
+        <Section
+          title="Login access"
+          description="Their CRM login uses the name and work email above. Status Active / On Notice keeps login on; Inactive / Resigned switches it off and signs them out."
+        >
+          {canChangeRole ? (
+            <SelectField
+              label="CRM role"
+              options={roleOptions.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+              value={values.loginRole}
+              error={fieldErrors.loginRole}
+              hint={
+                values.loginRole !== existingLogin.role
+                  ? 'Changing the role signs them out so the new permissions apply.'
+                  : undefined
+              }
+              onChange={(e) => set('loginRole', e.target.value)}
+            />
+          ) : (
+            <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <span className="text-slate-500">CRM role</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {ROLE_LABELS[existingLogin.role as keyof typeof ROLE_LABELS] ?? existingLogin.role}
+              </span>
+              {isOwnLogin && <span className="text-slate-500">You cannot change your own role.</span>}
+            </div>
+          )}
+          <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+            <span className="text-slate-500">Login email</span>
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{values.workEmail}</span>
+          </div>
+        </Section>
+      )}
+
+      {canCreateLogin && (
+        <Section
+          title="Login access"
+          description="Creates their CRM login with the work email above. You can change the role later from this person's profile."
+        >
+          <div className="sm:col-span-2">
+            <label className="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={values.createLogin}
+                onChange={(e) => set('createLogin', e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#6E1D1D] cursor-pointer"
+              />
+              <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                Give this person a login to the CRM
+              </span>
+            </label>
+          </div>
+          {values.createLogin && (
+            <>
+              <SelectField
+                label="Role"
+                options={USER_ASSIGNABLE_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+                value={values.loginRole}
+                error={fieldErrors['login.role']}
+                onChange={(e) => set('loginRole', e.target.value)}
+                required
+              />
+              <div className="hidden sm:block" />
+              <Field
+                label="Password"
+                type="password"
+                autoComplete="new-password"
+                value={values.loginPassword}
+                error={fieldErrors['login.password']}
+                hint="At least 8 characters. Share it with them securely."
+                onChange={(e) => set('loginPassword', e.target.value)}
+                required
+              />
+              <Field
+                label="Confirm password"
+                type="password"
+                autoComplete="new-password"
+                value={values.loginConfirmPassword}
+                error={fieldErrors.loginConfirmPassword}
+                onChange={(e) => set('loginConfirmPassword', e.target.value)}
+                required
+              />
+            </>
+          )}
+        </Section>
+      )}
 
       {canEditSensitive && (
         <Section

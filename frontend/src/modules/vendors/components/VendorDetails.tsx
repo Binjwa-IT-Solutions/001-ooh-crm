@@ -1,5 +1,7 @@
 "use client";
 
+import { openProtectedFile } from "@/shared/api/open-file";
+
 import type { Vendor } from "../types";
 import { formatGST, formatPAN, formatValue } from "../format";
 
@@ -106,14 +108,32 @@ export default function VendorDetails({
             </Section>
 
             <Section title="Documents">
-              <Item
-                label="Attached"
-                value={
-                  vendor.documents?.length
-                    ? `${vendor.documents.length} document(s)`
-                    : "No documents"
-                }
-              />
+              {vendor.documents?.length ? (
+                vendor.documents.map((doc, i) => (
+                  <div
+                    key={doc._id ?? `${doc.name}-${i}`}
+                    className="flex items-center justify-between gap-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-[#1F2937]">{doc.name}</p>
+                      <p className="text-xs text-[#667085]">{doc.type}</p>
+                    </div>
+                    {doc.url ? (
+                      <button
+                        type="button"
+                        onClick={() => void openProtectedFile(doc.url!)}
+                        className="shrink-0 text-xs font-semibold text-[#8B2424] hover:underline"
+                      >
+                        View
+                      </button>
+                    ) : (
+                      <span className="shrink-0 text-xs text-[#98A2B3]">No file</span>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <Item label="Attached" value="No documents" />
+              )}
             </Section>
           </div>
         </div>

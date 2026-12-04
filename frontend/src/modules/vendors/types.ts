@@ -31,6 +31,25 @@ export interface VendorBankDetails {
   branch: string;
 }
 
+export const VENDOR_DOCUMENT_TYPES = [
+  "GST Certificate",
+  "Bank Proof",
+  "Business License",
+  "MSME Certificate",
+  "PAN",
+  "UDYAM Registration",
+  "Company Documentation",
+  "Other",
+] as const;
+
+export type VendorDocumentType = (typeof VENDOR_DOCUMENT_TYPES)[number];
+
+/** A file picked in the form, uploaded after the vendor is saved. */
+export interface PendingVendorFile {
+  file: File;
+  type: VendorDocumentType;
+}
+
 export interface VendorDocument {
   _id?: string;
   type: string;
@@ -61,7 +80,8 @@ export interface Vendor {
   primaryContact: VendorContact;
   secondaryContacts: VendorContact[];
 
-  paymentTerms?: PaymentTerms;
+  /** "Net 30", "Net 45", or custom terms text. */
+  paymentTerms?: string;
   manualPaymentTerms?: string;
 
   bankDetails: VendorBankDetails;

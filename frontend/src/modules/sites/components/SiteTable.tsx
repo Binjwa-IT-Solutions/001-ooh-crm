@@ -8,20 +8,6 @@ interface Props {
   canManage?: boolean;
 }
 
-function formatDate(value: string | Date) {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return "—";
-  }
-
-  return date.toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
-
 function statusClass(status: Site["status"]) {
   switch (status) {
     case "On Call":
@@ -76,9 +62,29 @@ function availabilityClass(
   }
 }
 
-function canEdit(site: Site) {
+/** ATRs can be edited for 48 hours after creation (the server enforces this too). */
+const EDIT_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+function formatDateTime(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** Milliseconds of the edit window left (0 when locked or the date is unknown). */
+function editTimeLeft(site: Site) {
   if (!site.createdAt) {
-    return false;
+    return 0;
   }
 
   const created = new Date(
@@ -86,13 +92,23 @@ function canEdit(site: Site) {
   ).getTime();
 
   if (Number.isNaN(created)) {
-    return false;
+    return 0;
   }
 
-  return (
-    Date.now() - created <
-    48 * 60 * 60 * 1000
+  return Math.max(
+    0,
+    created + EDIT_WINDOW_MS - Date.now()
   );
+}
+
+function formatTimeLeft(ms: number) {
+  const hours = Math.floor(ms / 3_600_000);
+
+  if (hours >= 1) {
+    return `${hours}h left`;
+  }
+
+  return `${Math.max(1, Math.ceil(ms / 60_000))}m left`;
 }
 
 export default function SiteTable({
@@ -119,18 +135,18 @@ export default function SiteTable({
   return (
     <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
       <div className="overflow-x-auto">
-        <table className="min-w-[1500px] w-full border-collapse">
+        <table className="min-w-[1400px] w-full border-collapse">
 
           {/* HEADER */}
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left">
 
               <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                ATR No.
+                Client
               </th>
 
               <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Client
+                ATR No.
               </th>
 
               <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
@@ -162,14 +178,6 @@ export default function SiteTable({
               </th>
 
               <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Start
-              </th>
-
-              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                End
-              </th>
-
-              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
                 Duration
               </th>
 
@@ -182,6 +190,10 @@ export default function SiteTable({
               </th>
 
               <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Created
+              </th>
+
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
                 Action
               </th>
 
@@ -191,7 +203,16 @@ export default function SiteTable({
           {/* BODY */}
           <tbody>
             {sites.map((site) => {
-              const editable = canEdit(site);
+              const timeLeft = editTimeLeft(site);
+              const editable = timeLeft > 0;
+              const lockedSince = site.createdAt
+                ? formatDateTime(
+                    new Date(
+                      new Date(site.createdAt).getTime() +
+                        EDIT_WINDOW_MS
+                    ).toISOString()
+                  )
+                : null;
 
               return (
                 <tr
@@ -199,16 +220,16 @@ export default function SiteTable({
                   className="border-b border-gray-100 last:border-0 hover:bg-gray-50"
                 >
 
+                  {/* CLIENT */}
+                  <td className="px-4 py-4 text-sm font-medium text-gray-800">
+                    {site.clientName || "—"}
+                  </td>
+
                   {/* ATR NO */}
                   <td className="px-4 py-4">
                     <span className="font-semibold text-[#8B2424]">
                       {site.atrNo || "—"}
                     </span>
-                  </td>
-
-                  {/* CLIENT */}
-                  <td className="px-4 py-4 text-sm font-medium text-gray-800">
-                    {site.clientName || "—"}
                   </td>
 
                   {/* SALES PERSON */}
@@ -255,19 +276,11 @@ export default function SiteTable({
                     {site.quantity}
                   </td>
 
-                  {/* START */}
-                  <td className="whitespace-nowrap px-4 py-4 text-sm text-gray-600">
-                    {formatDate(site.startDate)}
-                  </td>
-
-                  {/* END */}
-                  <td className="whitespace-nowrap px-4 py-4 text-sm text-gray-600">
-                    {formatDate(site.endDate)}
-                  </td>
-
-                  {/* DURATION */}
+                  {/* DURATION (optional) */}
                   <td className="whitespace-nowrap px-4 py-4 text-sm font-medium text-gray-700">
-                    {site.duration} Days
+                    {site.duration
+                      ? `${site.duration} ${site.duration === 1 ? "Day" : "Days"}`
+                      : "—"}
                   </td>
 
                   {/* AVAILABILITY */}
@@ -292,19 +305,50 @@ export default function SiteTable({
                     </span>
                   </td>
 
+                  {/* CREATED */}
+                  <td className="whitespace-nowrap px-4 py-4 text-sm text-gray-600">
+                    {site.createdAt
+                      ? formatDateTime(site.createdAt)
+                      : "—"}
+                  </td>
+
                   {/* ACTION */}
                   <td className="px-4 py-4">
                     {canManage && editable ? (
-                      <button
-                        type="button"
-                        onClick={() => onEdit(site)}
-                        className="rounded-lg border border-[#8B2424] px-3 py-1.5 text-xs font-semibold text-[#8B2424] hover:bg-[#F9DADA]"
+                      <div className="flex flex-col items-start gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEdit(site)}
+                          className="rounded-lg border border-[#8B2424] px-3 py-1.5 text-xs font-semibold text-[#8B2424] hover:bg-[#F9DADA]"
+                        >
+                          Edit
+                        </button>
+                        <span
+                          className="whitespace-nowrap text-[11px] text-gray-500"
+                          title={`Editable until ${lockedSince}`}
+                        >
+                          {formatTimeLeft(timeLeft)}
+                        </span>
+                      </div>
+                    ) : canManage ? (
+                      <span
+                        className="text-xs text-gray-400"
+                        title={
+                          lockedSince
+                            ? `ATRs can be edited for 48 hours after creation. This one locked on ${lockedSince}.`
+                            : "ATRs can be edited for 48 hours after creation."
+                        }
                       >
-                        Edit
-                      </button>
+                        Locked
+                        {lockedSince && (
+                          <span className="block whitespace-nowrap text-[11px]">
+                            since {lockedSince}
+                          </span>
+                        )}
+                      </span>
                     ) : (
                       <span className="text-xs text-gray-400">
-                        {canManage ? "Locked" : "Read-Only"}
+                        Read-Only
                       </span>
                     )}
                   </td>

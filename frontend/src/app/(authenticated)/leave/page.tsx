@@ -16,6 +16,18 @@ import type { LeaveType, QuotaPeriod } from '@/modules/hr/types';
 import { toErrorMessage } from '@/shared/api/errors';
 import { DecisionNote, HolidayCalendar } from '@/modules/hr/components/holiday-calendar';
 
+/** Leave taken during probation — approved like any other, but not taken from the allocated pool. */
+function ProbationLeaveTag() {
+  return (
+    <span
+      className="mt-1 block w-fit rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+      title="Taken during probation, so it is not deducted from the company's allocated leave pool"
+    >
+      Probation · not from leave balance
+    </span>
+  );
+}
+
 function LeaveTabsContent() {
   const { user, hasPermission } = useAuth();
   const searchParams = useSearchParams();
@@ -132,7 +144,7 @@ interface MyLeavesTabProps {
 
 function MyLeavesTab({ showApplyForm, setShowApplyForm }: MyLeavesTabProps) {
   const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'>('All');
-  const { data: balance, isLoading: balanceLoading, mutate: mutateBalance } = useLeaveBalance();
+  const { data: balance, isLoading: balanceLoading, mutate: mutateBalance, probation } = useLeaveBalance();
   const { data: requests, isLoading: requestsLoading, mutate: mutateRequests } = useMyLeaveRequests(
     statusFilter === 'All' ? undefined : statusFilter
   );
@@ -249,6 +261,17 @@ function MyLeavesTab({ showApplyForm, setShowApplyForm }: MyLeavesTabProps) {
           {showApplyForm ? 'View Balances' : 'Apply Leave'}
         </Button>
       </div>
+
+      {probation && (
+        <Alert tone="warning" title="You're on probation">
+          You don&apos;t have a leave balance during probation
+          {probation.endDate
+            ? ` (it ends on ${new Date(probation.endDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })})`
+            : ''}
+          . You can still apply for leave and HR can approve it, but it won&apos;t be taken from the company&apos;s
+          allocated leave pool. Your leave balance starts once probation ends.
+        </Alert>
+      )}
 
       {actionSuccess && <Alert tone="success">{actionSuccess}</Alert>}
       {actionError && <Alert tone="error">{actionError}</Alert>}
@@ -463,7 +486,10 @@ function MyLeavesTab({ showApplyForm, setShowApplyForm }: MyLeavesTabProps) {
               <tbody className="divide-y divide-slate-100">
                 {requests?.map((req: any) => (
                   <tr key={req.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3 font-medium text-slate-800">{req.leaveTypeName || req.leaveTypeId}</td>
+                    <td className="px-4 py-3 font-medium text-slate-800">
+                      {req.leaveTypeName || req.leaveTypeId}
+                      {req.outsideQuota && <ProbationLeaveTag />}
+                    </td>
                     <td className="px-4 py-3 text-slate-600">{new Date(req.fromDate).toLocaleDateString()}</td>
                     <td className="px-4 py-3 text-slate-600">{new Date(req.toDate).toLocaleDateString()}</td>
                     <td className="px-4 py-3 font-medium text-slate-800">{req.days}</td>
@@ -647,6 +673,7 @@ function LeaveApprovalsTab() {
                   </td>
                   <td className="px-4 py-3 font-medium text-slate-800">
                     {req.leaveTypeName || (typeof req.leaveTypeId === 'object' ? (req.leaveTypeId as any)?.name || (req.leaveTypeId as any)?._id : req.leaveTypeId)}
+                    {req.outsideQuota && <ProbationLeaveTag />}
                   </td>
                   <td className="px-4 py-3 text-slate-600">
                     {new Date(req.fromDate).toLocaleDateString()} - {new Date(req.toDate).toLocaleDateString()}
@@ -756,6 +783,11 @@ function LeaveApprovalsTab() {
               <p className="text-xs text-slate-500">
                 Leave Type: {selectedReviewReq.leaveTypeName} · Period: {new Date(selectedReviewReq.fromDate).toLocaleDateString()} to {new Date(selectedReviewReq.toDate).toLocaleDateString()} ({selectedReviewReq.days} days)
               </p>
+              {selectedReviewReq.outsideQuota && (
+                <p className="mt-1 text-xs text-amber-800">
+                  On probation: approving this won&apos;t deduct from their allocated leave balance.
+                </p>
+              )}
             </div>
             <Button variant="ghost" className="h-8 w-8 !p-0" onClick={() => setSelectedReviewId(null)}>
               ✕

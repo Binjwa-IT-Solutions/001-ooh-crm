@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarCheck, CalendarDays, ClipboardCheck, Clock, Timer } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, CalendarDays, ClipboardCheck, Clock, Timer } from 'lucide-react';
 
 import { cx } from '@/shared/ui';
 import { dashboardApi } from '../api';
@@ -17,8 +17,15 @@ function todayLine(t: Profile['today']): { value: string; hint: string; tone: 'e
   if (t.status === 'Leave') return { value: 'On leave', hint: 'Enjoy your day off', tone: 'blue' };
   if (t.checkOutTime) return { value: 'Done', hint: `${fmtTime(t.checkInTime)} – ${fmtTime(t.checkOutTime)}`, tone: 'slate' };
   if (t.checkInTime) {
+    if (t.status === 'Half-Day') {
+      return {
+        value: `In at ${fmtTime(t.checkInTime)}`,
+        hint: t.lateMinutes ? `Half day · ${fmtMins(t.lateMinutes)} late` : 'Half day',
+        tone: 'rose',
+      };
+    }
     return t.lateMinutes
-      ? { value: `In at ${fmtTime(t.checkInTime)}`, hint: `${fmtMins(t.lateMinutes)} after shift start`, tone: 'amber' }
+      ? { value: `In at ${fmtTime(t.checkInTime)}`, hint: `${fmtMins(t.lateMinutes)} late today`, tone: 'amber' }
       : { value: `In at ${fmtTime(t.checkInTime)}`, hint: 'On time — still working', tone: 'emerald' };
   }
   if (t.isSunday) return { value: 'Day off', hint: 'Sunday', tone: 'slate' };
@@ -30,7 +37,7 @@ function summarySentence(d: Profile): string {
   const first = d.employee.name.split(' ')[0];
   if (m.workingDays === 0) return `Welcome, ${first}. Your attendance for this month will show up here.`;
   const parts = [`This month you've been in on ${m.present} of ${m.workingDays} working days`];
-  if (m.late) parts.push(`came in late ${plural(m.late, 'time')}${m.avgLateMinutes ? ` (usually by about ${fmtMins(m.avgLateMinutes)})` : ''}`);
+  if (m.late) parts.push(`came in late ${plural(m.late, 'time')} (${fmtMins(m.totalLateMinutes)} late in total)`);
   else if (m.present) parts.push('and were on time every day 🎉');
   if (m.absent) parts.push(`missed ${plural(m.absent, 'day')} without a check-in`);
   let text = parts.join(', ').replace(/, ([^,]*)$/, ' and $1') + '.';
@@ -61,7 +68,7 @@ export function MyDayPanel({ compact = false }: { compact?: boolean }) {
   const mainBalances = balances.slice(0, 3);
 
   const tiles = (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
       <Stat icon={Clock} tone={today.tone} label="Today" value={<span className="text-lg">{today.value}</span>} hint={today.hint} href="/attendance?tab=my" />
       <Stat
         icon={CalendarCheck}
@@ -80,6 +87,18 @@ export function MyDayPanel({ compact = false }: { compact?: boolean }) {
             <span className={cx(data.month.absent > 0 && 'text-rose-700 font-semibold')}>{data.month.absent} absent</span>
             {data.month.halfDay ? ` · ${data.month.halfDay} half-day` : ''}
           </>
+        }
+        href="/attendance?tab=my"
+      />
+      <Stat
+        icon={AlertTriangle}
+        tone={data.month.late > 0 ? 'amber' : 'emerald'}
+        label="Late this month"
+        value={data.month.late > 0 ? fmtMins(data.month.totalLateMinutes) : 'On time'}
+        hint={
+          data.month.late > 0
+            ? `${plural(data.month.late, 'late day')}${data.month.avgLateMinutes ? ` · about ${fmtMins(data.month.avgLateMinutes)} each` : ''}`
+            : 'No late check-ins this month 🎉'
         }
         href="/attendance?tab=my"
       />

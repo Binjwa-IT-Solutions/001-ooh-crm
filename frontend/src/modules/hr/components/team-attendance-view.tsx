@@ -103,7 +103,7 @@ function formatMinutes(mins: number): string {
 }
 
 /** Minutes past the shift start time. Null when we can't tell. */
-function getLateMinutes(record: any): number | null {
+function getMinutesPastStart(record: any): number | null {
   if (!record.checkInTime || !record.shiftStart) return null;
   const [h, m] = String(record.shiftStart).split(':').map(Number);
   if (Number.isNaN(h)) return null;
@@ -112,6 +112,18 @@ function getLateMinutes(record: any): number | null {
   expected.setHours(h, m || 0, 0, 0);
   const diff = Math.round((checkIn.getTime() - expected.getTime()) / 60000);
   return diff > 0 ? diff : 0;
+}
+
+/** Minutes after shift start that still count as on time (matches the backend default shift grace). */
+const GRACE_MINUTES = 15;
+
+/** Check-ins after this clock time are a half day (matches backend HALF_DAY_CHECK_IN_AFTER). */
+const HALF_DAY_CHECK_IN_AFTER_MINS = 11 * 60 + 59;
+
+/** True when the check-in was after 11:59 AM, which the backend marks as a half day. */
+function isHalfDayCheckIn(record: any): boolean {
+  if (!record.checkInTime) return false;
+  return minutesOfDay(record.checkInTime) > HALF_DAY_CHECK_IN_AFTER_MINS;
 }
 
 function minutesOfDay(value: string | Date): number {
@@ -172,9 +184,14 @@ export function TeamAttendanceView() {
   // Employee whose late-arrival calendar is open
   const [lateCalendarFor, setLateCalendarFor] = useState<any | null>(null);
 
-  // HR / admin can fix today's punches for someone else
+  // HR / admin can fix someone else's punches for today and the last HR_CORRECTION_DAYS_BACK days
   const { user } = useAuth();
   const canCorrect = user?.role === 'hr' || user?.role === 'admin';
+  const correctionEarliestIso = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - HR_CORRECTION_DAYS_BACK);
+    return toLocalIso(d);
+  }, []);
 
   const isSingle = dateMode === 'single';
   const isToday = isSingle && singleDate === todayIso;
@@ -228,8 +245,17 @@ export function TeamAttendanceView() {
         workType: r.workType || 'Office',
         notes: r.deviceInfo,
         reviewNotes: r.reviewNotes,
+        autoClosed: !!r.autoClosed,
       };
-      row.lateMinutes = row.status === 'Late' ? getLateMinutes(row) : null;
+      // Lateness comes from the check-in time, not the status: the backend overwrites
+      // 'Late' with 'Half-Day' at check-out when hours are short, which used to hide it.
+      // Newer records carry isLate / lateMinutes from the server; older ones fall back to the times.
+      // Late minutes count from the end of the grace period (shift start + 15 min).
+      const pastStart = getMinutesPastStart(row);
+      const pastGrace = pastStart != null ? Math.max(0, pastStart - GRACE_MINUTES) : null;
+      row.lateMinutes = r.isLate && r.lateMinutes ? r.lateMinutes : pastGrace;
+      row.isLate = !!r.isLate || row.status === 'Late' || (pastGrace != null && pastGrace > 0);
+      row.secondHalf = row.isLate && isHalfDayCheckIn(row);
       // Live-aware numbers: net worked, break minutes, overtime, on-break-now
       row.breakdown = computeBreakdown(row);
       if (row.breakdown) row.hoursWorked = row.breakdown.netMinutes / 60;
@@ -289,6 +315,7 @@ export function TeamAttendanceView() {
   const filteredRecords = useMemo(() => {
     if (!statusFilter) return scopedRecords;
     if (statusFilter === 'in') return scopedRecords.filter((r: any) => IN_STATUSES.has(r.status));
+    if (statusFilter === 'Late') return scopedRecords.filter((r: any) => r.isLate);
     return scopedRecords.filter((r: any) => r.status === statusFilter);
   }, [scopedRecords, statusFilter]);
 
@@ -300,6 +327,7 @@ export function TeamAttendanceView() {
     const checkInMins: number[] = [];
     const hours: number[] = [];
     const lateMins: number[] = [];
+    let lateCount = 0;
 
     scopedRecords.forEach((r: any) => {
       counts[r.status] = (counts[r.status] || 0) + 1;
@@ -307,7 +335,10 @@ export function TeamAttendanceView() {
       if (r.checkInTime) checkInMins.push(minutesOfDay(r.checkInTime));
       if (r.checkInTime && !r.checkOutTime) stillWorking++;
       if (r.hoursWorked > 0 && r.checkOutTime) hours.push(r.hoursWorked);
-      if (r.lateMinutes != null && r.lateMinutes > 0) lateMins.push(r.lateMinutes);
+      if (r.isLate) {
+        lateCount++;
+        if (r.lateMinutes != null && r.lateMinutes > 0) lateMins.push(r.lateMinutes);
+      }
     });
 
     const total = scopedRecords.length;
@@ -319,7 +350,7 @@ export function TeamAttendanceView() {
       total,
       expected,
       checkedIn,
-      late: counts['Late'] || 0,
+      late: lateCount,
       absent: counts['Absent'] || 0,
       leave: counts['Leave'] || 0,
       halfDay: counts['Half-Day'] || 0,
@@ -328,7 +359,7 @@ export function TeamAttendanceView() {
       stillWorking,
       counts,
       attendanceRate: expected > 0 ? Math.round((checkedIn / expected) * 100) : 0,
-      onTimeRate: checkedIn > 0 ? Math.round(((checkedIn - (counts['Late'] || 0)) / checkedIn) * 100) : null,
+      onTimeRate: checkedIn > 0 ? Math.round(((checkedIn - lateCount) / checkedIn) * 100) : null,
       avgCheckIn: avg(checkInMins),
       avgHours: avg(hours),
       avgLate: avg(lateMins),
@@ -338,7 +369,7 @@ export function TeamAttendanceView() {
 
   // Late arrivals list: per record for a day, grouped per person for a range
   const lateList = useMemo(() => {
-    const late = scopedRecords.filter((r: any) => r.status === 'Late');
+    const late = scopedRecords.filter((r: any) => r.isLate);
     if (isSingle) {
       return late
         .map((r: any) => ({
@@ -346,7 +377,11 @@ export function TeamAttendanceView() {
           employee: r.employee,
           name: employeeName(r.employee),
           detail: `In at ${formatTime(r.checkInTime)}`,
-          value: r.lateMinutes != null ? `${formatMinutes(r.lateMinutes)} late` : 'Late',
+          value: r.secondHalf
+            ? `Half day · ${formatMinutes(r.lateMinutes ?? 0)} late`
+            : r.lateMinutes != null
+            ? `${formatMinutes(r.lateMinutes)} late`
+            : 'Late',
           sortBy: r.lateMinutes ?? 0,
         }))
         .sort((a, b) => b.sortBy - a.sortBy);
@@ -460,7 +495,7 @@ export function TeamAttendanceView() {
       r.shift || '',
       formatTime(r.checkInTime),
       formatTime(r.checkOutTime),
-      r.lateMinutes ?? '',
+      r.isLate ? (r.lateMinutes ?? '') : '',
       r.hoursWorked ? formatHoursToHM(r.hoursWorked) : '0h',
       r.overtimeHours ? formatHoursToHM(r.overtimeHours) : '0h',
       r.status,
@@ -683,7 +718,7 @@ export function TeamAttendanceView() {
             tone="emerald"
             active={statusFilter === 'in'}
             onClick={() => applyStatus('in')}
-            title={isSingle ? (isToday ? 'Checked in today' : 'Came in') : 'Days worked'}
+            title={isSingle ? (isToday ? 'Checked in today' : 'Checked in') : 'Days worked'}
             value={
               isSingle ? (
                 <>
@@ -719,7 +754,7 @@ export function TeamAttendanceView() {
             {summary.late > 0 ? (
               <>
                 {summary.avgLate != null && <p>Late by {formatMinutes(Math.round(summary.avgLate))} on average</p>}
-                {summary.maxLate != null && <p>Latest: {formatMinutes(summary.maxLate)} after shift start</p>}
+                {summary.maxLate != null && <p>Latest: {formatMinutes(summary.maxLate)} late</p>}
               </>
             ) : (
               <p>{summary.checkedIn > 0 ? 'Everyone was on time' : 'No check-ins yet'}</p>
@@ -812,6 +847,8 @@ export function TeamAttendanceView() {
                   ? summary.total
                   : chip.value === 'in'
                   ? summary.checkedIn
+                  : chip.value === 'Late'
+                  ? summary.late
                   : summary.counts[chip.value] || 0;
               const active = statusFilter === chip.value;
               return (
@@ -866,11 +903,12 @@ export function TeamAttendanceView() {
                     </th>
                   )}
                   <th className="px-5 py-3 cursor-pointer hover:text-slate-900" onClick={() => toggleSort('checkIn')}>
-                    Came in{sortArrow('checkIn')}
+                    Check In{sortArrow('checkIn')}
                   </th>
-                  <th className="px-5 py-3">Left</th>
-                  <th className="px-5 py-3">Worked</th>
+                  <th className="px-5 py-3">Check Out</th>
                   <th className="px-5 py-3">Break</th>
+                  <th className="px-5 py-3">Worked</th>
+                  <th className="px-5 py-3">Total Login Time</th>
                   <th className="px-5 py-3">Overtime</th>
                   <th className="px-5 py-3 cursor-pointer hover:text-slate-900" onClick={() => toggleSort('status')}>
                     Status{sortArrow('status')}
@@ -908,9 +946,16 @@ export function TeamAttendanceView() {
                         {record.checkInTime ? (
                           <div>
                             <p className="font-medium text-slate-800">{formatTime(record.checkInTime)}</p>
-                            {record.lateMinutes != null && record.lateMinutes > 0 ? (
+                            {record.secondHalf ? (
+                              <p
+                                className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
+                                title={`Checked in ${formatMinutes(record.lateMinutes ?? 0)} after the grace period`}
+                              >
+                                Half day · {formatMinutes(record.lateMinutes ?? 0)} late
+                              </p>
+                            ) : record.isLate && record.lateMinutes != null && record.lateMinutes > 0 ? (
                               <p className="text-[11px] font-semibold text-amber-700">{formatMinutes(record.lateMinutes)} late</p>
-                            ) : record.status === 'Late' ? (
+                            ) : record.isLate ? (
                               <p className="text-[11px] font-semibold text-amber-700">Late</p>
                             ) : (
                               <p className="text-[11px] text-emerald-600">On time</p>
@@ -923,7 +968,17 @@ export function TeamAttendanceView() {
 
                       <td className="px-5 py-3">
                         {record.checkOutTime ? (
-                          <span className="font-medium text-slate-800">{formatTime(record.checkOutTime)}</span>
+                          <div>
+                            <p className="font-medium text-slate-800">{formatTime(record.checkOutTime)}</p>
+                            {record.autoClosed && (
+                              <p
+                                className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200"
+                                title="No check-out recorded. The system checked this person out automatically at end of day (flagged for HR review)."
+                              >
+                                Auto checked out
+                              </p>
+                            )}
+                          </div>
                         ) : record.breakdown?.onBreak ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
@@ -939,16 +994,24 @@ export function TeamAttendanceView() {
                         )}
                       </td>
 
-                      <td className="px-5 py-3 font-semibold text-slate-800">
-                        {record.hoursWorked ? formatHoursToHM(record.hoursWorked) : <span className="text-slate-400 font-normal">—</span>}
-                      </td>
-
                       <td className="px-5 py-3 text-slate-700">
                         {record.breakdown && record.breakdown.breaks.length > 0 ? (
                           <span title={`${record.breakdown.breaks.length} break(s)`}>
                             {fmtMins(record.breakdown.breakMinutes)}
                             <span className="text-[11px] text-slate-400"> · {record.breakdown.breaks.length}x</span>
                           </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-5 py-3 font-semibold text-slate-800">
+                        {record.hoursWorked ? formatHoursToHM(record.hoursWorked) : <span className="text-slate-400 font-normal">—</span>}
+                      </td>
+
+                      <td className="px-5 py-3 text-slate-700">
+                        {record.breakdown && record.breakdown.grossMinutes > 0 ? (
+                          fmtMins(record.breakdown.grossMinutes)
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -982,7 +1045,7 @@ export function TeamAttendanceView() {
 
                 {paginatedRecords.length === 0 && (
                   <tr>
-                    <td colSpan={isSingle ? 8 : 9} className="px-6 py-12 text-center text-slate-400">
+                    <td colSpan={isSingle ? 9 : 10} className="px-6 py-12 text-center text-slate-400">
                       Nobody matches these filters.
                     </td>
                   </tr>
@@ -1068,7 +1131,7 @@ export function TeamAttendanceView() {
                   return (
                     <div key={side} className="bg-slate-50 p-3 rounded-xl border border-slate-100">
                       <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
-                        {side === 'in' ? 'Came in' : 'Left'}
+                        {side === 'in' ? 'Check In' : 'Check Out'}
                       </p>
                       <p className="text-sm font-bold text-slate-800 mt-0.5">{formatTime(time)}</p>
                       {time && (
@@ -1109,9 +1172,14 @@ export function TeamAttendanceView() {
               </div>
             )}
 
-            {canCorrect && detailModalItem.employee && dayKey(detailModalItem.date) === todayIso && (
+            {canCorrect &&
+              detailModalItem.employee &&
+              dayKey(detailModalItem.date) <= todayIso &&
+              dayKey(detailModalItem.date) >= correctionEarliestIso && (
               <HrCorrectionPanel
                 record={detailModalItem}
+                dateIso={dayKey(detailModalItem.date)}
+                isToday={dayKey(detailModalItem.date) === todayIso}
                 onDone={async (message) => {
                   setDetailModalItem(null);
                   setFlash(message);
@@ -1152,10 +1220,14 @@ function describeDay(r: any): string {
       return `${first} was on leave.`;
   }
   let text = `${first} came in at ${formatTime(r.checkInTime)}`;
-  if (r.lateMinutes > 0) text += `, ${formatMinutes(r.lateMinutes)} after the shift started`;
-  else if (r.status !== 'Late') text += ', on time';
+  if (r.isLate && r.lateMinutes > 0) {
+    text += `, ${formatMinutes(r.lateMinutes)} late (counted from the end of the grace period)`;
+    if (r.secondHalf) text += ' (after 11:59 AM, so a half day)';
+  } else if (!r.isLate) text += ', on time';
   text += r.checkOutTime
-    ? ` and left at ${formatTime(r.checkOutTime)}, working ${formatHoursToHM(r.hoursWorked || 0)}.`
+    ? r.autoClosed
+      ? ` and did not check out, so the system checked them out automatically at ${formatTime(r.checkOutTime)}, working ${formatHoursToHM(r.hoursWorked || 0)}.`
+      : ` and left at ${formatTime(r.checkOutTime)}, working ${formatHoursToHM(r.hoursWorked || 0)}.`
     : ' and has not checked out.';
   if (r.status === 'Half-Day') text += ' Counted as a half-day.';
   return text;
@@ -1209,33 +1281,53 @@ function SummaryCard({
 }
 
 // ---------------------------------------------------------------------------
-// HR correction panel (today only): check in / check out / undo check-out
+// HR correction panel (today and up to 2 days back): check in / check out /
+// edit times; undo check-out is today only
 // ---------------------------------------------------------------------------
+
+/** How many days back HR can correct (matches backend HR_CORRECTION_DAYS_BACK). */
+const HR_CORRECTION_DAYS_BACK = 2;
 
 function nowHHMM(): string {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function todayAt(hhmm: string): string {
+/** ISO timestamp for HH:mm on the given YYYY-MM-DD (local time). */
+function dayAt(dateIso: string, hhmm: string): string {
   const [h, m] = hhmm.split(':').map(Number);
-  const d = new Date();
+  const d = parseIso(dateIso);
   d.setHours(h, m, 0, 0);
   return d.toISOString();
 }
 
+/** "today" / "yesterday" / "on Mon 1 Dec" for a YYYY-MM-DD within the correction window. */
+function correctionDayLabel(dateIso: string): string {
+  const today = parseIso(toLocalIso(new Date()));
+  const diff = Math.round((today.getTime() - parseIso(dateIso).getTime()) / 86_400_000);
+  if (diff === 0) return 'today';
+  if (diff === 1) return 'yesterday';
+  return `on ${formatDay(dateIso)}`;
+}
+
 const CORRECTION_COPY = {
   in: {
-    title: (first: string) => `Check ${first} in`,
-    hint: () => "Use this when their device isn't working.",
+    title: (first: string, day: string) => `Check ${first} in${day === 'today' ? '' : ` ${day}`}`,
+    hint: (_first: string, day: string) =>
+      day === 'today'
+        ? "Use this when their device isn't working."
+        : `Use this when they were at work ${day} but have no check-in. Then check them out too.`,
     button: 'Check in',
-    done: (first: string) => `${first} has been checked in.`,
+    done: (first: string, day: string) => `${first} has been checked in ${day}.`,
   },
   out: {
-    title: (first: string) => `Check ${first} out`,
-    hint: () => "Use this when they've left but couldn't check out themselves.",
+    title: (first: string, day: string) => `Check ${first} out${day === 'today' ? '' : ` ${day}`}`,
+    hint: (_first: string, day: string) =>
+      day === 'today'
+        ? "Use this when they've left but couldn't check out themselves."
+        : `They forgot to check out ${day}. Enter the time they actually left.`,
     button: 'Check out',
-    done: (first: string) => `${first} has been checked out.`,
+    done: (first: string, day: string) => `${first} has been checked out ${day}.`,
   },
   resume: {
     title: () => 'Checked out by mistake?',
@@ -1245,33 +1337,62 @@ const CORRECTION_COPY = {
   },
 } as const;
 
-function HrCorrectionPanel({ record, onDone }: { record: any; onDone: (message: string) => void | Promise<void> }) {
-  const [time, setTime] = useState(nowHHMM);
+function HrCorrectionPanel({
+  record,
+  dateIso,
+  isToday,
+  onDone,
+}: {
+  record: any;
+  /** Day being corrected, YYYY-MM-DD */
+  dateIso: string;
+  isToday: boolean;
+  onDone: (message: string) => void | Promise<void>;
+}) {
+  // Past day: default to the end of the shift (or 18:00) instead of "now"
+  const [time, setTime] = useState(() => (isToday ? nowHHMM() : String(record.shiftEnd || '18:00').slice(0, 5)));
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const employeeId = employeeKey(record.employee);
   const first = employeeName(record.employee).split(' ')[0];
+  const day = correctionDayLabel(dateIso);
 
   let action: keyof typeof CORRECTION_COPY | null = null;
   if (!record.checkInTime && record.status !== 'Leave' && record.status !== 'Off') action = 'in';
   else if (record.checkInTime && !record.checkOutTime) action = 'out';
-  else if (record.checkInTime && record.checkOutTime) action = 'resume';
-  if (!action || !employeeId) return null;
+  else if (record.checkInTime && record.checkOutTime && isToday) action = 'resume'; // today only
+  if (!employeeId) return null;
+
+  const editPanels = (
+    <>
+      {record.checkInTime && (
+        <EditPunchTimePanel side="in" record={record} employeeId={employeeId} first={first} dateIso={dateIso} isToday={isToday} onDone={onDone} />
+      )}
+      {record.checkOutTime && (
+        <EditPunchTimePanel side="out" record={record} employeeId={employeeId} first={first} dateIso={dateIso} isToday={isToday} onDone={onDone} />
+      )}
+    </>
+  );
+  if (!action) return editPanels;
 
   const copy = CORRECTION_COPY[action];
   const needsTime = action !== 'resume';
+
+  // Past days: any time on that day; check-out must come after check-in
+  const minTime = action === 'out' && record.checkInTime ? hhmmOf(record.checkInTime) : undefined;
+  const maxTime = isToday ? nowHHMM() : undefined;
 
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const payload = { reason: reason.trim() || undefined };
-      if (action === 'in') await attendanceApi.hrCheckIn(employeeId, { ...payload, time: todayAt(time) });
-      else if (action === 'out') await attendanceApi.hrCheckOut(employeeId, { ...payload, time: todayAt(time) });
+      const payload = { date: dateIso, reason: reason.trim() || undefined };
+      if (action === 'in') await attendanceApi.hrCheckIn(employeeId, { ...payload, time: dayAt(dateIso, time) });
+      else if (action === 'out') await attendanceApi.hrCheckOut(employeeId, { ...payload, time: dayAt(dateIso, time) });
       else await attendanceApi.hrResume(employeeId, payload);
-      await onDone(copy.done(first));
+      await onDone(copy.done(first, day));
     } catch (err: any) {
       setError(err?.message || 'Something went wrong. Please try again.');
     } finally {
@@ -1281,12 +1402,11 @@ function HrCorrectionPanel({ record, onDone }: { record: any; onDone: (message: 
 
   return (
     <>
-    {record.checkInTime && <EditPunchTimePanel side="in" record={record} employeeId={employeeId} first={first} onDone={onDone} />}
-    {record.checkOutTime && <EditPunchTimePanel side="out" record={record} employeeId={employeeId} first={first} onDone={onDone} />}
+    {editPanels}
     <div className="mx-5 mb-4 p-4 rounded-xl border border-[#6E1D1D]/20 bg-[#FFF8F8] space-y-3 text-xs">
       <div>
-        <p className="font-bold text-slate-800 text-sm">{copy.title(first)}</p>
-        <p className="text-slate-500 mt-0.5">{copy.hint(first)}</p>
+        <p className="font-bold text-slate-800 text-sm">{copy.title(first, day)}</p>
+        <p className="text-slate-500 mt-0.5">{copy.hint(first, day)}</p>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -1296,7 +1416,8 @@ function HrCorrectionPanel({ record, onDone }: { record: any; onDone: (message: 
             <input
               type="time"
               value={time}
-              max={nowHHMM()}
+              min={minTime}
+              max={maxTime}
               onChange={(e) => setTime(e.target.value)}
               className="h-9 px-2 rounded-lg border border-slate-200 bg-white text-xs"
             />
@@ -1354,18 +1475,23 @@ const PUNCH_EDIT_COPY = {
   },
 } as const;
 
-/** HR: change today's check-in or check-out time. Backend recalculates status, hours and overtime. */
+/** HR: change a check-in or check-out time (today or up to 2 days back). Backend recalculates status, hours and overtime. */
 function EditPunchTimePanel({
   side,
   record,
   employeeId,
   first,
+  dateIso,
+  isToday,
   onDone,
 }: {
   side: 'in' | 'out';
   record: any;
   employeeId: string;
   first: string;
+  /** Day being corrected, YYYY-MM-DD */
+  dateIso: string;
+  isToday: boolean;
   onDone: (message: string) => void | Promise<void>;
 }) {
   const copy = PUNCH_EDIT_COPY[side];
@@ -1377,13 +1503,13 @@ function EditPunchTimePanel({
 
   // check-in must stay before check-out; check-out after check-in and not in the future
   const min = side === 'out' ? hhmmOf(record.checkInTime) : undefined;
-  const max = side === 'in' && record.checkOutTime ? hhmmOf(record.checkOutTime) : nowHHMM();
+  const max = side === 'in' && record.checkOutTime ? hhmmOf(record.checkOutTime) : isToday ? nowHHMM() : undefined;
 
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const payload = { time: todayAt(time), reason: reason.trim() || undefined };
+      const payload = { date: dateIso, time: dayAt(dateIso, time), reason: reason.trim() || undefined };
       if (side === 'in') await attendanceApi.hrEditCheckInTime(employeeId, payload);
       else await attendanceApi.hrEditCheckOutTime(employeeId, payload);
       await onDone(copy.done(first, time));
@@ -1397,7 +1523,10 @@ function EditPunchTimePanel({
   return (
     <div className="mx-5 mb-3 p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs">
       <div>
-        <p className="font-bold text-slate-800 text-sm">{copy.title}</p>
+        <p className="font-bold text-slate-800 text-sm">
+          {copy.title}
+          {!isToday && <span className="font-semibold text-slate-500"> · {correctionDayLabel(dateIso)}</span>}
+        </p>
         <p className="text-slate-500 mt-0.5">{copy.hint(first, current)}</p>
       </div>
 

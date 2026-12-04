@@ -52,6 +52,13 @@ export interface Employee {
   workLocation: string;
   status: EmployeeStatus;
   isProfileComplete?: boolean;
+  /** New joiner on probation (set by HR / admin). */
+  onProbation?: boolean;
+  probationMonths?: number | null;
+  /** ISO date probation ends (joining date + months). */
+  probationEndDate?: string | null;
+  /** When probation was ended / confirmed. */
+  probationEndedAt?: string | null;
   emergencyContact?: { name?: string; relationship?: string; mobile?: string };
   address?: string;
   documents?: EmployeeDocument[];
@@ -68,7 +75,21 @@ export interface Employee {
   ifsc?: string;
   /** Integer paise. Use `formatPaise` to display; never do maths on it in rupees. */
   annualCtc?: number;
+
+  /** Their CRM login, if they have one. Name, email and status are kept in step with this record. */
+  login?: EmployeeLogin | null;
 }
+
+export interface EmployeeLogin {
+  userId: string;
+  email: string;
+  role: string;
+  status: 'Active' | 'Inactive' | string;
+  lastLoginAt?: string | null;
+  mfaEnabled?: boolean;
+}
+
+export type LoginFilter = 'all' | 'with' | 'without';
 
 export interface EmployeeListResponse {
   employees: Employee[];
@@ -82,6 +103,8 @@ export interface EmployeeListQuery {
   search?: string;
   department?: Department | '';
   status?: EmployeeStatus | '';
+  /** with → people who can sign in; without → HR records with no login. */
+  login?: LoginFilter;
   page?: number;
   pageSize?: number;
   sortBy?: 'fullName' | 'employeeCode' | 'dateOfJoining' | 'department';
@@ -233,4 +256,15 @@ export interface EmployeeFormValues {
   emergencyContactRelationship: string;
   emergencyContactMobile: string;
   address: string;
+  /** Probation (HR / admin only; undefined = don't send). Months is a string while typing; minimum 3. */
+  onProbation?: boolean;
+  probationMonths: string;
+  /** Create form only: also create a login account with this role and password. */
+  createLogin: boolean;
+  loginRole: string;
+  loginPassword: string;
+  loginConfirmPassword: string;
 }
+
+/** Shortest probation HR can set (matches the server). */
+export const MIN_PROBATION_MONTHS = 3;

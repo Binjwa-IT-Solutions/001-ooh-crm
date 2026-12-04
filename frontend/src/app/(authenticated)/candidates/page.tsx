@@ -17,6 +17,7 @@ import {
   Calendar,
   Briefcase,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 import { Button, cx, Card, Dropdown } from '@/shared/ui';
 import { useAuth } from '@/shared/auth/auth-context';
@@ -27,8 +28,31 @@ import type { Candidate, CandidateStatus } from '@/modules/hr/types';
 
 export default function CandidatesListPage() {
   const router = useRouter();
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
   usePageSubTitle('List');
+  // Only HR and admin can delete interview entries (managers can add / edit but not delete).
+  const canDelete = hasPermission('candidates.manage') && (user?.role === 'hr' || user?.role === 'admin');
+  const [deleteTarget, setDeleteTarget] = useState<Candidate | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await candidatesApi.remove(deleteTarget._id);
+      setDeleteTarget(null);
+      // Step back a page if this was the last row on it
+      if (candidates.length === 1 && page > 1) setPage((p) => p - 1);
+      else setReloadKey((k) => k + 1);
+    } catch (err: unknown) {
+      setDeleteError(err instanceof Error ? err.message : 'Could not delete this entry');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,7 +109,7 @@ export default function CandidatesListPage() {
       }
     }
     fetchCandidates();
-  }, [statusFilter, debouncedPosition, resumeFilter, page, pageSize]);
+  }, [statusFilter, debouncedPosition, resumeFilter, page, pageSize, reloadKey]);
 
   // Clean up object URLs when modal closes or unmounts
   const cleanupBlobUrl = useCallback(() => {
@@ -419,6 +443,21 @@ export default function CandidatesListPage() {
                             <Eye className="h-3.5 w-3.5" />
                             <ChevronRight className="h-3.5 w-3.5 -ml-1 text-slate-400" />
                           </button>
+
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget(c);
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Delete this entry"
+                              aria-label={`Delete ${c.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -514,6 +553,48 @@ export default function CandidatesListPage() {
           </div>
         </div>
       </Card>
+
+      {/* Delete confirmation */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-700 flex items-center justify-center shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Delete this interview entry?</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  <span className="font-semibold text-slate-800">{deleteTarget.name}</span> — {deleteTarget.position}. The
+                  candidate and all their interview rounds will be removed from this list.
+                </p>
+              </div>
+            </div>
+            {deleteError && (
+              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2">{deleteError}</p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                disabled={deleting}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs cursor-pointer disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* IN-APP RESUME PREVIEW MODAL                                           */}

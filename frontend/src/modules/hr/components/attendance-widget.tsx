@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Card, Button, Badge, Spinner, Alert, SelectField, Dropdown } from '@/shared/ui';
 import { useMyAttendance } from '../hooks/use-attendance';
 import { attendanceApi } from '../api';
-import { WorkType } from '../types';
+import type { Attendance, WorkType } from '../types';
 import { formatHoursToHM } from '@/shared/utils/formatters';
 
 export type BreakType = 'Lunch' | 'Tea' | 'Other';
@@ -19,6 +19,9 @@ interface CompletedBreak {
   durationMinutes: number;
 }
 
+/** Check-out unlocks this long after check-in (matches backend MIN_MINUTES_BEFORE_CHECKOUT). */
+const CHECKOUT_LOCK_MS = 2 * 60 * 1000;
+
 function formatElapsed(ms: number) {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const hrs = Math.floor(totalSec / 3600);
@@ -32,10 +35,13 @@ function formatElapsed(ms: number) {
 
 export function AttendanceWidget({
   onChange,
+  onCheckedIn,
   className = '',
 }: {
   /** Called after a successful check-in / check-out (e.g. to refresh the nav bar button). */
   onChange?: () => void;
+  /** Called with the saved record right after a successful check-in (e.g. to show a late alert). */
+  onCheckedIn?: (record: Attendance) => void;
   className?: string;
 } = {}) {
   const { data: attendance, isLoading, mutate } = useMyAttendance();
@@ -111,7 +117,16 @@ export function AttendanceWidget({
     void runBreakAction(() => attendanceApi.endBreak());
   };
 
+  // Check-out stays locked for the first 2 minutes after check-in (backend enforces the same),
+  // so a double click on "Check in" can't land on "Check out" by mistake.
+  const checkoutLockSec =
+    isCheckedIn && !isCheckedOut
+      ? Math.max(0, Math.ceil((new Date(todayRecord!.checkInTime!).getTime() + CHECKOUT_LOCK_MS - currentTime) / 1000))
+      : 0;
+
   const handleAction = async (action: 'check-in' | 'check-out') => {
+    if (loading) return; // ignore repeat clicks while a request is in flight
+    if (action === 'check-out' && checkoutLockSec > 0) return;
     setLoading(true);
     setError(null);
     try {
@@ -141,14 +156,16 @@ export function AttendanceWidget({
         gpsFlag = true;
       }
 
+      let checkedIn: Attendance | null = null;
       if (action === 'check-in') {
-        await attendanceApi.checkIn({ gps, workType, deviceInfo: navigator.userAgent });
+        checkedIn = await attendanceApi.checkIn({ gps, workType, deviceInfo: navigator.userAgent });
       } else {
         await attendanceApi.checkOut({ gps });
       }
 
       await mutate();
       onChange?.();
+      if (checkedIn) onCheckedIn?.(checkedIn);
       if (gpsFlag) {
         // Optional: show a toast or note about GPS failure, but do not block
       }
@@ -384,8 +401,12 @@ export function AttendanceWidget({
             variant="secondary"
             onClick={() => handleAction('check-out')}
             isLoading={loading}
+            disabled={checkoutLockSec > 0}
+            title={checkoutLockSec > 0 ? 'Check-out opens 2 minutes after check-in' : undefined}
           >
-            Check Out
+            {checkoutLockSec > 0
+              ? `Check Out available in ${Math.floor(checkoutLockSec / 60)}:${String(checkoutLockSec % 60).padStart(2, '0')}`
+              : 'Check Out'}
           </Button>
         </div>
       )}

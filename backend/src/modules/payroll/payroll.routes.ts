@@ -62,6 +62,13 @@ router.get(
   asyncHandler(PayrollController.getPayrollById),
 );
 
+// Review / edit a slip's attendance deductions — HR and admin only (salary.update).
+router.patch(
+  '/:id/review',
+  requirePermission('salary.update'),
+  asyncHandler(PayrollController.reviewPayroll),
+);
+
 router.post(
   '/:id/pay',
   requirePermission('payroll.process'),

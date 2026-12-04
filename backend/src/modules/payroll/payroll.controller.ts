@@ -5,6 +5,7 @@ import {
   generatePayrollSchema,
   processPaymentSchema,
   listPayrollQuerySchema,
+  reviewPayrollSchema,
 } from './payroll.validator.js';
 
 export class PayrollController {
@@ -53,9 +54,15 @@ export class PayrollController {
     const data = generatePayrollSchema.parse(req.body);
     const result = await PayrollService.generatePayroll(data, req.ctx?.user?.id);
     res.status(201).json({
-      message: `Generated payroll for ${result.generated} employee(s). ${result.skipped} already existed. ${result.notConfigured} unconfigured.`,
+      message: `Generated payroll for ${result.generated} employee(s). ${result.needsReview} need review. ${result.skipped} already existed. ${result.notConfigured} unconfigured.`,
       ...result,
     });
+  }
+
+  static async reviewPayroll(req: Request, res: Response): Promise<void> {
+    const data = reviewPayrollSchema.parse(req.body);
+    const payroll = await PayrollService.reviewPayroll(String(req.params.id), data, req.ctx?.user?.id);
+    res.status(200).json({ message: 'Salary slip saved', payroll });
   }
 
   static async processPayment(req: Request, res: Response): Promise<void> {

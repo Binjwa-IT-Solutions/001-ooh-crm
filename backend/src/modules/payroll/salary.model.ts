@@ -1,10 +1,19 @@
 import mongoose, { Schema, Types } from 'mongoose';
 import { basePlugin, type BaseDocument } from '../../core/db/basePlugin.js';
 
-export interface ISalaryHistoryItem {
+/** PF / ESI settings — percentage deductions taken off the salary each month. */
+export interface IStatutoryFields {
+  pfEnabled: boolean;
+  pfPercent: number;
+  esiEnabled: boolean;
+  esiPercent: number;
+}
+
+export interface ISalaryHistoryItem extends Partial<IStatutoryFields> {
   effectiveFrom: Date;
   basicSalary: number;
   hra: number;
+  /** Shown as "Travel Allowance" (stored as `conveyance` for older records). */
   conveyance: number;
   otherAllowances: number;
   bonus: number;
@@ -17,16 +26,20 @@ export interface ISalaryHistoryItem {
   createdAt: Date;
 }
 
-export interface ISalaryStructure extends BaseDocument {
+export interface ISalaryStructure extends BaseDocument, IStatutoryFields {
   employeeId: Types.ObjectId;
   effectiveFrom: Date;
   basicSalary: number;
   hra: number;
+  /** Shown as "Travel Allowance" (stored as `conveyance` for older records). */
   conveyance: number;
   otherAllowances: number;
   bonus: number;
+  /** Total monthly salary — the components above add up to this. */
   grossSalary: number;
+  /** PF + ESI on the full monthly salary (before attendance). */
   deductions: number;
+  /** Monthly salary − PF − ESI, i.e. take-home with full attendance. */
   netSalary: number;
   notes?: string;
   updatedBy?: Types.ObjectId | null;
@@ -44,6 +57,10 @@ const salaryHistorySchema = new Schema<ISalaryHistoryItem>(
     grossSalary: { type: Number, required: true, min: 0 },
     deductions: { type: Number, default: 0, min: 0 },
     netSalary: { type: Number, required: true, min: 0 },
+    pfEnabled: { type: Boolean, default: false },
+    pfPercent: { type: Number, default: 0, min: 0 },
+    esiEnabled: { type: Boolean, default: false },
+    esiPercent: { type: Number, default: 0, min: 0 },
     notes: { type: String, trim: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     updatedByName: { type: String, trim: true },
@@ -69,6 +86,10 @@ const salaryStructureSchema = new Schema<ISalaryStructure>({
   grossSalary: { type: Number, required: true, min: 0 },
   deductions: { type: Number, default: 0, min: 0 },
   netSalary: { type: Number, required: true, min: 0 },
+  pfEnabled: { type: Boolean, default: false },
+  pfPercent: { type: Number, default: 0, min: 0, max: 100 },
+  esiEnabled: { type: Boolean, default: false },
+  esiPercent: { type: Number, default: 0, min: 0, max: 100 },
   notes: { type: String, trim: true },
   updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   history: { type: [salaryHistorySchema], default: [] },

@@ -111,6 +111,19 @@ router.patch(
   asyncHandler(EmployeesController.update),
 );
 
+router.post(
+  '/:id/end-probation',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.endProbation),
+);
+
+router.post(
+  '/:id/login',
+  requirePermission('employees.manage'),
+  requirePermission('users.create'),
+  asyncHandler(EmployeesController.grantLogin),
+);
+
 router.get(
   '/:id/salary',
   requirePermission('salary.view'),

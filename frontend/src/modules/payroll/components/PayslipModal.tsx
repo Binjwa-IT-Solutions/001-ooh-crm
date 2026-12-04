@@ -19,6 +19,19 @@ export function PayslipModal({ payroll, onClose }: PayslipModalProps) {
   const [isPrinting, setIsPrinting] = useState(false);
   const employee = payroll.employeeId;
   const snapshot = payroll.salaryStructureSnapshot;
+  const b = payroll.breakdown;
+  const att = payroll.attendance;
+  const hm = (m: number) => `${Math.floor(m / 60)}h ${m % 60}m`;
+  const deductionRows: Array<[string, number]> = b
+    ? ([
+        [`Days not employed (${att?.notEmployedDays ?? 0})`, b.notEmployedDeduction],
+        [`Absent / unpaid leave (${b.absentDaysCounted} day(s))`, b.absentDeduction],
+        [`Half days (${b.halfDaysCounted})`, b.halfDayDeduction],
+        [`Late coming (${b.lateDaysCounted} day(s)${b.lateMinutesCounted ? `, ${hm(b.lateMinutesCounted)}` : ''})`, b.lateDeduction],
+        [`Provident Fund (PF ${snapshot.pfPercent ?? 0}%)`, b.pfAmount],
+        [`ESI (${snapshot.esiPercent ?? 0}%)`, b.esiAmount],
+      ] as Array<[string, number]>).filter(([, amount]) => amount > 0)
+    : [];
 
   const handleDownload = async () => {
     setIsDownloading(true);
@@ -172,6 +185,29 @@ export function PayslipModal({ payroll, onClose }: PayslipModalProps) {
             </div>
           </div>
 
+          {att && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Attendance</h4>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 text-xs">
+                {(
+                  [
+                    ['Working days', att.workingDays],
+                    ['Present', att.presentDays],
+                    ['Half days', att.halfDays],
+                    ['Late', `${att.lateDays} (${hm(att.lateMinutes)})`],
+                    ['Absent', att.absentDays],
+                    ['Leave', `${att.paidLeaveDays}${att.unpaidLeaveDays ? ` + ${att.unpaidLeaveDays} unpaid` : ''}`],
+                  ] as Array<[string, React.ReactNode]>
+                ).map(([label, value]) => (
+                  <div key={label}>
+                    <span className="text-slate-500 block">{label}</span>
+                    <strong className="text-slate-900 font-mono">{value}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Salary Components Table */}
           <div className="rounded-xl border border-slate-200 overflow-hidden">
             <div className="bg-slate-100/70 px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
@@ -201,7 +237,7 @@ export function PayslipModal({ payroll, onClose }: PayslipModalProps) {
                 )}
                 {snapshot.conveyance > 0 && (
                   <tr>
-                    <td className="py-2 px-4 text-slate-700">Conveyance / Allowance</td>
+                    <td className="py-2 px-4 text-slate-700">Travel Allowance</td>
                     <td className="py-2 px-4 text-right font-mono font-medium text-slate-900">
                       {formatPaise(snapshot.conveyance)}
                     </td>
@@ -224,14 +260,20 @@ export function PayslipModal({ payroll, onClose }: PayslipModalProps) {
                   </tr>
                 )}
                 <tr className="bg-slate-50 font-semibold text-slate-900">
-                  <td className="py-2.5 px-4">Gross Salary</td>
+                  <td className="py-2.5 px-4">{b ? 'Monthly Salary' : 'Gross Salary'}</td>
                   <td className="py-2.5 px-4 text-right font-mono">
                     {formatPaise(payroll.grossSalary)}
                   </td>
                 </tr>
+                {deductionRows.map(([label, amount]) => (
+                  <tr key={label}>
+                    <td className="py-2 px-4 text-rose-700">{label}</td>
+                    <td className="py-2 px-4 text-right font-mono font-medium text-rose-700">− {formatPaise(amount)}</td>
+                  </tr>
+                ))}
                 {payroll.deductions > 0 && (
                   <tr>
-                    <td className="py-2 px-4 text-rose-700">Applicable Deductions</td>
+                    <td className="py-2 px-4 text-rose-700 font-semibold">Total Deductions</td>
                     <td className="py-2 px-4 text-right font-mono font-medium text-rose-700">
                       − {formatPaise(payroll.deductions)}
                     </td>

@@ -19,6 +19,8 @@ function headline(d: HrDashboardData): string {
   const todo: string[] = [];
   if (d.actions.pendingLeaves) todo.push(plural(d.actions.pendingLeaves, 'leave request'));
   if (d.actions.pendingLogins) todo.push(plural(d.actions.pendingLogins, 'login approval'));
+  const probationDue = d.probation.endingSoon.filter((p) => p.daysLeft <= 7).length;
+  if (probationDue) todo.push(`${plural(probationDue, 'probation review')}`);
   text += todo.length ? ` Waiting on you: ${todo.join(' and ')}.` : ' Nothing is waiting for your approval.';
   return text;
 }
@@ -119,6 +121,45 @@ export function HrDashboard() {
           </ul>
         </Panel>
       </div>
+
+      {/* Probation — reminder for HR to review and confirm new joiners */}
+      <Panel
+        title="Probation ending soon"
+        subtitle={
+          data.probation.total
+            ? `${plural(data.probation.total, 'person', 'people')} on probation · showing the next 30 days and overdue`
+            : 'Nobody is on probation'
+        }
+        action={{ href: '/employees', label: 'Employees' }}
+      >
+        {data.probation.endingSoon.length === 0 ? (
+          <Empty>
+            {data.probation.total ? 'No probation periods end in the next 30 days.' : 'Mark new joiners as on probation from their employee profile.'}
+          </Empty>
+        ) : (
+          <ul>
+            {data.probation.endingSoon.map((p) => (
+              <Row
+                key={p.id}
+                left={
+                  <Link href={`/employees/${p.id}`} className="hover:underline hover:text-[#6E1D1D]">
+                    {p.name}
+                  </Link>
+                }
+                sub={`${p.department ?? 'No department'} · ends ${fmtDay(p.endDate)}`}
+                right={
+                  p.daysLeft < 0
+                    ? `${plural(Math.abs(p.daysLeft), 'day')} overdue`
+                    : p.daysLeft === 0
+                      ? 'Ends today'
+                      : `${plural(p.daysLeft, 'day')} left`
+                }
+                tone={p.daysLeft < 0 ? 'rose' : p.daysLeft <= 7 ? 'amber' : undefined}
+              />
+            ))}
+          </ul>
+        )}
+      </Panel>
 
       {/* People this week */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

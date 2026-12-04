@@ -36,12 +36,19 @@ export interface SalaryStructure {
   effectiveFrom: string;
   basicSalary: number; // paise
   hra: number;
+  /** Travel allowance (stored as `conveyance`). */
   conveyance: number;
   otherAllowances: number;
   bonus: number;
+  /** Total monthly salary. */
   grossSalary: number;
+  /** PF + ESI on the full monthly salary. */
   deductions: number;
   netSalary: number;
+  pfEnabled?: boolean;
+  pfPercent?: number;
+  esiEnabled?: boolean;
+  esiPercent?: number;
   notes?: string;
   updatedBy?: string;
   history: SalaryHistoryItem[];
@@ -58,7 +65,42 @@ export interface SalaryStructureSnapshot {
   grossSalary: number;
   deductions: number;
   netSalary: number;
+  pfEnabled?: boolean;
+  pfPercent?: number;
+  esiEnabled?: boolean;
+  esiPercent?: number;
 }
+
+export interface PayrollAttendance {
+  workingDays: number;
+  notEmployedDays: number;
+  presentDays: number;
+  halfDays: number;
+  lateDays: number;
+  lateMinutes: number;
+  absentDays: number;
+  paidLeaveDays: number;
+  unpaidLeaveDays: number;
+  holidays: number;
+  upcomingDays: number;
+}
+
+export interface PayrollBreakdown {
+  perDayRate: number;
+  absentDaysCounted: number;
+  absentDeduction: number;
+  notEmployedDeduction: number;
+  halfDaysCounted: number;
+  halfDayDeduction: number;
+  lateDaysCounted: number;
+  lateMinutesCounted: number;
+  lateDeduction: number;
+  earnedSalary: number;
+  pfAmount: number;
+  esiAmount: number;
+}
+
+export type PayrollReviewStatus = 'needs_review' | 'ready' | 'reviewed';
 
 export interface Payroll {
   id: string;
@@ -69,6 +111,12 @@ export interface Payroll {
   salaryYear: number;
   periodLabel: string;
   salaryStructureSnapshot: SalaryStructureSnapshot;
+  attendance?: PayrollAttendance | null;
+  breakdown?: PayrollBreakdown | null;
+  reviewStatus?: PayrollReviewStatus;
+  reviewNote?: string;
+  reviewedByName?: string;
+  reviewedAt?: string | null;
   grossSalary: number;
   deductions: number;
   netPayable: number;
@@ -81,15 +129,32 @@ export interface Payroll {
   createdAt: string;
 }
 
+/** All amounts monthly, in paise. Components must add up to monthlySalary. */
 export interface UpsertSalaryPayload {
-  basicSalary: number; // in paise
+  monthlySalary: number;
+  basicSalary: number;
   hra?: number;
+  /** Travel allowance. */
   conveyance?: number;
   otherAllowances?: number;
-  bonus?: number;
-  deductions?: number;
+  pfEnabled?: boolean;
+  pfPercent?: number;
+  esiEnabled?: boolean;
+  esiPercent?: number;
   effectiveFrom?: string;
   notes?: string;
+}
+
+/** HR review of a slip. Amounts in paise. */
+export interface ReviewPayrollPayload {
+  absentDaysCounted?: number;
+  halfDaysCounted?: number;
+  halfDayDeduction?: number;
+  lateDaysCounted?: number;
+  lateMinutesCounted?: number;
+  lateDeduction?: number;
+  reviewNote?: string;
+  refreshAttendance?: boolean;
 }
 
 export interface GeneratePayrollPayload {

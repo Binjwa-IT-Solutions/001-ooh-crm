@@ -80,6 +80,15 @@ function toPayload(values: EmployeeFormValues): Record<string, unknown> {
     payload.emergencyContact = emergency;
   }
 
+  // Probation: always sent, so unticking the box on edit ends probation.
+  // Forms that don't carry the field (undefined) leave it alone.
+  if (typeof values.onProbation === 'boolean') {
+    payload.onProbation = values.onProbation;
+    if (values.onProbation && values.probationMonths?.trim()) {
+      payload.probationMonths = Number(values.probationMonths);
+    }
+  }
+
   return payload;
 }
 
@@ -203,14 +212,37 @@ export const employeesApi = {
       })
       .then((res) => res.employee),
 
+  /** Creates the employee and, when `createLogin` is ticked, their login account in the same call. */
   create: (values: EmployeeFormValues) =>
     api
-      .post<{ employee: Employee }>('/api/employees', toPayload(values))
+      .post<{ employee: Employee }>('/api/employees', {
+        ...toPayload(values),
+        ...(values.createLogin ? { login: { role: values.loginRole, password: values.loginPassword } } : {}),
+      })
       .then((res) => res.employee),
 
-  update: (id: string, values: EmployeeFormValues) =>
+  /** HR / admin: end someone's probation now (confirm them). */
+  endProbation: (id: string, note?: string) =>
     api
-      .patch<{ employee: Employee }>(`/api/employees/${id}`, toPayload(values))
+      .post<{ employee: Employee }>(`/api/employees/${id}/end-probation`, { note })
+      .then((res) => res.employee),
+
+  /**
+   * One save for the whole person. `loginRole` is sent only when it changed;
+   * the server copies name, email and status onto their login itself.
+   */
+  update: (id: string, values: EmployeeFormValues, loginRole?: string) =>
+    api
+      .patch<{ employee: Employee }>(`/api/employees/${id}`, {
+        ...toPayload(values),
+        ...(loginRole ? { loginRole } : {}),
+      })
+      .then((res) => res.employee),
+
+  /** Give an employee with no login access to the CRM. */
+  grantLogin: (id: string, role: string, password: string) =>
+    api
+      .post<{ employee: Employee }>(`/api/employees/${id}/login`, { role, password })
       .then((res) => res.employee),
 
   updateMine: (values: SelfProfileValues) =>

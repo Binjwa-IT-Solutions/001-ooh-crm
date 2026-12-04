@@ -27,6 +27,8 @@ export type MyDashboard =
         hoursWorked: number;
         avgCheckInMinutes: number | null;
         avgLateMinutes: number | null;
+        /** Sum of minutes late across all late check-ins this month. */
+        totalLateMinutes: number;
       };
       leave: {
         balances: { type: string; balance: number; allocated: number; used: number }[];
@@ -42,6 +44,11 @@ export type MyDashboard =
     };
 
 export interface HrDashboardData {
+  /** Everyone on probation; endingSoon = ending within 30 days or overdue (negative daysLeft). */
+  probation: {
+    total: number;
+    endingSoon: { id: string; name: string; department: string | null; endDate: string; daysLeft: number }[];
+  };
   today: {
     date: string;
     isSunday: boolean;

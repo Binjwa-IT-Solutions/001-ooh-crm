@@ -5,6 +5,7 @@ import { withJobLock } from './job-runner.js';
 import { escalationJob } from './escalation.job.js';
 import { leadSlaReleaseJob } from './lead-sla.job.js';
 import { attendanceAutoCloseJob } from './attendance-autoclose.job.js';
+import { probationReminderJob } from './probation-reminder.job.js';
 
 import { profitCalculationJob } from './profitCalculation.job.js';
 
@@ -60,6 +61,14 @@ const JOBS: JobDefinition[] = [
     lockTtlSeconds: 10 * 60,
     description: 'G2 — end-of-day auto-close forgotten check-outs',
     run: attendanceAutoCloseJob,
+  },
+  {
+    name: 'probation-reminder',
+    // 09:30 daily. Tells HR when someone's probation ends within 7 days (once per end date).
+    schedule: '30 9 * * *',
+    lockTtlSeconds: 5 * 60,
+    description: 'Notify HR about probation periods ending soon',
+    run: probationReminderJob,
   },
   {
     name: 'profit-calculation',

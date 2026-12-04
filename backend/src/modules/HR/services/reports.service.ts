@@ -81,7 +81,8 @@ export async function getLateReport(fromDate: string, toDate: string, ctx: Reque
     Attendance,
     {
       date: { $gte: queryStart, $lte: queryEnd },
-      status: 'Late',
+      // isLate survives a later 'Half-Day' status (check-in after 11:59 or short hours)
+      $or: [{ isLate: true }, { status: 'Late' }],
     },
     ctx,
     { ownerField: 'employeeId' },

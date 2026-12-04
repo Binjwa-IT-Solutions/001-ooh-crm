@@ -1,12 +1,29 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, X } from 'lucide-react';
+import { AlertTriangle, Clock, X } from 'lucide-react';
 
 import { useAuth, JUST_SIGNED_IN_KEY } from '@/shared/auth/auth-context';
 import { cx } from '@/shared/ui';
 import { useMyAttendance } from '../hooks/use-attendance';
+import type { Attendance } from '../types';
 import { AttendanceWidget } from './attendance-widget';
+
+/** "45 min" / "2h 05m" */
+function lateLabel(mins: number) {
+  if (mins < 60) return `${mins} min`;
+  return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
+}
+
+/** "10:00" → "10:00 AM" */
+function shiftClock(hhmm?: string) {
+  if (!hhmm) return '';
+  const [h, m] = hhmm.split(':').map(Number);
+  if (Number.isNaN(h)) return hhmm;
+  const d = new Date();
+  d.setHours(h, m || 0, 0, 0);
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
 
 /**
  * Always-visible punch button in the top bar.
@@ -47,6 +64,14 @@ export function AttendanceNavButton() {
   const { data, isLoading, mutate } = useMyAttendance();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  // Late check-in alert, shown right after a late check-in
+  const [lateNotice, setLateNotice] = useState<Attendance | null>(null);
+  const handleCheckedIn = (record: Attendance) => {
+    if (record.isLate || record.status === 'Late' || record.status === 'Half-Day') {
+      setOpen(false);
+      setLateNotice(record);
+    }
+  };
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   // Should the reminder pop up once data arrives? (fresh sign-in, or first visit today)
@@ -175,7 +200,7 @@ export function AttendanceNavButton() {
         {open && (
           <div className="absolute right-0 top-12 z-50 w-[min(92vw,380px)] animate-in fade-in zoom-in-95 duration-150 shadow-2xl rounded-xl">
             {/* No overflow clipping here — the break-type dropdown must be able to overlay outside the panel */}
-            <AttendanceWidget onChange={() => void mutate()} className="overflow-visible" />
+            <AttendanceWidget onChange={() => void mutate()} onCheckedIn={handleCheckedIn} className="overflow-visible" />
           </div>
         )}
       </div>
@@ -215,6 +240,7 @@ export function AttendanceNavButton() {
                 void mutate();
                 dismissReminder();
               }}
+              onCheckedIn={handleCheckedIn}
             />
             <button
               type="button"
@@ -226,6 +252,76 @@ export function AttendanceNavButton() {
           </div>
         </div>
       )}
+
+      {/* Late check-in alert */}
+      {lateNotice && (() => {
+        const halfDay = lateNotice.status === 'Half-Day';
+        const mins = lateNotice.lateMinutes ?? 0;
+        const inAt = lateNotice.checkInTime
+          ? new Date(lateNotice.checkInTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+          : '';
+        const shiftStart = shiftClock(lateNotice.shiftDetails?.startTime);
+        return (
+          <div
+            className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
+            onClick={() => setLateNotice(null)}
+          >
+            <div
+              role="alertdialog"
+              aria-label="Late check-in"
+              className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className={cx('px-6 pt-6 pb-4 text-center', halfDay ? 'bg-rose-50' : 'bg-amber-50')}>
+                <div
+                  className={cx(
+                    'mx-auto h-12 w-12 rounded-full flex items-center justify-center',
+                    halfDay ? 'bg-rose-100 text-rose-600' : 'bg-amber-100 text-amber-600'
+                  )}
+                >
+                  <AlertTriangle className="h-6 w-6" />
+                </div>
+                <p className="mt-3 text-lg font-bold text-slate-900">
+                  {halfDay ? 'Half day marked' : "You're late today"}
+                </p>
+                {mins > 0 && (
+                  <p className={cx('mt-1 text-3xl font-extrabold', halfDay ? 'text-rose-700' : 'text-amber-700')}>
+                    {lateLabel(mins)} late
+                  </p>
+                )}
+              </div>
+              <div className="px-6 py-4 space-y-2 text-sm text-slate-600">
+                <p>
+                  You checked in at <span className="font-semibold text-slate-900">{inAt}</span>
+                  {shiftStart ? (
+                    <>
+                      {' '}— your shift starts at <span className="font-semibold text-slate-900">{shiftStart}</span>.
+                    </>
+                  ) : (
+                    '.'
+                  )}
+                </p>
+                {halfDay && (
+                  <p className="text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2 text-xs font-medium">
+                    Check-ins after 11:59 AM count as a half day, so today is marked as Half-Day.
+                  </p>
+                )}
+                <p className="text-xs text-slate-500">Your late time for this month is shown on your dashboard.</p>
+              </div>
+              <div className="px-6 pb-5">
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => setLateNotice(null)}
+                  className="w-full h-10 rounded-xl bg-[#6E1D1D] hover:bg-[#5a1717] text-white text-sm font-semibold cursor-pointer"
+                >
+                  OK, got it
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }

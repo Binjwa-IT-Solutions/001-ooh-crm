@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Check, X } from "lucide-react";
 import { getVendors } from "@/modules/vendors/api";
 import type { Vendor } from "@/modules/vendors/types";
-import { DatePicker } from "@/shared/ui";
+import { SearchSelect } from "@/shared/ui/search-select";
+import { INDIAN_STATES, citiesOfState } from "@/shared/india-locations";
 
 import type {
   AvailabilityStatus,
@@ -54,35 +55,10 @@ const inputClass =
 const selectClass =
   "w-full rounded-lg border border-[#E8E8EC] bg-white px-3 py-2.5 text-sm text-[#1F2937] outline-none transition focus:border-[#8B2424] focus:ring-1 focus:ring-[#8B2424]";
 
-function today() {
-  const date = new Date();
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-function toInputDate(value?: string) {
-  if (!value) return "";
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value.slice(0, 10);
-  }
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
+/** Days between two dates, inclusive — only used to show a duration for older ATRs that have dates. */
 function calculateDuration(
-  start: string,
-  end: string
+  start?: string | null,
+  end?: string | null
 ) {
   if (!start || !end) return 0;
 
@@ -145,6 +121,11 @@ export default function SiteForm({
   const [city, setCity] =
     useState("");
 
+  const cityOptions = useMemo(
+    () => citiesOfState(state),
+    [state]
+  );
+
   const [location, setLocation] =
     useState("");
 
@@ -154,14 +135,9 @@ export default function SiteForm({
   const [quantity, setQuantity] =
     useState<string>("");
 
-  const [startDate, setStartDate] =
-    useState("");
-
-  const [endDate, setEndDate] =
-    useState("");
-
+  /** Days, as typed; blank = not set (optional). */
   const [duration, setDuration] =
-    useState(0);
+    useState("");
 
   const [availability, setAvailability] =
     useState<AvailabilityStatus>(
@@ -262,9 +238,7 @@ export default function SiteForm({
       setLocation("");
       setMediaType("Billboard");
       setQuantity("");
-      setStartDate(today());
-      setEndDate(today());
-      setDuration(1);
+      setDuration("");
       setAvailability("Available");
       setStatus("On Call");
       setManualFollowUp("");
@@ -317,18 +291,12 @@ export default function SiteForm({
         : ""
     );
 
-    const start =
-      toInputDate(site.startDate);
-
-    const end =
-      toInputDate(site.endDate);
-
-    setStartDate(start);
-    setEndDate(end);
+    const knownDuration =
+      site.duration ||
+      calculateDuration(site.startDate, site.endDate);
 
     setDuration(
-      site.duration ||
-        calculateDuration(start, end)
+      knownDuration > 0 ? String(knownDuration) : ""
     );
 
     setAvailability(
@@ -356,42 +324,6 @@ export default function SiteForm({
 
     setError("");
   }, [site]);
-
-  /* =========================
-     DATE CHANGE
-  ========================= */
-
-  function handleStartDateChange(
-    value: string
-  ) {
-    setStartDate(value);
-
-    const calculated =
-      calculateDuration(
-        value,
-        endDate
-      );
-
-    if (calculated > 0) {
-      setDuration(calculated);
-    }
-  }
-
-  function handleEndDateChange(
-    value: string
-  ) {
-    setEndDate(value);
-
-    const calculated =
-      calculateDuration(
-        startDate,
-        value
-      );
-
-    if (calculated > 0) {
-      setDuration(calculated);
-    }
-  }
 
   /* =========================
      VENDOR MOBILE
@@ -464,13 +396,6 @@ export default function SiteForm({
       return;
     }
 
-    if (!location.trim()) {
-      setError(
-        "Location is required."
-      );
-      return;
-    }
-
     const numQty =
       quantity === "" ? 0 : Number(quantity);
 
@@ -481,22 +406,16 @@ export default function SiteForm({
       return;
     }
 
-    if (!startDate || !endDate) {
-      setError(
-        "Start date and end date are required."
-      );
-      return;
-    }
+    // Duration is optional; when filled it must be whole days, 1 or more.
+    const numDuration =
+      duration.trim() === "" ? null : Number(duration);
 
-    const calculatedDuration =
-      calculateDuration(
-        startDate,
-        endDate
-      );
-
-    if (calculatedDuration <= 0) {
+    if (
+      numDuration !== null &&
+      (!Number.isInteger(numDuration) || numDuration < 1)
+    ) {
       setError(
-        "End date must be after or equal to start date."
+        "Duration must be a whole number of days (1 or more), or leave it blank."
       );
       return;
     }
@@ -536,12 +455,7 @@ export default function SiteForm({
 
         quantity: numQty,
 
-        startDate,
-
-        endDate,
-
-        duration:
-          calculatedDuration,
+        duration: numDuration,
 
         availability,
 
@@ -770,33 +684,55 @@ export default function SiteForm({
               {/* STATE */}
 
               <Field label="State *">
-                <input
-                  type="text"
+                <SearchSelect
                   value={state}
-                  onChange={(e) =>
-                    setState(
-                      e.target.value
-                    )
-                  }
-                  placeholder="Enter state"
+                  options={INDIAN_STATES}
+                  placeholder="Search state"
                   className={inputClass}
+                  onChange={(next) => {
+                    setState(next);
+                    // A city picked for another state no longer fits.
+                    if (
+                      city &&
+                      next !== state &&
+                      !citiesOfState(next).some(
+                        (c) => c.toLowerCase() === city.toLowerCase()
+                      )
+                    ) {
+                      setCity("");
+                    }
+                  }}
                 />
+                <p className="mt-1 text-xs text-[#98A2B3]">
+                  Type to search, then pick from the list
+                </p>
               </Field>
 
               {/* CITY */}
 
               <Field label="City *">
-                <input
-                  type="text"
+                <SearchSelect
                   value={city}
-                  onChange={(e) =>
-                    setCity(
-                      e.target.value
-                    )
+                  options={cityOptions}
+                  allowCustom
+                  placeholder={
+                    state
+                      ? `Search cities in ${state}`
+                      : "Type a city"
                   }
-                  placeholder="Enter city"
+                  emptyText={
+                    state
+                      ? "Not listed — type the city name to use it"
+                      : "Choose a state first, or type a city"
+                  }
                   className={inputClass}
+                  onChange={setCity}
                 />
+                <p className="mt-1 text-xs text-[#98A2B3]">
+                  {state
+                    ? "Pick from the list, or type a city that isn't listed"
+                    : "Choose a state first to see its cities"}
+                </p>
               </Field>
 
             </div>
@@ -811,7 +747,7 @@ export default function SiteForm({
               Location
             </h3>
 
-            <Field label="Location / Landmark *">
+            <Field label="Location / Landmark (optional)">
               <input
                 type="text"
                 value={location}
@@ -895,38 +831,24 @@ export default function SiteForm({
               Duration
             </h3>
 
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
 
-              {/* START */}
+              {/* DURATION — optional, in days */}
 
-              <Field label="Start Date *">
-                <DatePicker
-                  value={startDate}
-                  onChange={handleStartDateChange}
-                  triggerClassName="px-3 py-2 text-sm"
-                />
-              </Field>
-
-              {/* END */}
-
-              <Field label="End Date *">
-                <DatePicker
-                  value={endDate}
-                  min={startDate || undefined}
-                  onChange={handleEndDateChange}
-                  triggerClassName="px-3 py-2 text-sm"
-                />
-              </Field>
-
-              {/* DURATION */}
-
-              <Field label="Duration (Days)">
+              <Field label="Duration in days (optional)">
                 <input
                   type="number"
+                  inputMode="numeric"
                   min={1}
+                  step={1}
+                  placeholder="e.g. 30"
                   value={duration}
-                  readOnly
-                  className={`${inputClass} bg-[#F9FAFB]`}
+                  onChange={(e) =>
+                    setDuration(
+                      e.target.value.replace(/\D/g, "").slice(0, 4)
+                    )
+                  }
+                  className={inputClass}
                 />
               </Field>
 

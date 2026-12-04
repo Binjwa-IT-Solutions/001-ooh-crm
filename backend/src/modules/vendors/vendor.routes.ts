@@ -1,40 +1,25 @@
 import { Router } from "express";
-import multer from "multer";
-import path from "path";
-import fs from "fs";
 
 import { requireAuth } from "../../core/auth/auth-middleware.js";
+import { uploadMany } from "../../core/files/index.js";
 import { requirePermission } from "../../core/rbac/index.js";
 import * as controller from "./vendor.controller.js";
 
-const uploadDir = path.resolve("uploads/vendors");
+/** Vendor paperwork: PDFs, scans/photos, Word and Excel files. */
+export const VENDOR_DOCUMENT_MIME_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+];
 
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, uploadDir);
-  },
-
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-
-    const name = path
-      .basename(file.originalname, ext)
-      .replace(/[^a-zA-Z0-9]/g, "-");
-
-    cb(null, `${Date.now()}-${name}${ext}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: {
-    fileSize: 10 * 1024 * 1024,
-  },
-});
+/** Up to 10 files per request (the shared upload limit). */
+const uploadDocuments = uploadMany("files", 10, VENDOR_DOCUMENT_MIME_TYPES);
 
 const router = Router();
 
@@ -115,8 +100,8 @@ router.patch(
 router.post(
   "/:id/documents",
   requirePermission("vendors.manage"),
-  upload.single("file"),
-  controller.addDocument,
+  uploadDocuments,
+  controller.addDocuments,
 );
 
 router.delete(

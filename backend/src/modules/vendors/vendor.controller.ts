@@ -8,9 +8,11 @@ import * as vendorService
   from "./vendor.service.js";
 
 import {
+  DOCUMENT_TYPES,
   createVendorSchema,
   updateVendorSchema,
 } from "./vendor.validator.js";
+import { ValidationError } from "../../core/errors/index.js";
 
 /* LIST */
 
@@ -296,51 +298,43 @@ export async function registrationStatus(
   }
 }
 
-/* ADD DOCUMENT */
+/* ADD DOCUMENTS (one or many files in the "files" field) */
 
-export async function addDocument(
+export async function addDocuments(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
   try {
-    const document = {
-      type: req.body.type,
-      name:
-        req.file?.originalname ||
-        req.body.name,
-      url: req.file
-        ? `/uploads/vendors/${req.file.filename}`
-        : req.body.url,
-      fileKey: req.file?.filename,
-    };
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
 
-    if (!document.type) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Document type is required",
-      });
+    if (files.length === 0) {
+      throw new ValidationError("Choose at least one file to upload");
     }
 
-    if (!document.name) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Document name is required",
-      });
-    }
+    // One type per file, in the same order ("types" repeated, or a single value for all).
+    const rawTypes = req.body.types ?? req.body.type;
+    const types: unknown[] = Array.isArray(rawTypes) ? rawTypes : [rawTypes];
 
-    const data =
-      await vendorService.addDocument(
-        String(req.params.id),
-        document,
-      );
+    const data = await vendorService.addDocuments(
+      String(req.params.id),
+      files.map((file, i) => {
+        const type = types[i] ?? types[0];
+        return {
+          file,
+          type: (DOCUMENT_TYPES as readonly unknown[]).includes(type)
+            ? (type as (typeof DOCUMENT_TYPES)[number])
+            : "Other",
+        };
+      }),
+    );
 
     res.json({
       success: true,
       message:
-        "Document uploaded successfully",
+        files.length === 1
+          ? "Document uploaded successfully"
+          : `${files.length} documents uploaded successfully`,
       data,
     });
   } catch (error) {

@@ -10,6 +10,7 @@ import type {
   UpsertSalaryPayload,
   GeneratePayrollPayload,
   ProcessPaymentPayload,
+  ReviewPayrollPayload,
 } from './types';
 
 export const payrollApi = {
@@ -101,9 +102,17 @@ export const payrollApi = {
     generated: number;
     skipped: number;
     notConfigured: number;
+    needsReview: number;
     periodLabel: string;
   }> {
     return api.post('/api/payroll/generate', payload);
+  },
+
+  async reviewPayroll(
+    payrollId: string,
+    payload: ReviewPayrollPayload,
+  ): Promise<{ message: string; payroll: Payroll }> {
+    return api.patch<{ message: string; payroll: Payroll }>(`/api/payroll/${payrollId}/review`, payload);
   },
 
   async processPayment(

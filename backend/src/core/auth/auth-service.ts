@@ -433,6 +433,8 @@ export class AuthService {
     role?: Role;
     status?: 'Active' | 'Inactive';
     reportingManagerId?: string;
+    /** Tell HR/admin the new profile needs completing. False when HR created it from the full employee form. */
+    notifyHr?: boolean;
   }): Promise<PublicUser> {
     const email = userData.email.trim().toLowerCase();
 
@@ -462,7 +464,7 @@ export class AuthService {
     });
 
     // Notify HR and Admin users that employee profile requires completion
-    try {
+    if (userData.notifyHr !== false) try {
       const hrAdminUsers = await AuthUser.find({
         role: { $in: ['hr', 'admin'] },
         status: 'Active',

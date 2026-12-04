@@ -24,13 +24,53 @@ export type SalaryPaymentMethod = (typeof SALARY_PAYMENT_METHODS)[number];
 export interface ISalaryStructureSnapshot {
   basicSalary: number;
   hra: number;
+  /** Travel allowance. */
   conveyance: number;
   otherAllowances: number;
   bonus: number;
   grossSalary: number;
   deductions: number;
   netSalary: number;
+  pfEnabled?: boolean;
+  pfPercent?: number;
+  esiEnabled?: boolean;
+  esiPercent?: number;
 }
+
+/** Attendance for the salary month, as counted when the slip was generated / re-synced. */
+export interface IPayrollAttendance {
+  workingDays: number;
+  notEmployedDays: number;
+  presentDays: number;
+  halfDays: number;
+  lateDays: number;
+  lateMinutes: number;
+  absentDays: number;
+  paidLeaveDays: number;
+  unpaidLeaveDays: number;
+  holidays: number;
+  upcomingDays: number;
+}
+
+/** How the net payable was reached — attendance deductions (some set by HR) then PF / ESI. */
+export interface IPayrollBreakdown {
+  perDayRate: number;
+  absentDaysCounted: number;
+  absentDeduction: number;
+  notEmployedDeduction: number;
+  halfDaysCounted: number;
+  halfDayDeduction: number;
+  lateDaysCounted: number;
+  lateMinutesCounted: number;
+  lateDeduction: number;
+  earnedSalary: number;
+  pfAmount: number;
+  esiAmount: number;
+}
+
+/** needs_review → half days / late arrivals for HR to decide; ready → nothing to decide; reviewed → HR saved it. */
+export const PAYROLL_REVIEW_STATUSES = ['needs_review', 'ready', 'reviewed'] as const;
+export type PayrollReviewStatus = (typeof PAYROLL_REVIEW_STATUSES)[number];
 
 export interface IPayroll extends BaseDocument {
   payslipNumber: string;
@@ -39,7 +79,16 @@ export interface IPayroll extends BaseDocument {
   salaryYear: number;
   periodLabel: string; // e.g. "October 2026"
   salaryStructureSnapshot: ISalaryStructureSnapshot;
+  attendance?: IPayrollAttendance | null;
+  breakdown?: IPayrollBreakdown | null;
+  reviewStatus?: PayrollReviewStatus;
+  reviewNote?: string;
+  reviewedBy?: Types.ObjectId | null;
+  reviewedByName?: string;
+  reviewedAt?: Date | null;
+  /** Monthly salary from the structure (before attendance deductions). */
   grossSalary: number;
+  /** Everything taken off: attendance deductions + PF + ESI. */
   deductions: number;
   netPayable: number;
   status: PayrollStatus;
@@ -61,6 +110,47 @@ const salaryStructureSnapshotSchema = new Schema<ISalaryStructureSnapshot>(
     grossSalary: { type: Number, required: true },
     deductions: { type: Number, default: 0 },
     netSalary: { type: Number, required: true },
+    pfEnabled: { type: Boolean, default: false },
+    pfPercent: { type: Number, default: 0 },
+    esiEnabled: { type: Boolean, default: false },
+    esiPercent: { type: Number, default: 0 },
+  },
+  { _id: false },
+);
+
+const num = { type: Number, default: 0 };
+
+const payrollAttendanceSchema = new Schema<IPayrollAttendance>(
+  {
+    workingDays: num,
+    notEmployedDays: num,
+    presentDays: num,
+    halfDays: num,
+    lateDays: num,
+    lateMinutes: num,
+    absentDays: num,
+    paidLeaveDays: num,
+    unpaidLeaveDays: num,
+    holidays: num,
+    upcomingDays: num,
+  },
+  { _id: false },
+);
+
+const payrollBreakdownSchema = new Schema<IPayrollBreakdown>(
+  {
+    perDayRate: num,
+    absentDaysCounted: num,
+    absentDeduction: num,
+    notEmployedDeduction: num,
+    halfDaysCounted: num,
+    halfDayDeduction: num,
+    lateDaysCounted: num,
+    lateMinutesCounted: num,
+    lateDeduction: num,
+    earnedSalary: num,
+    pfAmount: num,
+    esiAmount: num,
   },
   { _id: false },
 );
@@ -99,6 +189,13 @@ const payrollSchema = new Schema<IPayroll>({
     type: salaryStructureSnapshotSchema,
     required: true,
   },
+  attendance: { type: payrollAttendanceSchema, default: null },
+  breakdown: { type: payrollBreakdownSchema, default: null },
+  reviewStatus: { type: String, enum: PAYROLL_REVIEW_STATUSES, default: 'ready', index: true },
+  reviewNote: { type: String, trim: true, default: '' },
+  reviewedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  reviewedByName: { type: String, trim: true, default: '' },
+  reviewedAt: { type: Date, default: null },
   grossSalary: {
     type: Number,
     required: true,

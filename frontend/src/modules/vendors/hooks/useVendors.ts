@@ -7,10 +7,13 @@ import {
   updateVendor,
   deactivateVendor,
   getVendorSites,
+  removeVendorDocument,
+  uploadVendorDocuments,
   type VendorFilters,
 } from "../api";
 
-import type { Vendor, VendorFormData, VendorSite } from "../types";
+import type { PendingVendorFile, Vendor, VendorFormData, VendorSite } from "../types";
+import { toVendorPayload } from "../validation";
 
 export const useVendors = () => {
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -68,6 +71,49 @@ export const useVendors = () => {
     }
   };
 
+  /**
+   * Save from the vendor form: create or update, remove documents the user
+   * took off, then upload the newly picked files. Throws (ApiError) so the form
+   * can show field-level errors; it does not set the page-level error.
+   */
+  const saveVendorForm = async (params: {
+    id?: string;
+    form: VendorFormData;
+    files: PendingVendorFile[];
+    removedDocumentIds: string[];
+  }): Promise<Vendor> => {
+    setSaving(true);
+    try {
+      const payload = toVendorPayload(params.form);
+      let saved: Vendor;
+      if (params.id) {
+        saved = (await updateVendor(params.id, payload)).data;
+        for (const docId of params.removedDocumentIds) {
+          await removeVendorDocument(params.id, docId);
+        }
+      } else {
+        saved = (await createVendor(payload)).data;
+      }
+      if (params.files.length) {
+        // The vendor is already saved; a failed upload must not make the user
+        // submit again (that would create a duplicate). Report it instead.
+        try {
+          const res = await uploadVendorDocuments(saved._id, params.files);
+          if (res?.data) saved = res.data;
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.message : "upload failed";
+          setError(
+            `${saved.name} was saved, but the documents could not be uploaded (${reason}). Open Edit on this vendor and upload them again.`,
+          );
+        }
+      }
+      await loadVendors();
+      return saved;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const deactivate = async (id: string) => {
     setSaving(true);
     setError(null);
@@ -112,6 +158,7 @@ export const useVendors = () => {
     loadFilters,
     addVendor,
     editVendor,
+    saveVendorForm,
     deactivate,
     getSites,
     applyFilters,

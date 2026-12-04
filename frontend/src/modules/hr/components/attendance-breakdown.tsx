@@ -38,6 +38,9 @@ export interface Breakdown {
   breaks: Array<{ type: string; start: Date; end: Date | null; minutes: number }>;
 }
 
+/** Minutes after shift start that still count as on time (backend default shift grace). */
+const LATE_GRACE_MINUTES = 15;
+
 function atClock(base: Date, hhmm?: string | null): Date | null {
   if (!hhmm) return null;
   const [h, m] = hhmm.split(':').map(Number);
@@ -74,7 +77,11 @@ export function computeBreakdown(r: BreakdownInput, now: Date = new Date()): Bre
 
   const shiftStart = atClock(inAt, r.shiftStart);
   const shiftEnd = atClock(inAt, r.shiftEnd);
-  const lateMinutes = shiftStart && r.status === 'Late' ? minsBetween(shiftStart, inAt) : 0;
+  // From the check-in time, not only status 'Late': a late check-in becomes 'Half-Day' at check-out
+  // when hours are short, and must still show as late.
+  const minsPastStart = shiftStart ? minsBetween(shiftStart, inAt) : 0;
+  // Late is counted from the end of the grace period (shift start + 15 min)
+  const lateMinutes = Math.max(0, minsPastStart - LATE_GRACE_MINUTES);
   const earlyLeaveMinutes = outAt && shiftEnd && outAt < shiftEnd ? minsBetween(outAt, shiftEnd) : 0;
 
   return {
@@ -133,7 +140,7 @@ export function AttendanceBreakdown({ record, now }: { record: BreakdownInput; n
         <dl className="space-y-1.5">
           {row('Shift', `${shiftLabel(record.shiftStart)} – ${shiftLabel(record.shiftEnd)}`)}
           {row(
-            'Came in',
+            'Check In',
             <>
               {fmtClock(record.checkInTime)}{' '}
               {b.lateMinutes > 0 ? (
@@ -144,7 +151,7 @@ export function AttendanceBreakdown({ record, now }: { record: BreakdownInput; n
             </>,
           )}
           {row(
-            'Left',
+            'Check Out',
             b.live ? (
               <span className="text-emerald-700">Still working</span>
             ) : (
@@ -185,7 +192,7 @@ export function AttendanceBreakdown({ record, now }: { record: BreakdownInput; n
           Hours {b.live && <span className="normal-case font-medium text-emerald-700">(live, up to now)</span>}
         </p>
         <dl className="space-y-1.5">
-          {row('In office (check-in → check-out)', fmtMins(b.grossMinutes))}
+          {row('Total login time (check-in → check-out)', fmtMins(b.grossMinutes))}
           {row('Breaks', `− ${fmtMins(b.breakMinutes)}`)}
           {row('Net worked', fmtMins(b.netMinutes), 'text-slate-900')}
           {row('Required', fmtMins(b.requiredMinutes), 'text-slate-500')}

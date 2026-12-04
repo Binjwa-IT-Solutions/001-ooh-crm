@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import type { RequestContext } from '../../core/context.js';
 import { toObjectId } from '../../core/db/basePlugin.js';
-import { NotFoundError } from '../../core/errors/index.js';
+import { ForbiddenError, NotFoundError } from '../../core/errors/index.js';
 import { fileService } from '../../core/files/index.js';
 import { CandidateModel, type Candidate, type InterviewRound } from './candidates.model.js';
 import type { CreateCandidateInput, ListCandidatesQuery, UpdateCandidateInput, InterviewRoundInput } from './candidates.validator.js';
@@ -266,6 +266,24 @@ export const candidateService = {
     }
 
     return { ...populated, resumeUrl };
+  },
+
+  /**
+   * Remove a candidate / interview entry. HR and admin only. Soft delete: the
+   * record (and resume file) is kept with deletedAt set, so it drops out of every
+   * list but can be recovered from the database if removed by mistake.
+   */
+  async remove(id: string, ctx: RequestContext) {
+    if (ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
+      throw new ForbiddenError('Only HR or an admin can delete interview entries');
+    }
+    const candidate = await CandidateModel.findOneAndUpdate(
+      { _id: id, deletedAt: null },
+      { $set: { deletedAt: new Date(), updatedBy: toObjectId(ctx.user.id) } },
+      { new: true }
+    );
+    if (!candidate) throw new NotFoundError('Candidate not found');
+    return { id: String(candidate._id), name: candidate.name };
   },
 
   async deleteRound(id: string, roundId: string, ctx: RequestContext) {

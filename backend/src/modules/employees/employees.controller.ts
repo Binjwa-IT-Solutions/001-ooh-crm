@@ -7,7 +7,9 @@ import {
   assignTeamMemberSchema,
   createEmployeeSchema,
   createTeamSchema,
+  endProbationSchema,
   employeeIdSchema,
+  grantLoginSchema,
   listEmployeesSchema,
   reassignTeamMemberSchema,
   updateEmployeeSchema,
@@ -170,6 +172,22 @@ export class EmployeesController {
     const input = updateEmployeeSchema.parse(req.body);
     const employee = await employeeService.update(id, input, context(req));
     res.status(200).json({ message: 'Employee updated', employee });
+  }
+
+  /** POST /api/employees/:id/end-probation — HR / admin confirm someone. */
+  static async endProbation(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const { note } = endProbationSchema.parse(req.body ?? {});
+    const employee = await employeeService.endProbation(id, note, context(req));
+    res.status(200).json({ message: 'Probation ended', employee });
+  }
+
+  /** POST /api/employees/:id/login — give an existing employee a CRM login. */
+  static async grantLogin(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const input = grantLoginSchema.parse(req.body);
+    const employee = await employeeService.grantLogin(id, input, context(req));
+    res.status(201).json({ message: 'Login access granted', employee });
   }
 
   /** DELETE /api/employees/:id — soft delete. */

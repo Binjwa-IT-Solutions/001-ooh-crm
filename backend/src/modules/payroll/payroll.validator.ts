@@ -1,4 +1,4 @@
-import { z } from 'zod';
+﻿import { z } from 'zod';
 import { PAYROLL_STATUSES, SALARY_PAYMENT_METHODS } from './payroll.model.js';
 
 export const objectId = z
@@ -8,15 +8,47 @@ export const objectId = z
 
 export const isoDate = z.coerce.date();
 
-export const upsertSalarySchema = z.object({
-  effectiveFrom: isoDate.optional().default(() => new Date()),
-  basicSalary: z.coerce.number().min(0, 'Basic salary must be non-negative'),
-  hra: z.coerce.number().min(0).optional().default(0),
-  conveyance: z.coerce.number().min(0).optional().default(0),
-  otherAllowances: z.coerce.number().min(0).optional().default(0),
-  bonus: z.coerce.number().min(0).optional().default(0),
-  deductions: z.coerce.number().min(0).optional().default(0),
-  notes: z.string().trim().optional(),
+const paise = z.coerce.number().int('Amount must be in whole paise').min(0);
+const percent = z.coerce.number().min(0).max(100);
+
+/**
+ * Salary structure. All amounts are monthly, in paise.
+ * HR enters the total monthly salary first, then splits it into components that
+ * must add up to it exactly. PF / ESI are percentages taken off each month.
+ */
+export const upsertSalarySchema = z
+  .object({
+    effectiveFrom: isoDate.optional().default(() => new Date()),
+    monthlySalary: paise.refine((v) => v > 0, 'Monthly salary must be greater than 0'),
+    basicSalary: paise,
+    hra: paise.optional().default(0),
+    /** Travel allowance. */
+    conveyance: paise.optional().default(0),
+    otherAllowances: paise.optional().default(0),
+    pfEnabled: z.boolean().optional().default(false),
+    pfPercent: percent.optional().default(0),
+    esiEnabled: z.boolean().optional().default(false),
+    esiPercent: percent.optional().default(0),
+    notes: z.string().trim().optional(),
+  })
+  .refine((d) => d.basicSalary + d.hra + d.conveyance + d.otherAllowances === d.monthlySalary, {
+    message: 'Basic + HRA + Travel Allowance + Other Allowances must add up to the monthly salary',
+    path: ['basicSalary'],
+  })
+  .refine((d) => !d.pfEnabled || d.pfPercent > 0, { message: 'Enter the PF percentage', path: ['pfPercent'] })
+  .refine((d) => !d.esiEnabled || d.esiPercent > 0, { message: 'Enter the ESI percentage', path: ['esiPercent'] });
+
+/** HR / admin review of a generated slip. Amounts in paise. */
+export const reviewPayrollSchema = z.object({
+  absentDaysCounted: z.coerce.number().min(0).max(31).optional(),
+  halfDaysCounted: z.coerce.number().min(0).max(31).optional(),
+  halfDayDeduction: paise.optional(),
+  lateDaysCounted: z.coerce.number().min(0).max(31).optional(),
+  lateMinutesCounted: z.coerce.number().min(0).optional(),
+  lateDeduction: paise.optional(),
+  reviewNote: z.string().trim().max(500).optional(),
+  /** Re-read attendance for the month before applying the numbers above. */
+  refreshAttendance: z.boolean().optional(),
 });
 
 export const generatePayrollSchema = z.object({
@@ -44,6 +76,7 @@ export const listPayrollQuerySchema = z.object({
 });
 
 export type UpsertSalaryInput = z.infer<typeof upsertSalarySchema>;
+export type ReviewPayrollInput = z.infer<typeof reviewPayrollSchema>;
 export type GeneratePayrollInput = z.infer<typeof generatePayrollSchema>;
 export type ProcessPaymentInput = z.infer<typeof processPaymentSchema>;
 export type ListPayrollQuery = z.infer<typeof listPayrollQuerySchema>;

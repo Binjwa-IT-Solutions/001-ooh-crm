@@ -14,6 +14,7 @@ import { Alert, Button, Card, Spinner, StatusPill } from '@/shared/ui';
 import { employeesApi } from '@/modules/employees/api';
 import { formatDate, formatPaise, initials, tenure } from '@/modules/employees/format';
 import type { Employee } from '@/modules/employees/types';
+import { LoginAccessCard } from '@/modules/employees/components/login-access-card';
 import { EmployeeSalaryTab } from '@/modules/payroll/components/EmployeeSalaryTab';
 import { EmployeeLeaveAttendance } from '@/modules/hr/components/employee-leave-attendance';
 import { User, Clock, CreditCard, FileText, ExternalLink } from 'lucide-react';
@@ -55,7 +56,10 @@ function EmployeeDetail({ id }: { id: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
+  // Ending probation is HR / admin only (the server checks too)
+  const canEndProbation = user?.role === 'hr' || user?.role === 'admin';
+  const [isEndingProbation, setIsEndingProbation] = useState(false);
 
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [reports, setReports] = useState<Employee[]>([]);
@@ -111,7 +115,7 @@ function EmployeeDetail({ id }: { id: string }) {
   async function handleDeactivate() {
     if (!employee) return;
     const confirmed = window.confirm(
-      `Deactivate ${employee.fullName}? The record is kept — attendance, leave and audit history reference it.`,
+      `Deactivate ${employee.fullName}? Their login is switched off too. The record is kept — attendance, leave and audit history reference it.`,
     );
     if (!confirmed) return;
 
@@ -126,6 +130,24 @@ function EmployeeDetail({ id }: { id: string }) {
       setActionError(toErrorMessage(err));
     } finally {
       setIsDeactivating(false);
+    }
+  }
+
+  async function handleEndProbation() {
+    if (!employee) return;
+    const confirmed = window.confirm(
+      `End ${employee.fullName}'s probation now? They will be confirmed and notified.`,
+    );
+    if (!confirmed) return;
+
+    setActionError(null);
+    setIsEndingProbation(true);
+    try {
+      setEmployee(await employeesApi.endProbation(employee.id));
+    } catch (err) {
+      setActionError(toErrorMessage(err));
+    } finally {
+      setIsEndingProbation(false);
     }
   }
 
@@ -182,6 +204,11 @@ function EmployeeDetail({ id }: { id: string }) {
                   Profile Incomplete
                 </span>
               )}
+              {employee.onProbation && (
+                <span className="inline-flex items-center rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-800 border border-violet-300">
+                  On probation
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
               {employee.employeeCode} · {employee.designation || 'No designation'} · {employee.department || 'No department'}
@@ -217,6 +244,43 @@ function EmployeeDetail({ id }: { id: string }) {
           </div>
         </Alert>
       )}
+
+      {employee.onProbation && (() => {
+        const end = employee.probationEndDate ? new Date(employee.probationEndDate) : null;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const daysLeft = end ? Math.round((new Date(end).setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000) : null;
+        const overdue = daysLeft != null && daysLeft < 0;
+        return (
+          <div
+            className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+              overdue ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-violet-200 bg-violet-50 text-violet-900'
+            }`}
+          >
+            <p>
+              <span className="font-semibold">On probation</span>
+              {employee.probationMonths ? ` for ${employee.probationMonths} months` : ''}
+              {end ? ` · ends ${formatDate(employee.probationEndDate)}` : ''}
+              {daysLeft != null &&
+                (overdue
+                  ? ` · ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} overdue — review and end it`
+                  : daysLeft === 0
+                    ? ' · ends today'
+                    : ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left`)}
+            </p>
+            {canEndProbation && (
+              <Button
+                variant="secondary"
+                isLoading={isEndingProbation}
+                onClick={handleEndProbation}
+                className="h-8 text-xs shrink-0"
+              >
+                End probation
+              </Button>
+            )}
+          </div>
+        );
+      })()}
 
       {actionError && <Alert tone="error">{actionError}</Alert>}
 
@@ -283,6 +347,13 @@ function EmployeeDetail({ id }: { id: string }) {
               <Row label="Employment type">{employee.employmentType || '—'}</Row>
               <Row label="Date of joining">{formatDate(employee.dateOfJoining)}</Row>
               <Row label="Tenure">{employee.dateOfJoining ? tenure(employee.dateOfJoining) : '—'}</Row>
+              <Row label="Probation">
+                {employee.onProbation
+                  ? `${employee.probationMonths ?? '—'} months · ends ${formatDate(employee.probationEndDate)}`
+                  : employee.probationEndedAt
+                    ? `Completed · ended ${formatDate(employee.probationEndedAt)}`
+                    : 'Not on probation'}
+              </Row>
               <Row label="Date of exit">{formatDate(employee.dateOfExit)}</Row>
               <Row label="Reports to">
                 {employee.reportingManager ? (
@@ -310,6 +381,8 @@ function EmployeeDetail({ id }: { id: string }) {
                 </Row>
               </Panel>
             )}
+
+            {canManage && <LoginAccessCard employee={employee} onChange={setEmployee} />}
 
             <Panel title="Emergency contact">
               <Row label="Name">{employee.emergencyContact?.name}</Row>

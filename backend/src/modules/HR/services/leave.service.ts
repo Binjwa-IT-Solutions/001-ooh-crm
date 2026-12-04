@@ -53,6 +53,8 @@ export interface LeaveRequestDto {
   decidedByName?: string;
   decidedByRole?: string;
   decidedAt: string | null;
+  /** Probation leave — not taken from the allocated leave pool. */
+  outsideQuota: boolean;
   createdAt: string;
   updatedAt: string;
   employeeName?: string;
@@ -213,12 +215,52 @@ async function usedBeforeCarryExpiry(
     employeeId,
     leaveTypeId: type._id,
     status: 'Approved',
+    outsideQuota: { $ne: true },
     fromDate: { $gte: new Date(Date.UTC(year, 0, 1)), $lte: expiry },
     deletedAt: null,
   })
     .select('days')
     .session(session ?? null);
   return rows.reduce((sum, r) => sum + r.days, 0);
+}
+
+/** Employee fields the leave rules need. */
+const LEAVE_ELIGIBILITY_FIELDS = 'fullName dateOfJoining onProbation probationEndDate probationEndedAt';
+
+type LeaveEligibilityFields = {
+  dateOfJoining?: Date | null;
+  onProbation?: boolean;
+  probationEndDate?: Date | null;
+  probationEndedAt?: Date | null;
+};
+
+/** Far-future date: "never credited" for someone on probation with no end date set. */
+const NEVER = new Date(9999, 0, 1);
+
+/**
+ * The date leave starts being credited from. People on probation get no leave
+ * balance: credit starts when probation ends (or when HR ended it early).
+ * Everyone else accrues from their joining date, as before.
+ */
+export function leaveEligibleFrom(e: LeaveEligibilityFields | null | undefined): Date | null {
+  if (!e) return null;
+  if (e.onProbation) return e.probationEndDate ?? NEVER;
+  if (e.probationEndedAt) return e.probationEndedAt;
+  return e.dateOfJoining ?? null;
+}
+
+/**
+ * Leave starting during probation can still be applied for and approved, but it
+ * sits outside the company's allocated pool: no balance check, no deduction,
+ * nothing restored on cancel. Leave dated on/after the probation end date is normal.
+ */
+export function isProbationLeave(
+  e: LeaveEligibilityFields | null | undefined,
+  fromDate: Date,
+): boolean {
+  if (!e?.onProbation) return false;
+  const end = e.probationEndDate ? day(e.probationEndDate) : null;
+  return !end || day(fromDate) < end;
 }
 
 async function computeFor(
@@ -229,7 +271,7 @@ async function computeFor(
   session?: ClientSession
 ): Promise<{ computed: ComputedBalance; rowId?: unknown }> {
   const [employee, thisYear, lastYear, beforeExpiry] = await Promise.all([
-    Employee.findById(employeeId).select('dateOfJoining').session(session ?? null),
+    Employee.findById(employeeId).select(LEAVE_ELIGIBILITY_FIELDS).session(session ?? null),
     LeaveBalance.findOne({ employeeId, leaveTypeId: type._id, year }).session(session ?? null),
     LeaveBalance.findOne({ employeeId, leaveTypeId: type._id, year: year - 1 }).session(session ?? null),
     usedBeforeCarryExpiry(employeeId, type, year, session),
@@ -238,7 +280,7 @@ async function computeFor(
     policy: policyOf(type),
     year,
     asOf,
-    joinedOn: employee?.dateOfJoining ?? null,
+    joinedOn: leaveEligibleFrom(employee),
     usedThisYear: thisYear?.used ?? 0,
     usedLastYear: lastYear?.used ?? 0,
     usedBeforeCarryExpiry: beforeExpiry,
@@ -267,6 +309,7 @@ function toRequestDto(request: ILeaveRequest): LeaveRequestDto {
       : request.approvedAt
         ? request.approvedAt.toISOString()
         : null,
+    outsideQuota: Boolean(request.outsideQuota),
     createdAt: (request as ILeaveRequest & { createdAt?: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     updatedAt: (request as ILeaveRequest & { updatedAt?: Date }).updatedAt?.toISOString() ?? new Date().toISOString(),
   };
@@ -738,7 +781,7 @@ export async function getBalanceForEmployee(
 
   const [leaveTypes, employee, thisYear, lastYear] = await Promise.all([
     LeaveType.find({ status: 'Active', deletedAt: null }).sort({ name: 1 }),
-    Employee.findById(employeeId).select('dateOfJoining'),
+    Employee.findById(employeeId).select(LEAVE_ELIGIBILITY_FIELDS),
     usedByType(employeeId, year),
     usedByType(employeeId, year - 1),
   ]);
@@ -749,7 +792,7 @@ export async function getBalanceForEmployee(
       const computed = computeBalance({
         policy: policyOf(lt),
         year,
-        joinedOn: employee?.dateOfJoining ?? null,
+        joinedOn: leaveEligibleFrom(employee),
         usedThisYear: row?.used ?? 0,
         usedLastYear: lastYear.get(String(lt._id))?.used ?? 0,
         usedBeforeCarryExpiry: await usedBeforeCarryExpiry(employeeId, lt, year),
@@ -881,6 +924,12 @@ export async function applyLeave(
     throw new ValidationError('To date cannot be before from date');
   }
 
+  // Probation leave is allowed but kept outside the allocated pool (no balance check/deduction)
+  const outsideQuota = isProbationLeave(
+    await Employee.findById(employee.id).select(LEAVE_ELIGIBILITY_FIELDS),
+    fromDate,
+  );
+
   const holidays = await Holiday.find({ date: { $gte: fromDate, $lte: toDate }, deletedAt: null });
   const holidayDates = new Set(holidays.map((h) => day(h.date).getTime()));
   const dates = datesBetween(fromDate, toDate).filter((d) => !holidayDates.has(day(d).getTime()));
@@ -901,7 +950,7 @@ export async function applyLeave(
   }
 
   const balance = await getBalance(employee.id, data.leaveTypeId, fromDate.getUTCFullYear(), fromDate);
-  if (!balance.unlimited && effectiveDays > balance.balance) {
+  if (!outsideQuota && !balance.unlimited && effectiveDays > balance.balance) {
     throw new ValidationError(
       `Insufficient balance: you asked for ${effectiveDays} day(s) of ${leaveType.name} but only ${balance.balance} will be available on that date`
     );
@@ -929,6 +978,7 @@ export async function applyLeave(
     reason: data.reason,
     documentUrl: data.documentUrl,
     approverId,
+    outsideQuota,
     createdBy: toObjectId(ctx.user.id),
     updatedBy: toObjectId(ctx.user.id),
   });
@@ -1192,6 +1242,17 @@ export async function approveLeave(id: string, ctx: RequestContext): Promise<Lea
       throw new ForbiddenError('You are not the designated approver for this leave request');
     }
 
+    // Re-check at approval: they may have been put on probation after applying
+    if (
+      !request.outsideQuota &&
+      isProbationLeave(
+        await Employee.findById(request.employeeId).select(LEAVE_ELIGIBILITY_FIELDS).session(session ?? null),
+        request.fromDate,
+      )
+    ) {
+      request.outsideQuota = true;
+    }
+
     const holidays = await Holiday.find({
       date: { $gte: request.fromDate, $lte: request.toDate },
       deletedAt: null,
@@ -1201,15 +1262,17 @@ export async function approveLeave(id: string, ctx: RequestContext): Promise<Lea
       (d) => !holidayDates.has(day(d).getTime())
     );
 
-    await deductBalance(
-      String(request.employeeId),
-      String(request.leaveTypeId),
-      request.fromDate.getUTCFullYear(),
-      request.days,
-      ctx,
-      session,
-      request.fromDate
-    );
+    if (!request.outsideQuota) {
+      await deductBalance(
+        String(request.employeeId),
+        String(request.leaveTypeId),
+        request.fromDate.getUTCFullYear(),
+        request.days,
+        ctx,
+        session,
+        request.fromDate
+      );
+    }
 
     await markLeaveDates(String(request.employeeId), dates, session, ctx.user.id);
     request.status = 'Approved';
@@ -1293,14 +1356,16 @@ export async function cancelLeave(id: string, ctx: RequestContext): Promise<Leav
         (d) => !holidayDates.has(day(d).getTime())
       );
 
-      await restoreBalance(
-        String(request.employeeId),
-        String(request.leaveTypeId),
-        request.fromDate.getUTCFullYear(),
-        request.days,
-        ctx,
-        session
-      );
+      if (!request.outsideQuota) {
+        await restoreBalance(
+          String(request.employeeId),
+          String(request.leaveTypeId),
+          request.fromDate.getUTCFullYear(),
+          request.days,
+          ctx,
+          session
+        );
+      }
 
       await Attendance.updateMany(
         { employeeId: request.employeeId, date: { $in: dates } },

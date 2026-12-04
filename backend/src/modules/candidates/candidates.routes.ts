@@ -56,6 +56,14 @@ router.patch(
   asyncHandler(candidatesController.update)
 );
 
+// Delete an interview entry — HR / admin only (checked in the service).
+router.delete(
+  '/:id',
+  requireAuth,
+  requirePermission('candidates.manage'),
+  asyncHandler(candidatesController.remove)
+);
+
 router.post(
   '/:id/rounds',
   requireAuth,

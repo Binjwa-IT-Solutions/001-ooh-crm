@@ -33,6 +33,12 @@ export const candidatesController = {
     res.json({ data: candidate });
   },
 
+  async remove(req: Request, res: Response) {
+    const id = req.params.id as string;
+    const result = await candidateService.remove(id, req.ctx!);
+    res.json({ data: result });
+  },
+
   async addRound(req: Request, res: Response) {
     const id = req.params.id as string;
     const input = interviewRoundInputSchema.parse(req.body);

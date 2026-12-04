@@ -11,8 +11,39 @@ import { Alert, Button, Card, EmptyState, SelectField, Spinner, StatusPill, cx }
 
 import { useEmployeeList } from '@/modules/employees/hooks/use-employees';
 import { formatDate, formatPaise, initials } from '@/modules/employees/format';
-import { DEPARTMENTS, EMPLOYEE_STATUSES, type EmployeeListQuery } from '@/modules/employees/types';
-import { UserForm } from '@/modules/users/components/user-form';
+import {
+  DEPARTMENTS,
+  EMPLOYEE_STATUSES,
+  type Employee,
+  type EmployeeListQuery,
+  type LoginFilter,
+} from '@/modules/employees/types';
+import { ROLE_LABELS } from '@/modules/users/types';
+
+/** CRM role chip, or "No login" for HR-only records. */
+function LoginTag({ login }: { login: Employee['login'] }) {
+  if (!login) {
+    return (
+      <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 border border-slate-200">
+        No login
+      </span>
+    );
+  }
+  const label = ROLE_LABELS[login.role as keyof typeof ROLE_LABELS] ?? login.role;
+  return (
+    <span
+      className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium border ${
+        login.status === 'Active'
+          ? 'bg-[#F8E6E6]/60 text-[#6E1D1D] border-[#6E1D1D]/20'
+          : 'bg-slate-100 text-slate-500 border-slate-200 line-through'
+      }`}
+      title={login.status === 'Active' ? 'Can sign in' : 'Login switched off'}
+    >
+      {label}
+    </span>
+  );
+}
+import { EmployeeForm } from '@/modules/employees/components/employee-form';
 import { TeamManagementView } from '@/modules/employees/components/team-management-view';
 
 const PAGE_SIZE = 10;
@@ -24,12 +55,15 @@ function EmployeesMasterView() {
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState<EmployeeListQuery['department']>('');
   const [status, setStatus] = useState<EmployeeListQuery['status']>('');
+  // Default: only people who can sign in to the CRM (the same people as User Management).
+  const [login, setLogin] = useState<LoginFilter>('with');
   const [page, setPage] = useState(1);
 
   const { data, isLoading, error, reload } = useEmployeeList({
     search: search.trim() || undefined,
     department,
     status,
+    login,
     page,
     pageSize: PAGE_SIZE,
     sortBy: 'fullName',
@@ -38,7 +72,7 @@ function EmployeesMasterView() {
   const canManage = hasPermission('employees.manage');
   const canViewSalary = hasPermission('salary.view');
   const showsMoney = hasPermission('employees.sensitive');
-  const hasFilters = search.trim() !== '' || department !== '' || status !== '';
+  const hasFilters = search.trim() !== '' || department !== '' || status !== '' || login !== 'with';
 
   function updateFilter(apply: () => void) {
     apply();
@@ -49,6 +83,7 @@ function EmployeesMasterView() {
     setSearch('');
     setDepartment('');
     setStatus('');
+    setLogin('with');
     setPage(1);
   }
 
@@ -83,7 +118,7 @@ function EmployeesMasterView() {
       </div>
 
       <Card className="border border-[#E6E8EC]">
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-4">
           <div className="space-y-1.5">
             <label
               htmlFor="employee-search"
@@ -119,6 +154,17 @@ function EmployeesMasterView() {
             onChange={(e) =>
               updateFilter(() => setStatus(e.target.value as EmployeeListQuery['status']))
             }
+          />
+
+          <SelectField
+            label="Login"
+            options={[
+              { value: 'with', label: 'Has CRM login' },
+              { value: 'without', label: 'No login (HR record only)' },
+              { value: 'all', label: 'Everyone' },
+            ]}
+            value={login}
+            onChange={(e) => updateFilter(() => setLogin(e.target.value as LoginFilter))}
           />
         </div>
       </Card>
@@ -178,6 +224,7 @@ function EmployeesMasterView() {
               <thead className="border-b border-[#E6E8EC] bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-3 font-medium">Employee</th>
+                  <th className="px-4 py-3 font-medium">CRM role</th>
                   <th className="px-4 py-3 font-medium">Department</th>
                   <th className="px-4 py-3 font-medium">Reports to</th>
                   <th className="px-4 py-3 font-medium">Joined</th>
@@ -206,6 +253,9 @@ function EmployeesMasterView() {
                           </span>
                         </span>
                       </Link>
+                    </td>
+                    <td className="px-4 py-3">
+                      <LoginTag login={employee.login} />
                     </td>
                     <td className="px-4 py-3 text-slate-600">
                       {employee.department || '—'}
@@ -253,6 +303,7 @@ function EmployeesMasterView() {
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      <LoginTag login={employee.login} />
                       <StatusPill status={employee.status} />
                       {employee.isProfileComplete === false && (
                         <span className="inline-flex items-center rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 border border-amber-200">
@@ -381,7 +432,7 @@ function EmployeesTabsContent() {
               )}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>User Creation</span>
+              <span>Add Employee</span>
             </button>
           )}
 
@@ -404,15 +455,10 @@ function EmployeesTabsContent() {
       {/* Tab Content Display */}
       {activeTab === 'employees' && <EmployeesMasterView />}
 
+      {/* One form for new people: the full employee form, with an optional login section */}
       {activeTab === 'user-creation' && canCreateUsers && (
         <div className="space-y-4">
-          <UserForm
-            onSuccess={() => {
-              // Switch back to employees list on successful creation
-              handleTabChange('employees');
-            }}
-            onCancel={() => handleTabChange('employees')}
-          />
+          <EmployeeForm />
         </div>
       )}
 

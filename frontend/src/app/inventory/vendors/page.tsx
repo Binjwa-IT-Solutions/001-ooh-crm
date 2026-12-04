@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import VendorFilters from "@/modules/vendors/components/VendorFilters";
 import VendorTable from "@/modules/vendors/components/VendorTable";
-import VendorForm from "@/modules/vendors/components/VendorForm";
+import VendorForm, { type VendorFormExtras } from "@/modules/vendors/components/VendorForm";
 import VendorDetails from "@/modules/vendors/components/VendorDetails";
 import VendorSitesModal from "@/modules/vendors/components/VendorSitesModal";
 
@@ -23,8 +23,8 @@ export default function VendorsPage() {
     loading,
     saving,
     error,
-    addVendor,
     editVendor,
+    saveVendorForm,
     deactivate,
     getSites,
   } = useVendors();
@@ -354,16 +354,17 @@ export default function VendorsPage() {
   ========================= */
 
   async function handleSubmit(
-    data: VendorFormData
+    data: VendorFormData,
+    extras: VendorFormExtras
   ) {
-    if (editingVendor) {
-      return editVendor(
-        editingVendor._id,
-        data
-      );
-    }
-
-    return addVendor(data);
+    // Throws on failure so the form stays open and marks the wrong fields.
+    await saveVendorForm({
+      id: editingVendor?._id,
+      form: data,
+      files: extras.files,
+      removedDocumentIds: extras.removedDocumentIds,
+    });
+    return true;
   }
 
   /* =========================
@@ -652,19 +653,10 @@ export default function VendorsPage() {
           onClose={() =>
             setFormOpen(false)
           }
-          onSubmit={async (
-            data
-          ) => {
-            const success =
-              await handleSubmit(
-                data
-              );
-
-            if (success) {
-              setFormOpen(false);
-            }
-
-            return success;
+          onSubmit={async (data, extras) => {
+            await handleSubmit(data, extras);
+            setFormOpen(false);
+            return true;
           }}
         />
       )}

@@ -10,6 +10,9 @@ import type { SalaryStructure, SalaryHistoryItem, Payroll } from '../types';
 import { GeneratePayrollModal } from './GeneratePayrollModal';
 import { ProcessPaymentModal } from './ProcessPaymentModal';
 import { PayslipModal } from './PayslipModal';
+import { SalaryConfigModal } from './SalaryConfigModal';
+import { PayrollReviewModal } from './PayrollReviewModal';
+import { ReviewTag } from './ReviewTag';
 import {
   CreditCard,
   Plus,
@@ -50,20 +53,10 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
   const [showGenerateModal, setShowGenerateModal] = useState(false);
   const [payingRecord, setPayingRecord] = useState<Payroll | null>(null);
   const [viewingPayslip, setViewingPayslip] = useState<Payroll | null>(null);
+  const [reviewingRecord, setReviewingRecord] = useState<Payroll | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [payslipBanner, setPayslipBanner] = useState<string | null>(null);
 
-  // Form states (in Rupees for direct human input)
-  const [formBasic, setFormBasic] = useState('');
-  const [formHra, setFormHra] = useState('');
-  const [formConveyance, setFormConveyance] = useState('');
-  const [formOther, setFormOther] = useState('');
-  const [formBonus, setFormBonus] = useState('');
-  const [formDeductions, setFormDeductions] = useState('');
-  const [formEffectiveFrom, setFormEffectiveFrom] = useState('');
-  const [formNotes, setFormNotes] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
 
   const empId = employee?.id || (employee as any)?._id || employee?.employeeCode || '';
 
@@ -103,67 +96,7 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
     fetchPayslips();
   }, [fetchSalary, fetchPayslips]);
 
-  const openEditModal = () => {
-    if (salary) {
-      setFormBasic(String(Math.round(salary.basicSalary / 100)));
-      setFormHra(String(Math.round(salary.hra / 100)));
-      setFormConveyance(String(Math.round(salary.conveyance / 100)));
-      setFormOther(String(Math.round(salary.otherAllowances / 100)));
-      setFormBonus(String(Math.round(salary.bonus / 100)));
-      setFormDeductions(String(Math.round(salary.deductions / 100)));
-      setFormEffectiveFrom(toDateInput(salary.effectiveFrom));
-      setFormNotes(salary.notes || '');
-    } else {
-      setFormBasic('');
-      setFormHra('');
-      setFormConveyance('');
-      setFormOther('');
-      setFormBonus('');
-      setFormDeductions('');
-      setFormEffectiveFrom(new Date().toISOString().slice(0, 10));
-      setFormNotes('');
-    }
-    setSaveError(null);
-    setIsModalOpen(true);
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaveError(null);
-
-    const basicNum = parseFloat(formBasic) || 0;
-    if (basicNum <= 0) {
-      setSaveError('Basic salary must be greater than 0');
-      return;
-    }
-
-    const hraNum = parseFloat(formHra) || 0;
-    const convNum = parseFloat(formConveyance) || 0;
-    const otherNum = parseFloat(formOther) || 0;
-    const bonusNum = parseFloat(formBonus) || 0;
-    const dedNum = parseFloat(formDeductions) || 0;
-
-    setIsSaving(true);
-    try {
-      await payrollApi.upsertEmployeeSalary(empId, {
-        basicSalary: Math.round(basicNum * 100),
-        hra: Math.round(hraNum * 100),
-        conveyance: Math.round(convNum * 100),
-        otherAllowances: Math.round(otherNum * 100),
-        bonus: Math.round(bonusNum * 100),
-        deductions: Math.round(dedNum * 100),
-        effectiveFrom: formEffectiveFrom || new Date().toISOString(),
-        notes: formNotes.trim(),
-      });
-      setIsModalOpen(false);
-      await fetchSalary();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save salary structure';
-      setSaveError(msg);
-    } finally {
-      setIsSaving(false);
-    }
-  };
+  const openEditModal = () => setIsModalOpen(true);
 
   const handleDownloadSlip = async (record: Payroll) => {
     const id = record.id || record._id || '';
@@ -240,15 +173,6 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
     }
   };
 
-  // Live calculations for modal
-  const liveBasic = parseFloat(formBasic) || 0;
-  const liveHra = parseFloat(formHra) || 0;
-  const liveConv = parseFloat(formConveyance) || 0;
-  const liveOther = parseFloat(formOther) || 0;
-  const liveBonus = parseFloat(formBonus) || 0;
-  const liveDeductions = parseFloat(formDeductions) || 0;
-  const liveGross = liveBasic + liveHra + liveConv + liveOther + liveBonus;
-  const liveNet = Math.max(0, liveGross - liveDeductions);
 
   if (isLoading) {
     return (
@@ -413,20 +337,22 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
                       <dd className="font-mono font-medium text-slate-900">{formatPaise(salary.hra)}</dd>
                     </div>
                     <div className="flex justify-between py-2">
-                      <dt className="text-slate-600">Conveyance / Allowance</dt>
+                      <dt className="text-slate-600">Travel Allowance</dt>
                       <dd className="font-mono font-medium text-slate-900">{formatPaise(salary.conveyance)}</dd>
                     </div>
                     <div className="flex justify-between py-2">
                       <dt className="text-slate-600">Other Allowances</dt>
-                      <dd className="font-mono font-medium text-slate-900">{formatPaise(salary.otherAllowances)}</dd>
-                    </div>
-                    <div className="flex justify-between py-2">
-                      <dt className="text-slate-600">Bonus / Incentives</dt>
-                      <dd className="font-mono font-medium text-slate-900">{formatPaise(salary.bonus)}</dd>
+                      <dd className="font-mono font-medium text-slate-900">
+                        {formatPaise(salary.otherAllowances + (salary.bonus || 0))}
+                      </dd>
                     </div>
                     <div className="flex justify-between py-2.5 font-semibold bg-slate-50 px-2 rounded-md mt-1">
-                      <dt className="text-slate-800">Gross Salary</dt>
+                      <dt className="text-slate-800">Monthly Salary</dt>
                       <dd className="font-mono text-slate-900">{formatPaise(salary.grossSalary)}</dd>
+                    </div>
+                    <div className="flex justify-between py-2 text-xs">
+                      <dt className="text-slate-500">Annual CTC</dt>
+                      <dd className="font-mono text-slate-700">{formatPaise(salary.grossSalary * 12)}</dd>
                     </div>
                   </dl>
                 </div>
@@ -438,11 +364,23 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
                   </h4>
                   <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                     <div className="flex justify-between py-2">
-                      <dt className="text-slate-600">Applicable Deductions</dt>
-                      <dd className="font-mono font-medium text-rose-700">{formatPaise(salary.deductions)}</dd>
+                      <dt className="text-slate-600">
+                        PF {salary.pfEnabled ? `(${salary.pfPercent}%)` : '— not deducted'}
+                      </dt>
+                      <dd className="font-mono font-medium text-rose-700">
+                        {formatPaise(salary.pfEnabled ? Math.round((salary.grossSalary * (salary.pfPercent ?? 0)) / 100) : 0)}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between py-2">
+                      <dt className="text-slate-600">
+                        ESI {salary.esiEnabled ? `(${salary.esiPercent}%)` : '— not deducted'}
+                      </dt>
+                      <dd className="font-mono font-medium text-rose-700">
+                        {formatPaise(salary.esiEnabled ? Math.round((salary.grossSalary * (salary.esiPercent ?? 0)) / 100) : 0)}
+                      </dd>
                     </div>
                     <div className="flex justify-between py-2.5 font-bold bg-[#F8E6E6] text-[#6E1D1D] px-2 rounded-md mt-1">
-                      <dt>Net Salary</dt>
+                      <dt>Take-home (full attendance)</dt>
                       <dd className="font-mono">{formatPaise(salary.netSalary)}</dd>
                     </div>
                   </dl>
@@ -454,7 +392,10 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
                       <div className="text-xs text-slate-600 leading-relaxed">
                         <span className="font-semibold text-slate-900">Calculation Transparency:</span>
                         <div className="font-mono mt-1 text-slate-700">
-                          {formatPaise(salary.grossSalary)} (Gross) − {formatPaise(salary.deductions)} (Deductions) = <strong className="text-[#6E1D1D]">{formatPaise(salary.netSalary)} (Net)</strong>
+                          {formatPaise(salary.grossSalary)} (Monthly) − {formatPaise(salary.deductions)} (PF + ESI) = <strong className="text-[#6E1D1D]">{formatPaise(salary.netSalary)} (Net)</strong>
+                        </div>
+                        <div className="mt-1">
+                          Each month&apos;s slip first deducts absent days, half days and late coming, then PF / ESI on what&apos;s left.
                         </div>
                       </div>
                     </div>
@@ -610,6 +551,9 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
                           </td>
                           <td className="py-2.5 px-4">
                             {getStatusBadge(slip.status)}
+                            <div>
+                              <ReviewTag payroll={slip} />
+                            </div>
                           </td>
                           <td className="py-2.5 px-4 text-slate-600">
                             {slip.status === 'Paid' ? (
@@ -634,11 +578,22 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
                           </td>
                           <td className="py-2.5 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
+                              {canManageSalary && slip.status !== 'Paid' && (
+                                <button
+                                  onClick={() => setReviewingRecord(slip)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded"
+                                  title="Review attendance deductions"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  {slip.reviewStatus === 'needs_review' ? 'Review' : 'Edit'}
+                                </button>
+                              )}
                               {canProcess && (slip.status === 'Pending' || slip.status === 'Processed') && (
                                 <button
                                   onClick={() => setPayingRecord(slip)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#6E1D1D] bg-[#F8E6E6] hover:bg-[#F2D1D1] rounded transition-colors"
-                                  title="Disburse / Pay Salary"
+                                  disabled={slip.reviewStatus === 'needs_review'}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#6E1D1D] bg-[#F8E6E6] hover:bg-[#F2D1D1] rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                  title={slip.reviewStatus === 'needs_review' ? 'Review the slip before paying' : 'Disburse / Pay Salary'}
                                 >
                                   <CreditCard className="h-3 w-3" />
                                   Pay
@@ -676,188 +631,16 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
         </>
       )}
 
-      {/* Add / Edit Salary Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="relative w-full max-w-xl rounded-xl bg-white shadow-xl dark:bg-slate-900 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {salary ? 'Edit Salary Structure' : 'Configure Salary Structure'}
-              </h3>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSave} className="p-6 space-y-4">
-              {saveError && <Alert tone="error">{saveError}</Alert>}
-
-              <div className="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                Configuring salary for <strong>{employee.fullName}</strong> ({employee.employeeCode} · {employee.designation || 'No designation'}). All figures are entered in monthly Indian Rupees (₹).
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Basic Salary (₹) <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    required
-                    value={formBasic}
-                    onChange={(e) => setFormBasic(e.target.value)}
-                    placeholder="e.g. 50000"
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm font-mono focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    House Rent Allowance (HRA) (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={formHra}
-                    onChange={(e) => setFormHra(e.target.value)}
-                    placeholder="e.g. 20000"
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm font-mono focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Conveyance / Allowance (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={formConveyance}
-                    onChange={(e) => setFormConveyance(e.target.value)}
-                    placeholder="e.g. 5000"
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm font-mono focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Other Allowances (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={formOther}
-                    onChange={(e) => setFormOther(e.target.value)}
-                    placeholder="e.g. 2000"
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm font-mono focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Bonus / Incentives (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={formBonus}
-                    onChange={(e) => setFormBonus(e.target.value)}
-                    placeholder="e.g. 3000"
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm font-mono focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Total Deductions (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={formDeductions}
-                    onChange={(e) => setFormDeductions(e.target.value)}
-                    placeholder="e.g. 4000"
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm font-mono focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Effective From <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={formEffectiveFrom}
-                    onChange={(e) => setFormEffectiveFrom(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Notes
-                  </label>
-                  <input
-                    type="text"
-                    value={formNotes}
-                    onChange={(e) => setFormNotes(e.target.value)}
-                    placeholder="e.g. Annual revision 2026"
-                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm focus:border-[#6E1D1D] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Real-time Calculation Preview */}
-              <div className="rounded-lg border border-[#6E1D1D]/30 bg-[#FDF8F8] p-4 text-xs">
-                <div className="font-semibold text-[#6E1D1D] mb-1">Live Calculation Preview:</div>
-                <div className="grid grid-cols-3 gap-2 font-mono">
-                  <div>
-                    <span className="text-slate-500 block">Gross:</span>
-                    <strong className="text-slate-900">₹{liveGross.toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Deductions:</span>
-                    <strong className="text-rose-700">₹{liveDeductions.toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Net Payable:</span>
-                    <strong className="text-[#6E1D1D]">₹{liveNet.toLocaleString('en-IN')}</strong>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setIsModalOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  isLoading={isSaving}
-                  className="bg-[#6E1D1D] hover:bg-[#882424] text-white"
-                >
-                  Save Salary Structure
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <SalaryConfigModal
+          employee={employee}
+          salary={salary}
+          onClose={() => setIsModalOpen(false)}
+          onSuccess={() => {
+            setIsModalOpen(false);
+            void fetchSalary();
+          }}
+        />
       )}
 
       {/* Payslip & Payroll Modals */}
@@ -881,6 +664,18 @@ export function EmployeeSalaryTab({ employee }: EmployeeSalaryTabProps) {
           onClose={() => setPayingRecord(null)}
           onSuccess={() => {
             setPayslipBanner('Salary payment disbursed successfully!');
+            fetchPayslips();
+          }}
+        />
+      )}
+
+      {reviewingRecord && (
+        <PayrollReviewModal
+          payroll={reviewingRecord}
+          onClose={() => setReviewingRecord(null)}
+          onSaved={(p) => {
+            setPayslipBanner(`${p.periodLabel} slip saved — net payable ${formatPaise(p.netPayable)}.`);
+            setReviewingRecord(null);
             fetchPayslips();
           }}
         />

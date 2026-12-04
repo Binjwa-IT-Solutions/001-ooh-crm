@@ -122,6 +122,8 @@ export interface ILeaveRequest extends BaseDocument {
   decidedByName?: string;
   decidedByRole?: string;
   decidedAt?: Date | null;
+  /** Taken during probation: approved like any leave, but never counted against the allocated pool. */
+  outsideQuota?: boolean;
 }
 
 const leaveRequestSchema = new Schema<ILeaveRequest>(
@@ -146,6 +148,7 @@ const leaveRequestSchema = new Schema<ILeaveRequest>(
     decidedByName: { type: String, trim: true },
     decidedByRole: { type: String, trim: true },
     decidedAt: { type: Date, default: null },
+    outsideQuota: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

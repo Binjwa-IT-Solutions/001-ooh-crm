@@ -378,9 +378,18 @@ function UserDetailsContent() {
 
         {/* Top Actions */}
         <div className="flex items-center gap-2.5">
+          {user.employeeId && (
+            <Link href={`/employees/${user.employeeId}`}>
+              <Button className="h-9 px-3.5 text-xs bg-[#6E1D1D] hover:bg-[#882424] text-white">
+                <Pencil className="h-3.5 w-3.5 mr-1" />
+                <span>Edit on employee profile</span>
+              </Button>
+            </Link>
+          )}
           {canUpdate && (
             <>
-              {user.status === 'Active' ? (
+              {/* Status is driven by the employee record when there is one. */}
+              {user.employeeId ? null : user.status === 'Active' ? (
                 <Button
                   variant="secondary"
                   onClick={() => openStatusModal('Inactive')}
@@ -444,7 +453,7 @@ function UserDetailsContent() {
                 <span>Reset Password</span>
               </Button>
 
-              {!isEditing && (
+              {!isEditing && !user.employeeId && (
                 <Button
                   onClick={handleStartEdit}
                   className="h-9 px-3.5 text-xs bg-[#6E1D1D] hover:bg-[#882424] text-white"
@@ -457,6 +466,16 @@ function UserDetailsContent() {
           )}
         </div>
       </div>
+
+      {user.employeeId && (
+        <Alert tone="info" title="One profile for this person">
+          Name, work email, role, reporting manager and active / inactive status are edited on their{' '}
+          <Link href={`/employees/${user.employeeId}`} className="font-semibold underline">
+            employee profile
+          </Link>
+          ; the login updates with it. This page is for password, authenticator and device sessions.
+        </Alert>
+      )}
 
       {/* Notification Banner */}
       {feedback && (
