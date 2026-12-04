@@ -428,17 +428,17 @@ export async function processEscalations() {
         // 3. Level-specific operational routing
         try {
           if (level === "L1") {
-            const opsUsers = await AuthUser.find({ role: "ops", status: "Active" }).select("_id").lean();
+            const opsUsers = await AuthUser.find({ role: { $in: ["ops", "ops_manager"] }, status: "Active" }).select("_id").lean();
             for (const u of opsUsers) addUser(u._id);
           } else if (level === "L2") {
             const opsAndManagers = await AuthUser.find({
-              role: { $in: ["ops", "manager"] },
+              role: { $in: ["ops", "ops_manager", "manager"] },
               status: "Active",
             }).select("_id").lean();
             for (const u of opsAndManagers) addUser(u._id);
           } else if (level === "L3") {
             const managersAndAdmins = await AuthUser.find({
-              role: { $in: ["ops", "manager", "admin"] },
+              role: { $in: ["ops", "ops_manager", "manager", "admin"] },
               status: "Active",
             }).select("_id").lean();
             for (const u of managersAndAdmins) addUser(u._id);
@@ -449,7 +449,7 @@ export async function processEscalations() {
 
         // Fallback: If still nobody, notify active Admins and Ops
         if (notifyUserIds.length === 0) {
-          const fallbackUsers = await AuthUser.find({ role: { $in: ["admin", "ops"] }, status: "Active" }).select("_id").lean();
+          const fallbackUsers = await AuthUser.find({ role: { $in: ["admin", "ops", "ops_manager"] }, status: "Active" }).select("_id").lean();
           for (const u of fallbackUsers) addUser(u._id);
         }
 

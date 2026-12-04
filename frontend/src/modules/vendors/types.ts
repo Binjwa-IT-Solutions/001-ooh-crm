@@ -5,12 +5,17 @@ export type RegistrationStatus =
   | "Unregistered"
   | "Pending";
 
-export type VendorType =
-  | "Individual"
-  | "Partnership"
-  | "Company"
-  | "MSME"
-  | "Others";
+/** Vendor Type choices for new / edited vendors (same list as the server). */
+export const VENDOR_TYPES = [
+  "Individual",
+  "Sole Proprietorship",
+  "Partnership Firm",
+  "LLP",
+  "Private Limited Company",
+] as const;
+
+/** Older vendors may still carry an earlier type (Partnership, Company, MSME, Others). */
+export type VendorType = (typeof VENDOR_TYPES)[number] | "Partnership" | "Company" | "MSME" | "Others";
 
 export type PaymentTerms =
   | "Net 30"
@@ -123,7 +128,8 @@ export interface VendorSite {
 
 export interface VendorFormData {
   name: string;
-  vendorType: VendorType;
+  /** "" until picked; vendors with an earlier type must pick one of the new ones when edited. */
+  vendorType: (typeof VENDOR_TYPES)[number] | "";
   registrationStatus: RegistrationStatus;
 
   gstNumber: string;

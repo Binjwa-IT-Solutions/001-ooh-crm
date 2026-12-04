@@ -4,6 +4,12 @@ import { requirePermission } from '../../core/rbac/index.js';
 import { requireAuth } from '../../core/auth/auth-middleware.js';
 import { uploadSingle } from '../../core/files/index.js';
 import { LeadsController } from './leads.controller.js';
+import { ForbiddenError } from '../../core/errors/index.js';
+import {
+  canSeeSalesAtrTeam,
+  getSalesAtrTeam,
+  listSalesAtrs,
+} from './sales-atr.service.js';
 
 export const leadRoutes = Router();
 
@@ -64,6 +70,41 @@ leadRoutes.get(
   '/stats',
   requirePermission('leads.view'),
   asyncHandler(LeadsController.getStats),
+);
+
+// Sales ATR page — follow-up / action logs across leads (scoped to own / direct reports / all)
+leadRoutes.get(
+  '/sales-atrs',
+  requirePermission('leads.log_call'),
+  asyncHandler(async (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const data = await listSalesAtrs(
+      {
+        from: q.from,
+        to: q.to,
+        userId: q.userId,
+        followUpType: q.followUpType,
+        search: q.search,
+        page: q.page ? Number(q.page) : undefined,
+        limit: q.limit ? Number(q.limit) : undefined,
+      },
+      req.ctx!,
+    );
+    res.json(data);
+  }),
+);
+
+// Team Performance — Admin / General Manager / Sales Manager only (executives see only their own ATRs)
+leadRoutes.get(
+  '/sales-atrs/team',
+  requirePermission('leads.log_call'),
+  asyncHandler(async (req, res) => {
+    if (!canSeeSalesAtrTeam(req.ctx!.user.role)) {
+      throw new ForbiddenError('Only managers can see team performance');
+    }
+    const q = req.query as Record<string, string | undefined>;
+    res.json(await getSalesAtrTeam({ from: q.from, to: q.to, teamOf: q.teamOf }, req.ctx!));
+  }),
 );
 
 leadRoutes.get(

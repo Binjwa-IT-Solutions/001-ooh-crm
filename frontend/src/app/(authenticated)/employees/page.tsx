@@ -20,6 +20,49 @@ import {
 } from '@/modules/employees/types';
 import { ROLE_LABELS } from '@/modules/users/types';
 
+/** Whole days from today until the probation end date (0 = ends today, negative = overdue). */
+function probationDaysLeft(endIso: string): number {
+  const end = new Date(endIso);
+  end.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((end.getTime() - today.getTime()) / 86_400_000);
+}
+
+/** "Probation · 23 days left" next to the name; amber in the last week, red once overdue. */
+function ProbationTag({ employee }: { employee: Employee }) {
+  if (!employee.onProbation) return null;
+  const left = employee.probationEndDate ? probationDaysLeft(employee.probationEndDate) : null;
+  const text =
+    left == null
+      ? 'Probation'
+      : left > 1
+        ? `Probation · ${left} days left`
+        : left === 1
+          ? 'Probation · 1 day left'
+          : left === 0
+            ? 'Probation · ends today'
+            : `Probation · ended ${-left} day${left === -1 ? '' : 's'} ago`;
+  const tone =
+    left != null && left < 0
+      ? 'bg-rose-50 text-rose-700 border-rose-200'
+      : left != null && left <= 7
+        ? 'bg-amber-50 text-amber-700 border-amber-200'
+        : 'bg-sky-50 text-sky-700 border-sky-200';
+  return (
+    <span
+      className={cx('inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold border', tone)}
+      title={
+        employee.probationEndDate
+          ? `On probation${employee.probationMonths ? ` for ${employee.probationMonths} months` : ''} · ends ${formatDate(employee.probationEndDate)}${left != null && left < 0 ? ' — waiting for HR to confirm' : ''}`
+          : 'On probation'
+      }
+    >
+      {text}
+    </span>
+  );
+}
+
 /** CRM role chip, or "No login" for HR-only records. */
 function LoginTag({ login }: { login: Employee['login'] }) {
   if (!login) {
@@ -244,8 +287,9 @@ function EmployeesMasterView() {
                           {initials(employee.fullName)}
                         </span>
                         <span>
-                          <span className="block font-medium text-slate-900">
+                          <span className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900">
                             {employee.fullName}
+                            <ProbationTag employee={employee} />
                           </span>
                           <span className="block text-xs text-slate-500">
                             {employee.employeeCode}
@@ -294,8 +338,9 @@ function EmployeesMasterView() {
                 <Card className="p-4 border border-[#E6E8EC]">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="font-medium text-slate-900">
+                      <p className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900">
                         {employee.fullName}
+                        <ProbationTag employee={employee} />
                       </p>
                       <p className="text-xs text-slate-500">
                         {employee.employeeCode}

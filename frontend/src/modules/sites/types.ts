@@ -58,6 +58,8 @@ export interface Site {
   vendorName: string;
   vendorId?: string;
   vendorContact?: string;
+  /** true = the vendor had to be found for this ATR; false = existing vendor. */
+  vendorSearchRequired?: boolean;
 
   availability: AvailabilityStatus;
 
@@ -79,6 +81,13 @@ export interface Site {
   baseCostPerDay?: number;
 
   photos?: string[];
+
+  /** Who filled the ATR (missing on older ATRs). */
+  createdBy?: string | null;
+  createdByName?: string;
+  createdByRole?: string;
+  /** Sales / Operations tab; null on ATRs from before the split. */
+  atrTeam?: AtrTeam | null;
 
   createdAt?: string;
   updatedAt?: string;
@@ -106,6 +115,9 @@ export interface CreateSiteData {
   vendorName: string;
   vendorId?: string;
   vendorContact?: string;
+  vendorSearchRequired?: boolean;
+  /** Admin / General Manager only — sales and ops roles always file under their own team. */
+  atrTeam?: AtrTeam;
 
   availability: AvailabilityStatus;
 
@@ -113,6 +125,8 @@ export interface CreateSiteData {
 
   atrNo?: string;
 }
+
+export type AtrTeam = "sales" | "operations";
 
 export type UpdateSiteData =
   Partial<CreateSiteData>;

@@ -15,23 +15,92 @@ import type {
   AvailabilityStatus,
 } from "@/modules/sites/types";
 
-import SiteFilters from "./SiteFilters";
+import SiteFilters, {
+  rangeForPreset,
+  toYMD,
+  type DatePreset,
+} from "./SiteFilters";
 import SiteForm from "./SiteForm";
 import SiteTable from "./SiteTable";
+import { getAtrTeam } from "../api";
 import { useAuth } from "@/shared/auth/auth-context";
 
 const ITEMS_PER_PAGE = 25;
 
-export default function SitesPage() {
-  const { hasPermission } = useAuth();
+const PRESET_LABELS: Partial<Record<DatePreset, string>> = {
+  today: "Today",
+  yesterday: "Yesterday",
+  last7: "Last 7 days",
+  last30: "Last 30 days",
+  thisMonth: "This month",
+  lastMonth: "Last month",
+};
+
+export function SummaryCard({
+  label,
+  value,
+  hint,
+  accent,
+}: {
+  label: string;
+  value: number | string;
+  hint?: string;
+  accent?: boolean;
+}) {
+  return (
+    <div className={`rounded-xl border p-4 ${accent ? "border-[#8B2424]/30 bg-[#FDF2F2]" : "border-[#E8E8EC] bg-white"}`}>
+      <p className="text-xs font-medium uppercase tracking-wide text-[#667085]">{label}</p>
+      <p className={`mt-1 text-2xl font-semibold ${accent ? "text-[#8B2424]" : "text-[#1F2937]"}`}>{value}</p>
+      {hint && <p className="mt-0.5 text-xs text-[#667085]">{hint}</p>}
+    </div>
+  );
+}
+
+/** Roles that could edit ATRs before the split — the only ones who still can edit those. */
+const LEGACY_EDITOR_ROLES = ["admin", "ops", "ops_manager"];
+
+/**
+ * The Operation ATR list (filters, summary cards, table, add / edit form).
+ *   creatorId set → only that person's ATRs ("My ATRs" or one person opened from Team Performance)
+ *   creatorId unset → every ATR the server lets this user see ("All ATRs")
+ */
+export default function SitesPage({
+  creatorId,
+  initialPreset = "",
+  initialFrom,
+  initialTo,
+  addRequest = 0,
+  onAddHandled,
+}: {
+  creatorId?: string;
+  initialPreset?: DatePreset;
+  /** For a custom range (overrides the preset's dates). */
+  initialFrom?: string;
+  initialTo?: string;
+  /** Bumped by the page header's "+ Add Operation ATR" button to open the form here. */
+  addRequest?: number;
+  onAddHandled?: () => void;
+} = {}) {
+  const { hasPermission, user } = useAuth();
+  const role = user?.role ?? "";
   const canManage = hasPermission("sites.manage");
+
+  /* One list, newest first. Older ATRs (no creator recorded) sit in it like any
+     other; new ones always carry their creator. The server limits rows to
+     own / direct reports / all. */
+
   const {
-    sites,
+    sites: allSites,
     loading,
     error,
     addSite,
     editSite,
   } = useSites();
+
+  const sites = useMemo(
+    () => (creatorId ? allSites.filter((s) => s.createdBy === creatorId) : allSites),
+    [allSites, creatorId]
+  );
 
   /* =========================
      FILTER STATES
@@ -52,6 +121,21 @@ export default function SitesPage() {
   const [status, setStatus] =
     useState<ATRStatus | "">("");
 
+  /* Created-date filter: a preset fills From / To; editing them switches to "Custom range". */
+  const [datePreset, setDatePreset] =
+    useState<DatePreset>(initialPreset);
+  const [dateFrom, setDateFrom] = useState(() => initialFrom ?? rangeForPreset(initialPreset).from);
+  const [dateTo, setDateTo] = useState(() => initialTo ?? rangeForPreset(initialPreset).to);
+
+  const handleDatePreset = (preset: DatePreset) => {
+    setDatePreset(preset);
+    if (preset !== "custom") {
+      const range = rangeForPreset(preset);
+      setDateFrom(range.from);
+      setDateTo(range.to);
+    }
+  };
+
   /* =========================
      FORM
      ========================= */
@@ -64,6 +148,22 @@ export default function SitesPage() {
 
   const [currentPage, setCurrentPage] =
     useState(1);
+
+  useEffect(() => {
+    if (addRequest > 0 && canManage) {
+      setSelectedSite(null);
+      setShowForm(true);
+      onAddHandled?.();
+    }
+  }, [addRequest, canManage, onAddHandled]);
+
+  const tabSites = sites;
+
+  // Older ATRs (no team recorded) stay editable only by those who could edit them before;
+  // the few Sales-filed ones from before Sales moved to leads are read-only here.
+  const canEditSite = (site: Site) =>
+    canManage &&
+    (site.atrTeam === "operations" || (!site.atrTeam && LEGACY_EDITOR_ROLES.includes(role)));
 
   /* =========================
      STATE OPTIONS
@@ -142,7 +242,7 @@ export default function SitesPage() {
       .trim()
       .toLowerCase();
 
-    return sites.filter((site) => {
+    return tabSites.filter((site) => {
       const matchesSearch =
         !query ||
         [
@@ -192,7 +292,16 @@ export default function SitesPage() {
         !availability ||
         site.availability === availability;
 
+      // Created date, inclusive From / To (local calendar days)
+      const createdDay = site.createdAt
+        ? toYMD(new Date(site.createdAt))
+        : "";
+      const matchesDate =
+        (!dateFrom || (createdDay !== "" && createdDay >= dateFrom)) &&
+        (!dateTo || (createdDay !== "" && createdDay <= dateTo));
+
       return (
+        matchesDate &&
         matchesSearch &&
         matchesState &&
         matchesCity &&
@@ -203,7 +312,7 @@ export default function SitesPage() {
       );
     });
   }, [
-    sites,
+    tabSites,
     search,
     state,
     city,
@@ -211,6 +320,8 @@ export default function SitesPage() {
     mediaType,
     status,
     availability,
+    dateFrom,
+    dateTo,
   ]);
 
   /* =========================
@@ -252,6 +363,8 @@ export default function SitesPage() {
     mediaType,
     status,
     availability,
+    dateFrom,
+    dateTo,
   ]);
 
   /* =========================
@@ -295,7 +408,12 @@ export default function SitesPage() {
         data
       );
     } else {
-      await addSite(data);
+      // New ATRs land in the tab they were added from (the server enforces
+      // Sales / Operations for those roles; Admin / GM choose by tab)
+      await addSite({
+        ...data,
+        atrTeam: "operations",
+      });
     }
 
     setShowForm(false);
@@ -316,9 +434,14 @@ export default function SitesPage() {
     setMediaType("");
     setStatus("");
     setAvailability("");
+    setDatePreset("");
+    setDateFrom("");
+    setDateTo("");
   };
 
   const hasFilters =
+    Boolean(dateFrom) ||
+    Boolean(dateTo) ||
     Boolean(search) ||
     Boolean(state) ||
     Boolean(city) ||
@@ -327,56 +450,44 @@ export default function SitesPage() {
     Boolean(status) ||
     Boolean(availability);
 
+  const summary = useMemo(
+    () => ({
+      qty: filteredSites.reduce((n, s) => n + (Number(s.quantity) || 0), 0),
+      found: filteredSites.filter((s) => s.vendorSearchRequired).length,
+      available: filteredSites.filter((s) => s.availability === "Available").length,
+      booked: filteredSites.filter((s) => s.availability === "Booked").length,
+    }),
+    [filteredSites]
+  );
+
+  const periodLabel =
+    datePreset && datePreset !== "custom"
+      ? PRESET_LABELS[datePreset] ?? ""
+      : dateFrom || dateTo
+        ? `${dateFrom || "…"} → ${dateTo || "…"}`
+        : "All dates";
+
+  // Vendors this person created in the period (server-side count)
+  const [vendorsCreated, setVendorsCreated] = useState<number | null>(null);
+  useEffect(() => {
+    if (!creatorId) return;
+    let alive = true;
+    getAtrTeam({ from: dateFrom, to: dateTo })
+      .then((res) => {
+        if (alive) setVendorsCreated(res.rows.find((r) => r.userId === creatorId)?.vendors ?? 0);
+      })
+      .catch(() => alive && setVendorsCreated(null));
+    return () => {
+      alive = false;
+    };
+  }, [creatorId, dateFrom, dateTo]);
+
   return (
-    <div className="min-h-screen bg-white">
-
-      {/* HEADER */}
-
-      <div className="border-b border-[#E8E8EC] bg-white px-6 py-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-
-          <div>
-            <div className="flex items-center gap-2 text-xs text-[#667085]">
-              <span>Media Buying</span>
-              <span>/</span>
-
-              <span className="text-[#A8383B]">
-                ATR Plan
-              </span>
-            </div>
-
-            <h1 className="mt-2 text-xl font-semibold text-[#1F2937]">
-              ATR Plan
-            </h1>
-
-            <p className="mt-1 text-sm text-[#667085]">
-              Manage available ATR plans
-            </p>
-          </div>
-
-          {canManage ? (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedSite(null);
-                setShowForm(true);
-              }}
-              className="rounded-lg bg-[#8B2424] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#741D1D]"
-            >
-              + Add ATR
-            </button>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-amber-500" />
-              Read-Only Access
-            </span>
-          )}
-        </div>
-      </div>
+    <div className="space-y-5">
 
       {/* FILTERS */}
 
-      <section className="mx-6 mt-6 rounded-xl border border-[#E8E8EC] bg-white">
+      <section className="rounded-xl border border-[#E8E8EC] bg-white">
 
         <div className="border-b border-[#E8E8EC] px-5 py-4">
           <h2 className="text-sm font-semibold text-[#1F2937]">
@@ -384,13 +495,25 @@ export default function SitesPage() {
           </h2>
 
           <p className="mt-1 text-xs text-[#667085]">
-            Filter by state, city, vendor,
+            Filter by created date, state, city, vendor,
             type, availability and status
           </p>
         </div>
 
         <div className="p-4">
           <SiteFilters
+            datePreset={datePreset}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDatePresetChange={handleDatePreset}
+            onDateFromChange={(v) => {
+              setDateFrom(v);
+              setDatePreset(v || dateTo ? "custom" : "");
+            }}
+            onDateToChange={(v) => {
+              setDateTo(v);
+              setDatePreset(v || dateFrom ? "custom" : "");
+            }}
             search={search}
             state={state}
             city={city}
@@ -428,13 +551,26 @@ export default function SitesPage() {
         </div>
       </section>
 
+      {/* SUMMARY — follows the filters */}
+
+      <div className={`grid grid-cols-2 gap-3 md:grid-cols-3 ${creatorId ? "xl:grid-cols-6" : "xl:grid-cols-5"}`}>
+        <SummaryCard label="ATRs" value={filteredSites.length} hint={periodLabel} accent />
+        <SummaryCard label="Sites (qty)" value={summary.qty} />
+        <SummaryCard label="Vendors found" value={summary.found} hint="Had to find the vendor" />
+        <SummaryCard label="Available" value={summary.available} />
+        <SummaryCard label="Booked" value={summary.booked} />
+        {creatorId && (
+          <SummaryCard label="Vendors created" value={vendorsCreated ?? "—"} hint={periodLabel} />
+        )}
+      </div>
+
       {/* TABLE */}
 
-      <section className="mx-6 mt-5 rounded-xl border border-[#E8E8EC] bg-white">
+      <section className="rounded-xl border border-[#E8E8EC] bg-white">
 
         <div className="border-b border-[#E8E8EC] px-5 py-4">
           <h2 className="text-sm font-semibold text-[#1F2937]">
-            ATR Plans
+            Operation ATRs
           </h2>
 
           <p className="mt-1 text-xs text-[#667085]">
@@ -458,6 +594,7 @@ export default function SitesPage() {
             <SiteTable
               sites={visibleSites}
               canManage={canManage}
+              canEditSite={canEditSite}
               onEdit={(site) => {
                 setSelectedSite(site);
                 setShowForm(true);

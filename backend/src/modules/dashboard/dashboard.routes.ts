@@ -28,7 +28,7 @@ router.get(
 router.get(
   '/ops',
   requireAuth,
-  requireRole(['ops', 'admin', 'manager']),
+  requireRole(['ops', 'ops_manager', 'admin', 'manager']),
   asyncHandler(async (_req, res) => {
     res.json({ success: true, data: await getOpsDashboard() });
   }),

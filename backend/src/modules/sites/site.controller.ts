@@ -9,7 +9,17 @@ import {
   importSitesFromCsv,
   getSiteStates,
   getSiteCities,
+  getAtrTeam,
+  type AtrViewer,
 } from "./site.service.js";
+
+/** The signed-in user, for ATR visibility (own / team / all). */
+function viewerOf(req: Request): AtrViewer | undefined {
+  const u = req.ctx?.user;
+  return u ? { id: u.id, name: u.name, role: u.role } : undefined;
+}
+
+import { employeeService } from "../employees/employees.service.js";
 
 import {
   createSiteSchema,
@@ -30,7 +40,10 @@ export async function createSite(
       createSiteSchema.parse(req.body);
 
     const atr =
-      await createSiteService(data);
+      await createSiteService(
+        data,
+        viewerOf(req)
+      );
 
     return res.status(201).json({
       success: true,
@@ -59,7 +72,7 @@ export async function getSitesController(
       siteQuerySchema.parse(req.query);
 
     const sites =
-      await getSites(filters);
+      await getSites(filters, viewerOf(req));
 
     return res.status(200).json({
       success: true,
@@ -88,7 +101,7 @@ export async function getSite(
       String(req.params.id);
 
     const atr =
-      await getSiteById(id);
+      await getSiteById(id, viewerOf(req));
 
     return res.status(200).json({
       success: true,
@@ -120,7 +133,7 @@ export async function updateSiteController(
       updateSiteSchema.parse(req.body);
 
     const atr =
-      await updateSite(id, data);
+      await updateSite(id, data, viewerOf(req));
 
     return res.status(200).json({
       success: true,
@@ -132,7 +145,8 @@ export async function updateSiteController(
       "Failed to update ATR";
 
     const status =
-      message.includes("48 hours")
+      message.includes("48 hours") ||
+      message.includes("Only Operations or Admin")
         ? 403
         : 400;
 
@@ -216,6 +230,61 @@ export async function getCities(
       message:
         error?.message ||
         "Failed to fetch cities",
+    });
+  }
+}
+
+/* ----------------------------------
+   TEAM PERFORMANCE (ATRs + vendors per person)
+----------------------------------- */
+
+export async function getTeam(
+  req: Request,
+  res: Response
+) {
+  try {
+    const viewer = viewerOf(req);
+    if (!viewer) {
+      return res.status(401).json({ success: false, message: "Sign in required" });
+    }
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const data = await getAtrTeam(viewer, {
+      from: str(req.query.from),
+      to: str(req.query.to),
+      teamOf: str(req.query.teamOf),
+    });
+
+    return res.status(200).json({ success: true, data });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message: error?.message || "Failed to load team performance",
+    });
+  }
+}
+
+/* ----------------------------------
+   SALES PEOPLE (for "Sales Person Name" dropdown)
+----------------------------------- */
+
+export async function getSalesPeople(
+  _req: Request,
+  res: Response
+) {
+  try {
+    const people =
+      await employeeService.listSalesPeopleOptions();
+
+    return res.status(200).json({
+      success: true,
+      data: people,
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message:
+        error?.message ||
+        "Failed to fetch sales people",
     });
   }
 }

@@ -1,3 +1,4 @@
+import { VENDOR_TYPES } from "./vendor.model.js";
 import { z } from "zod";
 
 /**
@@ -9,8 +10,6 @@ import { z } from "zod";
 const gstRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 /** PAN: 5 letters, 4 digits, 1 letter, e.g. ABCDE1234F. */
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-/** IFSC: 4 letters, a zero, 6 letters/digits, e.g. HDFC0001234. */
-const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 /** Udyam Registration Number, e.g. UDYAM-MP-23-0012345. */
 const udyamRegex = /^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/;
 
@@ -61,7 +60,13 @@ const bankSchema = z.object({
     .trim()
     .refine((v) => !v || /^[0-9]{9,18}$/.test(v), "Account number must be 9–18 digits, numbers only")
     .optional(),
-  ifsc: optionalCode(ifscRegex, "IFSC must be 11 characters like HDFC0001234 (4 letters, a zero, then 6 letters/digits)"),
+  // No fixed format: bank codes vary in length. Stored upper-case without spaces.
+  ifsc: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase().replace(/\s+/g, ""))
+    .refine((v) => v.length <= 30, "IFSC is too long — keep it under 30 characters")
+    .optional(),
   branch: optionalText(120),
 });
 
@@ -75,7 +80,7 @@ const documentSchema = z.object({
 const vendorShape = z.object({
   name: z.string().trim().min(1, "Vendor name is required").max(150, "Vendor name is too long"),
 
-  vendorType: z.enum(["Individual", "Partnership", "Company", "MSME", "Others"], {
+  vendorType: z.enum(VENDOR_TYPES, {
     errorMap: () => ({ message: "Pick a vendor type" }),
   }),
 

@@ -1,1 +1,1 @@
-export { default } from '@/modules/sites/components/SitesPage';
+export { default } from '@/modules/sites/components/OperationAtrPage';

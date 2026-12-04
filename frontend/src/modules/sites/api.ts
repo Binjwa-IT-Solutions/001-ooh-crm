@@ -131,6 +131,58 @@ export async function updateSite(
   return result.data;
 }
 
+export interface AtrTeamRow {
+  userId: string;
+  name: string;
+  role: string;
+  managerUserId: string | null;
+  managerName: string | null;
+  /** In the chosen date range. */
+  atrs: number;
+  vendors: number;
+  /** Today, whatever the range. */
+  todayAtrs: number;
+  todayVendors: number;
+  lastAtrAt: string | null;
+}
+
+export interface AtrTeamResponse {
+  rows: AtrTeamRow[];
+  /** Operations Managers to filter by (Admin / General Manager only). */
+  managers: Array<{ userId: string; name: string }>;
+  scope: "all" | "team" | "own";
+}
+
+/** Operation ATRs filled + vendors created per person (server scopes to own / team / all). */
+export async function getAtrTeam(query: {
+  from?: string;
+  to?: string;
+  teamOf?: string;
+} = {}): Promise<AtrTeamResponse> {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) if (v) params.set(k, v);
+  const qs = params.toString();
+  const result = await api.get<{ success: boolean; data: AtrTeamResponse }>(
+    `/api/sites/team${qs ? `?${qs}` : ""}`
+  );
+  return result.data;
+}
+
+export interface SalesPersonOption {
+  id: string;
+  fullName: string;
+  designation: string;
+  employeeCode: string;
+}
+
+/** Active employees in the Sales department, for the "Sales Person Name" dropdown. */
+export async function getSalesPeople(): Promise<SalesPersonOption[]> {
+  const result = await api.get<{ success: boolean; data: SalesPersonOption[] }>(
+    "/api/sites/options/sales-people"
+  );
+  return result.data || [];
+}
+
 export async function importSites(
   csv: string
 ) {

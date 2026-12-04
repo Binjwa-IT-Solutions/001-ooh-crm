@@ -1,3 +1,4 @@
+import { Types } from "mongoose";
 import { Vendor } from "./vendor.model.js";
 import { fileService } from "../../core/files/index.js";
 import { NotFoundError } from "../../core/errors/index.js";
@@ -83,6 +84,37 @@ export const findActiveVendorById = async (id: string) => {
   }
 
   return vendor;
+};
+
+/**
+ * Vendors added per person per day (IST), for the ATR page's team performance.
+ * creatorIds null = everyone. Vendors from before creators were recorded are skipped.
+ */
+export const countVendorsCreatedByDay = async (
+  creatorIds: string[] | null,
+  from: Date,
+  to: Date,
+): Promise<Array<{ userId: string; day: string; count: number }>> => {
+  const match: Record<string, unknown> = {
+    deletedAt: null,
+    createdAt: { $gte: from, $lte: to },
+    createdBy: creatorIds
+      ? { $in: creatorIds.filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id)) }
+      : { $ne: null },
+  };
+  const rows = await Vendor.aggregate([
+    { $match: match },
+    {
+      $group: {
+        _id: {
+          user: "$createdBy",
+          day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "Asia/Kolkata" } },
+        },
+        count: { $sum: 1 },
+      },
+    },
+  ]);
+  return rows.map((r) => ({ userId: String(r._id.user), day: r._id.day, count: r.count }));
 };
 
 export const createVendor = async (data: any) => {

@@ -685,11 +685,15 @@ function UserDetailsContent() {
             {(isEditing ? editRole : user.role) === 'admin' &&
               'Full administrative privileges across all CRM modules, employee master, user creation, role assignment, financials, and configurations.'}
             {(isEditing ? editRole : user.role) === 'manager' &&
-              'Access to team leads, quotations, manager approvals, campaign management, and reporting.'}
+              'Sees all data across departments, grouped by department manager and their team: leads, quotations, approvals, campaigns, ATRs and reports.'}
+            {(isEditing ? editRole : user.role) === 'sales_manager' &&
+              'Everything a Sales Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
+            {(isEditing ? editRole : user.role) === 'ops_manager' &&
+              'Everything an Operations Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
             {(isEditing ? editRole : user.role) === 'sales_agent' &&
-              'Access to create, update, and follow up on leads, quotations, and active campaigns.'}
+              'Access to create, update, and follow up on leads, quotations, active campaigns, and their own Sales ATRs.'}
             {(isEditing ? editRole : user.role) === 'ops' &&
-              'Access to sites inventory, vendor operations, purchase orders, tasks, and proof uploads.'}
+              'Access to sites inventory, vendor operations, purchase orders, tasks, proof uploads, and their own Operations ATRs.'}
             {(isEditing ? editRole : user.role) === 'finance' &&
               'Access to payment tracking, invoices, purchase orders, financial reports, and sensitive employee details.'}
             {(isEditing ? editRole : user.role) === 'hr' &&

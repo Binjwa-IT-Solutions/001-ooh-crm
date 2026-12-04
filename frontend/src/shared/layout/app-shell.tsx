@@ -67,6 +67,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'SALES',
     items: [
       { href: '/leads', label: 'Leads', icon: Users, permission: 'leads.view' },
+      { href: '/sales-atr', label: 'Sales ATR', icon: ClipboardCheck, permission: 'leads.log_call' },
       { href: '/quotations', label: 'Quotations', icon: FileText, permission: 'quotations.view' },
       {
         href: '/my-campaigns',
@@ -91,7 +92,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'OPERATIONS',
     items: [
       { href: '/vendors', label: 'Vendors', icon: Building2, permission: 'vendors.view' },
-      { href: '/sites', label: 'ATR', icon: MapPin, permission: 'sites.view' },
+      { href: '/sites', label: 'Operation ATR', icon: MapPin, permission: 'sites.view' },
       {
         href: '/purchase-orders',
         label: 'Purchase Orders',
@@ -109,7 +110,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Escalations',
         icon: ArrowUpRight,
         permission: 'tasks.view',
-        roles: ['admin', 'superadmin', 'manager', 'ops'],
+        roles: ['admin', 'superadmin', 'manager', 'ops', 'ops_manager'],
       },
       { href: '/proofs', label: 'Proofs', icon: Camera, permission: 'proofs.view' },
     ],

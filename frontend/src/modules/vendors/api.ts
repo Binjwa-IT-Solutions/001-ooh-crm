@@ -13,7 +13,7 @@ export interface VendorFilters {
   city?: string;
   status?: "Active" | "Inactive";
   registrationStatus?: "Registered" | "Unregistered" | "Pending";
-  vendorType?: "Individual" | "Partnership" | "Company" | "MSME" | "Others";
+  vendorType?: string;
 }
 
 export interface VendorFilterOptionsResponse {

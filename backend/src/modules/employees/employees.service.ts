@@ -942,6 +942,61 @@ export const employeeService = {
     }));
   },
 
+  /**
+   * Active employees in the Sales department — names only, for the ATR form's
+   * "Sales Person Name" dropdown. Not scoped by the caller: Operations fills ATRs
+   * for any sales person, and gets nothing beyond name / code / designation.
+   */
+  async listSalesPeopleOptions(): Promise<
+    Array<{ id: string; fullName: string; designation: string; employeeCode: string }>
+  > {
+    const documents = await Employee.find({ department: 'Sales', status: 'Active', deletedAt: null })
+      .sort({ fullName: 1 })
+      .select('fullName designation employeeCode');
+
+    return documents.map((doc) => ({
+      id: String(doc._id),
+      fullName: doc.fullName,
+      designation: doc.designation || '',
+      employeeCode: doc.employeeCode,
+    }));
+  },
+
+  /**
+   * Login user ids of the people who report DIRECTLY to this user
+   * (employees whose Reporting Manager is this user's employee record).
+   */
+  async getDirectReportUserIds(userId: string): Promise<string[]> {
+    if (!Types.ObjectId.isValid(userId)) return [];
+    const me = await Employee.findOne({ userId: toObjectId(userId), deletedAt: null }).select('_id');
+    if (!me) return [];
+    const reports = await Employee.find({ reportingManagerId: me._id, deletedAt: null }).select('userId');
+    return reports.filter((r) => r.userId).map((r) => String(r.userId));
+  },
+
+  /**
+   * For each login user id: the employee's name and their reporting manager's login id + name.
+   * Used to group performance by department manager.
+   */
+  async getReportingInfoForUsers(
+    userIds: string[],
+  ): Promise<Map<string, { fullName: string; managerUserId: string | null; managerName: string | null }>> {
+    const ids = userIds.filter((id) => Types.ObjectId.isValid(id)).map((id) => toObjectId(id));
+    const employees = await Employee.find({ userId: { $in: ids } })
+      .select('userId fullName reportingManagerId')
+      .populate('reportingManagerId', 'fullName userId');
+    const out = new Map<string, { fullName: string; managerUserId: string | null; managerName: string | null }>();
+    for (const e of employees) {
+      const mgr = e.reportingManagerId as unknown as { fullName?: string; userId?: Types.ObjectId } | null;
+      out.set(String(e.userId), {
+        fullName: e.fullName,
+        managerUserId: mgr?.userId ? String(mgr.userId) : null,
+        managerName: mgr?.fullName ?? null,
+      });
+    }
+    return out;
+  },
+
   async getAllActiveEmployees(ctx: RequestContext): Promise<EmployeeDto[]> {
     const documents = await scopedFind(Employee, { status: 'Active' }, ctx).sort({ fullName: 1 });
     const includeSensitive = canSeeSensitive(ctx);
@@ -994,7 +1049,7 @@ export const employeeService = {
    * - Regular Sales Agent / Employee: returns [ctx.user.id]
    */
   async getScopedUserIds(ctx: RequestContext): Promise<Types.ObjectId[] | null> {
-    if (['admin', 'finance', 'hr', 'ops'].includes(ctx.user.role)) {
+    if (['admin', 'finance', 'hr', 'ops', 'ops_manager'].includes(ctx.user.role)) {
       return null;
     }
 
@@ -1028,7 +1083,7 @@ export const employeeService = {
    * - Regular employee: returns [myEmployeeId]
    */
   async getScopedEmployeeIds(ctx: RequestContext): Promise<Types.ObjectId[] | null> {
-    if (['admin', 'finance', 'hr', 'ops'].includes(ctx.user.role)) {
+    if (['admin', 'finance', 'hr', 'ops', 'ops_manager'].includes(ctx.user.role)) {
       return null;
     }
 

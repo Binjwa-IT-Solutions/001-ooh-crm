@@ -1,4 +1,4 @@
-import type { Vendor, VendorFormData } from "./types";
+import { VENDOR_TYPES, type Vendor, type VendorFormData } from "./types";
 
 /** The preset choices; anything else is custom terms typed under "Manual". */
 const STANDARD_PAYMENT_TERMS: string[] = ["Net 30", "Net 45"];
@@ -6,7 +6,7 @@ const STANDARD_PAYMENT_TERMS: string[] = ["Net 30", "Net 45"];
 export function getEmptyVendorForm(): VendorFormData {
   return {
     name: "",
-    vendorType: "Company",
+    vendorType: "",
     registrationStatus: "Pending",
 
     gstNumber: "",
@@ -50,7 +50,10 @@ export function getEmptyVendorForm(): VendorFormData {
 export function vendorToForm(vendor: Vendor): VendorFormData {
   return {
     name: vendor.name || "",
-    vendorType: vendor.vendorType || "Company",
+    // An earlier type (Company, MSME, …) isn't in the new list — pick again when editing
+    vendorType: (VENDOR_TYPES as readonly string[]).includes(vendor.vendorType)
+      ? (vendor.vendorType as VendorFormData["vendorType"])
+      : "",
     registrationStatus: vendor.registrationStatus || "Pending",
 
     gstNumber: vendor.gstNumber || "",

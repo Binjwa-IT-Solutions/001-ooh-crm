@@ -246,7 +246,7 @@ export class MarketingService {
 
   static async getTeamMembers(): Promise<any[]> {
     // Strictly exclude non-marketing roles: Sales Agent, Operations, Finance, and HR
-    const excludedRoles = ['sales_agent', 'ops', 'finance', 'hr'];
+    const excludedRoles = ['sales_agent', 'sales_manager', 'ops', 'ops_manager', 'finance', 'hr'];
 
     return await AuthUser.find({
       deletedAt: null,

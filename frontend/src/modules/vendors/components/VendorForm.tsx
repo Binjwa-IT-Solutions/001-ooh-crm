@@ -9,6 +9,7 @@ import { INDIAN_STATES, citiesOfState } from '@/shared/india-locations';
 
 import {
   VENDOR_DOCUMENT_TYPES,
+  VENDOR_TYPES,
   type PendingVendorFile,
   type Vendor,
   type VendorDocument,
@@ -229,9 +230,11 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
             />
 
             <Select
-              label="Vendor Type"
+              label="Vendor Type *"
               value={form.vendorType}
-              options={['Individual', 'Partnership', 'Company', 'MSME', 'Others']}
+              options={[...VENDOR_TYPES]}
+              placeholder="Select vendor type"
+              error={errors.vendorType}
               onChange={(v) => setField('vendorType', v as VendorFormData['vendorType'])}
             />
 
@@ -440,7 +443,7 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
               label="IFSC"
               value={form.bankDetails.ifsc}
               placeholder="HDFC0001234"
-              maxLength={11}
+              maxLength={30}
               error={errors['bankDetails.ifsc']}
               onChange={(v) => setNested('bankDetails', 'ifsc', v.toUpperCase().replace(/\s/g, ''))}
             />
@@ -694,11 +697,16 @@ function Select({
   value,
   options,
   onChange,
+  placeholder,
+  error,
 }: {
   label: string;
   value: string;
   options: string[];
   onChange: (value: string) => void;
+  /** Shown (and not pickable) while nothing is chosen. */
+  placeholder?: string;
+  error?: string;
 }) {
   return (
     <div>
@@ -707,14 +715,22 @@ function Select({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-xl border border-[#D0D5DD] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8B2424]"
+        className={`w-full rounded-xl border bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8B2424] ${
+          error ? 'border-red-400' : 'border-[#D0D5DD]'
+        }`}
       >
+        {placeholder && (
+          <option value="" disabled>
+            {placeholder}
+          </option>
+        )}
         {options.map((option) => (
           <option key={option} value={option}>
             {option}
           </option>
         ))}
       </select>
+      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
     </div>
   );
 }

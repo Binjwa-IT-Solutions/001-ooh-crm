@@ -109,7 +109,7 @@ export default function MyCampaignsPage() {
   const { user, hasPermission } = useAuth();
   const canManage = hasPermission('campaigns.manage');
   const isManagerOrAdmin = ['admin', 'manager'].includes(user?.role?.toLowerCase() || '');
-  const isSalesAgent = user?.role?.toLowerCase() === 'sales_agent';
+  const isSalesAgent = ['sales_agent', 'sales_manager'].includes(user?.role?.toLowerCase() || '');
 
   // Active top tab
   const [activeTab, setActiveTab] = useState<'all' | 'live' | 'closed' | 'renewals'>('all');

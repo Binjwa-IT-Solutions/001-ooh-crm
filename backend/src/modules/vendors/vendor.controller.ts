@@ -13,6 +13,7 @@ import {
   updateVendorSchema,
 } from "./vendor.validator.js";
 import { ValidationError } from "../../core/errors/index.js";
+import { toObjectId } from "../../core/db/basePlugin.js";
 
 /* LIST */
 
@@ -139,9 +140,15 @@ export async function create(
         req.body,
       );
 
+    // Record who added the vendor (for "my work" / daily performance)
+    const userId = req.ctx?.user?.id;
     const data =
       await vendorService
-        .createVendor(input);
+        .createVendor({
+          ...input,
+          createdBy: userId ? toObjectId(userId) : null,
+          updatedBy: userId ? toObjectId(userId) : null,
+        });
 
     res.status(201).json({
       success: true,

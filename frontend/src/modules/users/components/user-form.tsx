@@ -360,9 +360,11 @@ export function UserForm({
           </div>
           <p className="text-xs text-slate-500 leading-relaxed">
             {values.role === 'admin' && 'Full administrative access across all CRM modules, user management, financials, and configurations.'}
-            {values.role === 'manager' && 'Access to sales pipeline, quotations, team approvals, campaign operations, and reports.'}
-            {values.role === 'sales_agent' && 'Access to create and manage assigned leads, proposals, quotations, and campaign tracking.'}
-            {values.role === 'ops' && 'Access to inventory, site operations, vendors, purchase orders, tasks, and proof uploads.'}
+            {values.role === 'manager' && 'Sees all data across departments, grouped by department manager and their team: sales pipeline, quotations, approvals, campaigns, ATRs and reports.'}
+            {values.role === 'sales_manager' && 'Everything a Sales Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
+            {values.role === 'ops_manager' && 'Everything an Operations Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
+            {values.role === 'sales_agent' && 'Access to create and manage assigned leads, proposals, quotations, campaign tracking, and their own Sales ATRs.'}
+            {values.role === 'ops' && 'Access to inventory, site operations, vendors, purchase orders, tasks, proof uploads, and their own Operations ATRs.'}
             {values.role === 'finance' && 'Access to invoices, payment collections, vendor payouts, financial reporting, and sensitive employee data.'}
             {values.role === 'hr' && 'Access to employee master, attendance tracking, leave requests, candidate interviews, and user viewing.'}
             {/* {values.role === 'employee' && 'Access to self employee portal, attendance check-in, personal leave requests, and assigned tasks.'} */}

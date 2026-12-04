@@ -33,13 +33,12 @@ export const FIELD_HINTS: Record<string, string> = {
   panNumber: '10 characters, e.g. ABCDE1234F',
   gstNumber: '15 characters, e.g. 23ABCDE1234F1Z5 (state code + PAN + 3 characters)',
   udyamRegistration: 'e.g. UDYAM-MP-23-0012345',
-  'bankDetails.ifsc': '11 characters, e.g. HDFC0001234',
+  'bankDetails.ifsc': 'e.g. HDFC0001234',
   'primaryContact.phone': '10-digit mobile, e.g. 9876543210',
 };
 
 const GST = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 const UDYAM = /^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -56,6 +55,7 @@ export function validateVendor(form: VendorFormData): Record<string, string> {
   const e: Record<string, string> = {};
 
   if (!form.name.trim()) e.name = 'Vendor name is required';
+  if (!form.vendorType) e.vendorType = 'Pick a vendor type';
   if (!form.state.trim()) e.state = "Select the vendor's state";
   if (!form.primaryContact.name.trim()) e['primaryContact.name'] = 'Person name is required';
 
@@ -97,9 +97,9 @@ export function validateVendor(form: VendorFormData): Record<string, string> {
     e['bankDetails.accountNumber'] = 'Account number must be 9–18 digits, numbers only';
   }
 
-  const ifsc = code(form.bankDetails.ifsc);
-  if (ifsc && !IFSC.test(ifsc)) {
-    e['bankDetails.ifsc'] = 'IFSC must be 11 characters like HDFC0001234 (4 letters, a zero, then 6 letters/digits)';
+  // IFSC: no fixed format (bank codes vary in length), only a sanity limit
+  if (code(form.bankDetails.ifsc).length > 30) {
+    e['bankDetails.ifsc'] = 'IFSC is too long — keep it under 30 characters';
   }
 
   return e;

@@ -1,6 +1,12 @@
+/**
+ * Role keys match the backend and never change (they're stored on users); only labels do.
+ * manager = General Manager, sales_agent = Sales Executive, ops = Operations Executive.
+ */
 export const ROLES = [
   'admin',
   'manager',
+  'sales_manager',
+  'ops_manager',
   'sales_agent',
   'ops',
   'finance',
@@ -11,6 +17,8 @@ export const ROLES = [
 export const USER_ASSIGNABLE_ROLES = [
   'admin',
   'manager',
+  'sales_manager',
+  'ops_manager',
   'sales_agent',
   'ops',
   'finance',
@@ -23,13 +31,20 @@ export type AssignableRole = (typeof USER_ASSIGNABLE_ROLES)[number];
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Administrator',
-  manager: 'Manager',
-  sales_agent: 'Sales Agent',
-  ops: 'Operations',
+  manager: 'General Manager',
+  sales_manager: 'Sales Manager',
+  ops_manager: 'Operations Manager',
+  sales_agent: 'Sales Executive',
+  ops: 'Operations Executive',
   finance: 'Finance',
   hr: 'HR',
   employee: 'Employee',
 };
+
+/** Sales side: Sales Executive + Sales Manager. */
+export const SALES_ROLES: readonly string[] = ['sales_agent', 'sales_manager'];
+/** Operations side: Operations Executive + Operations Manager. */
+export const OPS_ROLES: readonly string[] = ['ops', 'ops_manager'];
 
 export const USER_STATUSES = ['Active', 'Inactive'] as const;
 export type UserStatus = (typeof USER_STATUSES)[number];

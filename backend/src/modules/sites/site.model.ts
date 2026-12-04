@@ -60,9 +60,19 @@ export interface ISite extends Document {
 
   vendorName: string;
   vendorContact?: string;
+  /** Ticked on the ATR form when the vendor had to be found (not an existing vendor). Stored only. */
+  vendorSearchRequired?: boolean;
 
   availability: AvailabilityStatus | string;
   status: ATRStatus | string;
+
+  /** Who filled the ATR (login user). Null on ATRs created before this was recorded. */
+  createdBy?: mongoose.Types.ObjectId | null;
+  createdByName?: string;
+  /** Their CRM role at the time (sales_agent, ops, admin …). */
+  createdByRole?: string;
+  /** Which tab it belongs to. Null on ATRs created before the split ("Earlier ATRs"). */
+  atrTeam?: "sales" | "operations" | null;
 
   createdAt: Date;
   updatedAt: Date;
@@ -168,6 +178,12 @@ const siteSchema =
         default: "",
       },
 
+      /** true = vendor had to be found for this ATR; false = existing vendor. Informational only. */
+      vendorSearchRequired: {
+        type: Boolean,
+        default: false,
+      },
+
       availability: {
         type: String,
         default: AvailabilityStatus.AVAILABLE,
@@ -176,6 +192,31 @@ const siteSchema =
       status: {
         type: String,
         default: ATRStatus.ON_CALL,
+      },
+
+      createdBy: {
+        type: Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+        index: true,
+      },
+
+      createdByName: {
+        type: String,
+        trim: true,
+        default: "",
+      },
+
+      createdByRole: {
+        type: String,
+        default: "",
+      },
+
+      atrTeam: {
+        type: String,
+        enum: ["sales", "operations", null],
+        default: null,
+        index: true,
       },
 
       deletedAt: {

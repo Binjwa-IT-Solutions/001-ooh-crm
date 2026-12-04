@@ -2156,14 +2156,16 @@ export default function LeadDetailPage() {
                     { value: '', label: '-- Unassigned (Move to Unclaimed Pool) --' },
                     ...agentsList
                       .filter((agent) =>
-                        ['sales_agent', 'manager', 'admin'].includes(agent.role.toLowerCase()),
+                        ['sales_agent', 'sales_manager', 'manager', 'admin'].includes(agent.role.toLowerCase()),
                       )
                       .map((agent) => {
                         const roleLabel =
                           agent.role.toLowerCase() === 'sales_agent'
-                            ? 'Sales Agent'
+                            ? 'Sales Executive'
+                            : agent.role.toLowerCase() === 'sales_manager'
+                            ? 'Sales Manager'
                             : agent.role.toLowerCase() === 'manager'
-                            ? 'Manager'
+                            ? 'General Manager'
                             : 'Admin';
                         return {
                           value: agent._id,

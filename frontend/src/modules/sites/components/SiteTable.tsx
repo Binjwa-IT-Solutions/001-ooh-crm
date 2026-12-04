@@ -6,6 +6,8 @@ interface Props {
   sites: Site[];
   onEdit: (site: Site) => void;
   canManage?: boolean;
+  /** Per-row edit rule (e.g. older ATRs); defaults to canManage for every row. */
+  canEditSite?: (site: Site) => boolean;
 }
 
 function statusClass(status: Site["status"]) {
@@ -115,6 +117,7 @@ export default function SiteTable({
   sites,
   onEdit,
   canManage = true,
+  canEditSite,
 }: Props) {
   if (!sites.length) {
     return (
@@ -135,7 +138,7 @@ export default function SiteTable({
   return (
     <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
       <div className="overflow-x-auto">
-        <table className="min-w-[1400px] w-full border-collapse">
+        <table className="min-w-[1500px] w-full border-collapse">
 
           {/* HEADER */}
           <thead>
@@ -194,6 +197,10 @@ export default function SiteTable({
               </th>
 
               <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Created By
+              </th>
+
+              <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
                 Action
               </th>
 
@@ -204,6 +211,7 @@ export default function SiteTable({
           <tbody>
             {sites.map((site) => {
               const timeLeft = editTimeLeft(site);
+              const rowCanManage = canEditSite ? canEditSite(site) : canManage;
               const editable = timeLeft > 0;
               const lockedSince = site.createdAt
                 ? formatDateTime(
@@ -312,9 +320,20 @@ export default function SiteTable({
                       : "—"}
                   </td>
 
+                  {/* CREATED BY — not recorded on ATRs from before creator tracking */}
+                  <td className="whitespace-nowrap px-4 py-4 text-sm">
+                    {site.createdByName ? (
+                      <span className="font-medium text-gray-800">{site.createdByName}</span>
+                    ) : (
+                      <span className="text-xs text-gray-400" title="Filled before the creator was recorded">
+                        Not recorded
+                      </span>
+                    )}
+                  </td>
+
                   {/* ACTION */}
                   <td className="px-4 py-4">
-                    {canManage && editable ? (
+                    {rowCanManage && editable ? (
                       <div className="flex flex-col items-start gap-1">
                         <button
                           type="button"
@@ -330,7 +349,7 @@ export default function SiteTable({
                           {formatTimeLeft(timeLeft)}
                         </span>
                       </div>
-                    ) : canManage ? (
+                    ) : rowCanManage ? (
                       <span
                         className="text-xs text-gray-400"
                         title={
