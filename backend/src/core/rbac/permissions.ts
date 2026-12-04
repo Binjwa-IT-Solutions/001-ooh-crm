@@ -8,9 +8,19 @@
  *   router.get('/', requireAuth, requirePermission('leads.view'), controller.list);
  */
 
+/**
+ * Role keys are stored on users, so existing keys never change — only labels do:
+ *   manager     → "General Manager"   (sees all data)
+ *   sales_agent → "Sales Executive"
+ *   ops         → "Operations Executive"
+ * Department managers (sales_manager / ops_manager) see themselves + their direct reports
+ * (employees whose Reporting Manager is them). Elsewhere they behave like their executives.
+ */
 export const ROLES = [
   'admin',
   'manager',
+  'sales_manager',
+  'ops_manager',
   'sales_agent',
   'ops',
   'finance',
@@ -23,13 +33,22 @@ export type Role = (typeof ROLES)[number];
 /** Human labels for the UI. */
 export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Administrator',
-  manager: 'Manager',
-  sales_agent: 'Sales Agent',
-  ops: 'Operations',
+  manager: 'General Manager',
+  sales_manager: 'Sales Manager',
+  ops_manager: 'Operations Manager',
+  sales_agent: 'Sales Executive',
+  ops: 'Operations Executive',
   finance: 'Finance',
   hr: 'HR',
   employee: 'Employee',
 };
+
+/** Sales side (Sales Executive / Sales Manager) — their ATRs go in the "Sales ATRs" tab. */
+export const SALES_ROLES: readonly Role[] = ['sales_agent', 'sales_manager'];
+/** Operations side — their ATRs go in the "Operations ATRs" tab. */
+export const OPS_ROLES: readonly Role[] = ['ops', 'ops_manager'];
+/** Department managers: see their own + direct reports' work. */
+export const DEPARTMENT_MANAGER_ROLES: readonly Role[] = ['sales_manager', 'ops_manager'];
 
 /**
  * Every permission the system knows about. Grouped by module so it stays
@@ -57,6 +76,8 @@ export const PERMISSIONS = [
   // Track C — Inventory, bookings, vendors, POs
   'sites.view',
   'sites.manage',
+  // Team performance on the ATR page (ATRs filled / vendors created per person per day)
+  'sites.performance',
   'bookings.view',
   'bookings.manage',
   'vendors.view',
@@ -122,6 +143,44 @@ export type Permission = (typeof PERMISSIONS)[number];
 /** Permissions every signed-in user gets, whatever their role. */
 const BASE: Permission[] = ['attendance.self', 'leave.self', 'employees.self'];
 
+const SALES_EXECUTIVE: Permission[] = [
+  ...BASE,
+  'leads.view',
+  'leads.create',
+  'leads.claim',
+  'leads.update',
+  'leads.log_call',
+  'quotations.view',
+  'quotations.create',
+  'quotations.update',
+  // Sales log their ATRs on leads (Sales ATR page); Operation ATRs are view-only for them
+  'sites.view',
+  'bookings.view',
+  'campaigns.view',
+  'tasks.view',
+  'proofs.view',
+  'finance.view_payments',
+  'finance.view_reports',
+];
+
+const OPS_EXECUTIVE: Permission[] = [
+  ...BASE,
+  'sites.view',
+  'sites.manage',
+  'bookings.view',
+  'bookings.manage',
+  'vendors.view',
+  'vendors.manage',
+  'purchase_orders.view',
+  'purchase_orders.manage',
+  'campaigns.view',
+  'campaigns.manage',
+  'tasks.view',
+  'tasks.manage',
+  'proofs.view',
+  'proofs.upload',
+];
+
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   // Admin gets everything. Keep this as the only wildcard in the system.
   admin: PERMISSIONS,
@@ -138,6 +197,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'quotations.create',
     'quotations.update',
     'sites.view',
+    'sites.performance',
     'bookings.view',
     'vendors.view',
     'purchase_orders.view',
@@ -158,42 +218,18 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'candidates.manage',
   ],
 
-  sales_agent: [
-    ...BASE,
-    'leads.view',
-    'leads.create',
-    'leads.claim',
-    'leads.update',
-    'leads.log_call',
-    'quotations.view',
-    'quotations.create',
-    'quotations.update',
-    'sites.view',
-    'bookings.view',
-    'campaigns.view',
-    'tasks.view',
-    'proofs.view',
-    'finance.view_payments',
-    'finance.view_reports',
-  ],
+  // Sales Executive
+  sales_agent: SALES_EXECUTIVE,
 
-  ops: [
-    ...BASE,
-    'sites.view',
-    'sites.manage',
-    'bookings.view',
-    'bookings.manage',
-    'vendors.view',
-    'vendors.manage',
-    'purchase_orders.view',
-    'purchase_orders.manage',
-    'campaigns.view',
-    'campaigns.manage',
-    'tasks.view',
-    'tasks.manage',
-    'proofs.view',
-    'proofs.upload',
-  ],
+  // Sales Manager: a Sales Executive who also sees their direct reports' Sales ATRs
+  // (scoped in leads/sales-atr.service.ts by role, no extra permission needed)
+  sales_manager: SALES_EXECUTIVE,
+
+  // Operations Executive
+  ops: OPS_EXECUTIVE,
+
+  // Operations Manager: an Operations Executive who also sees their team's ATRs + performance
+  ops_manager: [...OPS_EXECUTIVE, 'sites.performance'],
 
   finance: [
     ...BASE,

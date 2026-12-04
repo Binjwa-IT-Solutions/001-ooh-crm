@@ -988,7 +988,7 @@ export class QuotationsService {
     draftValue: number;
     draftCount: number;
   }> {
-    const isUnscoped = ['admin', 'manager', 'finance', 'hr', 'ops'].includes(
+    const isUnscoped = ['admin', 'manager', 'finance', 'hr', 'ops', 'ops_manager'].includes(
       ctx.user?.role?.toLowerCase() || '',
     );
 

@@ -22,7 +22,7 @@ import type { Role } from '../rbac/permissions.js';
  */
 
 /** Roles that see everything in the organisation rather than only their own records. */
-const UNSCOPED_ROLES: readonly Role[] = ['admin', 'manager', 'finance', 'hr', 'ops'];
+const UNSCOPED_ROLES: readonly Role[] = ['admin', 'manager', 'finance', 'hr', 'ops', 'ops_manager'];
 
 export interface ScopeOptions {
   /**

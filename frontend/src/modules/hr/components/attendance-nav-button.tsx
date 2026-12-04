@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Clock, X } from 'lucide-react';
 
 import { useAuth, JUST_SIGNED_IN_KEY } from '@/shared/auth/auth-context';
@@ -8,6 +9,24 @@ import { cx } from '@/shared/ui';
 import { useMyAttendance } from '../hooks/use-attendance';
 import type { Attendance } from '../types';
 import { AttendanceWidget } from './attendance-widget';
+
+/**
+ * Full-screen popups render on <body>: this button lives inside the sticky header, whose
+ * z-index would otherwise trap them below the sidebar.
+ */
+function toBody(node: ReactNode) {
+  return typeof document === 'undefined' ? null : createPortal(node, document.body);
+}
+
+/** Minutes after shift start that still count as on time (backend default shift grace). */
+const GRACE_MINUTES = 15;
+
+/** "10:00" → "10:15" */
+function addMinutesHHMM(hhmm: string, add: number) {
+  const [h, m] = hhmm.split(':').map(Number);
+  const total = h * 60 + (m || 0) + add;
+  return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
 
 /** "45 min" / "2h 05m" */
 function lateLabel(mins: number) {
@@ -206,7 +225,7 @@ export function AttendanceNavButton() {
       </div>
 
       {/* Reminder right after sign-in */}
-      {showReminder && (
+      {showReminder && toBody(
         <div
           className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
           onClick={dismissReminder}
@@ -250,7 +269,7 @@ export function AttendanceNavButton() {
               Remind me later — the Check in button stays in the top bar
             </button>
           </div>
-        </div>
+        </div>,
       )}
 
       {/* Late check-in alert */}
@@ -260,8 +279,10 @@ export function AttendanceNavButton() {
         const inAt = lateNotice.checkInTime
           ? new Date(lateNotice.checkInTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
           : '';
-        const shiftStart = shiftClock(lateNotice.shiftDetails?.startTime);
-        return (
+        const startHHMM = lateNotice.shiftDetails?.startTime;
+        const shiftStart = shiftClock(startHHMM);
+        const lateFrom = startHHMM ? shiftClock(addMinutesHHMM(startHHMM, GRACE_MINUTES)) : '';
+        return toBody(
           <div
             className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
             onClick={() => setLateNotice(null)}
@@ -295,7 +316,9 @@ export function AttendanceNavButton() {
                   You checked in at <span className="font-semibold text-slate-900">{inAt}</span>
                   {shiftStart ? (
                     <>
-                      {' '}— your shift starts at <span className="font-semibold text-slate-900">{shiftStart}</span>.
+                      {' '}— your shift starts at <span className="font-semibold text-slate-900">{shiftStart}</span>, and
+                      late time is counted from <span className="font-semibold text-slate-900">{lateFrom}</span> (after the{' '}
+                      {GRACE_MINUTES}-minute grace period).
                     </>
                   ) : (
                     '.'
@@ -319,7 +342,7 @@ export function AttendanceNavButton() {
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
         );
       })()}
     </>

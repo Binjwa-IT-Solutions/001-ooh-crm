@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../../core/auth/auth-middleware.js";
-import { requirePermission } from "../../core/rbac/index.js";
+import { requirePermission, requireRole } from "../../core/rbac/index.js";
 
 import {
   createSite,
@@ -10,6 +10,8 @@ import {
   importSites,
   getStates,
   getCities,
+  getSalesPeople,
+  getTeam,
 } from "./site.controller.js";
 
 const router = Router();
@@ -44,10 +46,27 @@ router.get(
   getCities,
 );
 
+/* SALES PEOPLE — Sales department employees for the ATR form dropdown */
+router.get(
+  "/options/sales-people",
+  requirePermission("sites.manage"),
+  getSalesPeople,
+);
+
+/* TEAM PERFORMANCE — per person ATRs + vendors */
+router.get(
+  "/team",
+  // Scoped in the service: own / own + direct reports / everyone
+  requirePermission("sites.view"),
+  getTeam,
+);
+
 /* CSV IMPORT */
 router.post(
   "/import",
   requirePermission("sites.manage"),
+  // Imported rows have no creator, so only Operations / Admin import (as before)
+  requireRole(["admin", "ops", "ops_manager"]),
   importSites,
 );
 

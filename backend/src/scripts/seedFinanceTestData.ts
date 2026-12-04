@@ -115,7 +115,7 @@ export async function seedFinanceValidationData() {
   const testVendorsData = [
     {
       name: 'TEST - Apex Hoardings & Outdoor Media',
-      vendorType: 'Company',
+      vendorType: 'Private Limited Company',
       registrationStatus: 'Registered',
       gstNumber: '27AAACA9876P1Z4',
       panNumber: 'AAACA9876P',
@@ -129,7 +129,7 @@ export async function seedFinanceValidationData() {
     },
     {
       name: 'TEST - Zenith Large Format Print Solutions',
-      vendorType: 'Company',
+      vendorType: 'Private Limited Company',
       registrationStatus: 'Registered',
       gstNumber: '27AAACZ1122K1Z9',
       panNumber: 'AAACZ1122K',

@@ -137,7 +137,8 @@ export function UserWorkloadTab() {
       const matchRole =
         roleFilter === 'ALL' ||
         u.role.toLowerCase() === roleFilter.toLowerCase() ||
-        (roleFilter === 'ops' && (u.role.toLowerCase() === 'ops' || u.role.toLowerCase() === 'operations')) ||
+        (roleFilter === 'ops' && ['ops', 'ops_manager', 'operations'].includes(u.role.toLowerCase())) ||
+        (roleFilter === 'sales_agent' && u.role.toLowerCase() === 'sales_manager') ||
         (roleFilter === 'marketing' && (
           u.role.toLowerCase() === 'marketing' ||
           u.role.toLowerCase() === 'media_manager' ||
@@ -175,9 +176,10 @@ export function UserWorkloadTab() {
   const isHr = currentRole === 'hr' || currentRole === 'human_resources';
   const isManager = currentRole === 'manager';
   const isAdmin = currentRole === 'admin' || currentRole === 'superadmin' || currentRole === 'managing_director';
-  const isOps = ['ops', 'operations'].includes(currentRole);
+  const isOps = ['ops', 'ops_manager', 'operations'].includes(currentRole);
   const isSales =
     currentRole === 'sales_agent' ||
+    currentRole === 'sales_manager' ||
     currentRole === 'sales' ||
     currentRole === 'sales_executive' ||
     (!isFinance && !isHr && !isOps && !isMarketing && !isManager && !isAdmin);
@@ -269,12 +271,12 @@ export function UserWorkloadTab() {
                 className="h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-slate-400 focus:outline-hidden dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 cursor-pointer"
               >
                 <option value="ALL">All Roles</option>
-                <option value="sales_agent">Sales Agents</option>
-                <option value="ops">Operations (Ops)</option>
+                <option value="sales_agent">Sales team</option>
+                <option value="ops">Operations team</option>
                 <option value="marketing">Marketing Team</option>
                 <option value="finance">Finance</option>
                 <option value="hr">HR</option>
-                <option value="manager">Managers</option>
+                <option value="manager">General Managers</option>
               </select>
             </div>
 

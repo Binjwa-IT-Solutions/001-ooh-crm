@@ -757,7 +757,7 @@ export class LeadsService {
     if (status === 'New' && mongoose.connection.readyState === 1) {
       try {
         const recipients = await AuthUser.find({
-          role: { $in: ['admin', 'manager', 'sales_agent'] },
+          role: { $in: ['admin', 'manager', 'sales_manager', 'sales_agent'] },
           deletedAt: null,
         }).select('_id');
 
@@ -1214,7 +1214,7 @@ export class LeadsService {
     return AuthUser.find(
       {
         status: 'Active',
-        role: { $in: ['sales_agent', 'manager', 'admin'] },
+        role: { $in: ['sales_agent', 'sales_manager', 'manager', 'admin'] },
       },
       '_id name email role',
     )
@@ -1506,7 +1506,7 @@ export class LeadsService {
     targetRevenue?: number;
   }> {
     const matchBase: Record<string, any> = { deletedAt: null };
-    if (!['admin', 'manager', 'finance', 'hr', 'ops'].includes(ctx.user.role)) {
+    if (!['admin', 'manager', 'finance', 'hr', 'ops', 'ops_manager'].includes(ctx.user.role)) {
       matchBase.assignedTo = toObjectId(ctx.user.id);
     }
 

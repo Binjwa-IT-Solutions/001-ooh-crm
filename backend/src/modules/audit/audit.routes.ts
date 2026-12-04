@@ -20,6 +20,7 @@ auditRoutes.get(
       userRole === 'admin' ||
       userRole === 'manager' ||
       userRole === 'ops' ||
+      userRole === 'ops_manager' ||
       userRole === 'finance'
     ) {
       return next();

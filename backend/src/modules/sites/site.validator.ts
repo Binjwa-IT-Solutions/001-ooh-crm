@@ -98,6 +98,13 @@ export const createSiteSchema =
     vendorName:
       z.string().min(1),
 
+    vendorSearchRequired:
+      z.boolean().optional(),
+
+    /** Only used for Admin / General Manager; sales and ops roles get their own team. */
+    atrTeam:
+      z.enum(["sales", "operations"]).optional(),
+
     availability:
       z.string().optional(),
 
@@ -153,6 +160,9 @@ export const updateSiteSchema =
 
       vendorName:
         z.string().min(1).optional(),
+
+      vendorSearchRequired:
+        z.boolean().optional(),
 
       availability:
         z.string().optional(),

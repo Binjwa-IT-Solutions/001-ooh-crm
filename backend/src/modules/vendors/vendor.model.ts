@@ -15,12 +15,18 @@ export type RegistrationStatus =
   | "Unregistered"
   | "Pending";
 
-export type VendorType =
-  | "Individual"
-  | "Partnership"
-  | "Company"
-  | "MSME"
-  | "Others";
+/** Vendor Type choices for new / edited vendors. */
+export const VENDOR_TYPES = [
+  "Individual",
+  "Sole Proprietorship",
+  "Partnership Firm",
+  "LLP",
+  "Private Limited Company",
+] as const;
+/** Earlier choices — still accepted on vendors saved before the list changed. */
+export const LEGACY_VENDOR_TYPES = ["Partnership", "Company", "MSME", "Others"] as const;
+
+export type VendorType = (typeof VENDOR_TYPES)[number] | (typeof LEGACY_VENDOR_TYPES)[number];
 
 export interface IVendor extends BaseDocument {
   name: string;
@@ -146,13 +152,7 @@ const vendorSchema = new Schema<IVendor>({
 
   vendorType: {
     type: String,
-    enum: [
-      "Individual",
-      "Partnership",
-      "Company",
-      "MSME",
-      "Others",
-    ],
+    enum: [...VENDOR_TYPES, ...LEGACY_VENDOR_TYPES],
     required: true,
   },
 

@@ -9,6 +9,16 @@ import {
 
 import type { ISite } from "./site.model.js";
 
+import {
+  DEPARTMENT_MANAGER_ROLES,
+  OPS_ROLES,
+  SALES_ROLES,
+  type Role,
+} from "../../core/rbac/permissions.js";
+import { employeeService } from "../employees/employees.service.js";
+import { countVendorsCreatedByDay } from "../vendors/vendor.service.js";
+import { AuthUser } from "../../core/auth/auth-model.js";
+
 import type {
   CreateSiteInput,
   UpdateSiteInput,
@@ -16,6 +26,220 @@ import type {
 } from "./site.validator.js";
 
 const EDIT_LIMIT = 48 * 60 * 60 * 1000;
+
+/* ----------------------------------
+   WHO SEES WHICH ATR
+   - Admin, General Manager (manager), Finance: every ATR
+   - Sales / Operations Manager: their own + their direct reports' ATRs
+   - Sales / Operations Executive: only their own
+   ATRs from before creators were recorded (createdBy null) stay visible to
+   everyone who can open the ATR page, as before.
+----------------------------------- */
+
+export interface AtrViewer {
+  id: string;
+  name: string;
+  role: string;
+}
+
+const SEE_ALL_ATR_ROLES = ["admin", "manager", "finance"];
+
+/** ATRs from before the split can only be edited by those who could edit them before. */
+const LEGACY_ATR_EDITOR_ROLES = ["admin", "ops", "ops_manager"];
+
+/** Login ids whose ATRs this viewer may see; null = everyone's. */
+export async function visibleCreatorIds(
+  viewer: AtrViewer
+): Promise<string[] | null> {
+  if (SEE_ALL_ATR_ROLES.includes(viewer.role)) return null;
+  if (DEPARTMENT_MANAGER_ROLES.includes(viewer.role as Role)) {
+    const reports = await employeeService.getDirectReportUserIds(viewer.id);
+    return [viewer.id, ...reports];
+  }
+  return [viewer.id];
+}
+
+/** Mongo clause limiting ATRs to what the viewer may see (empty = no limit). */
+async function atrScope(
+  viewer: AtrViewer | undefined
+): Promise<Record<string, unknown>> {
+  if (!viewer) return {};
+  const ids = await visibleCreatorIds(viewer);
+  if (ids === null) return {};
+  return {
+    $or: [
+      {
+        createdBy: {
+          $in: ids
+            .filter((id) => mongoose.Types.ObjectId.isValid(id))
+            .map((id) => new mongoose.Types.ObjectId(id)),
+        },
+      },
+      // Older ATRs with no recorded creator — unchanged, visible as before
+      { createdBy: null },
+    ],
+  };
+}
+
+/* ----------------------------------
+   TEAM PERFORMANCE — one row per person: Operation ATRs filled + vendors
+   created in the chosen range, today's count and when they last filled one.
+     Admin / GM / Finance: every Operations Executive / Manager (+ anyone else
+                           who filled some), optionally one manager's team
+     Operations Manager:   themselves + direct reports
+     anyone else:          themselves only
+   People with nothing in the period are listed too.
+----------------------------------- */
+
+export interface AtrTeamRow {
+  userId: string;
+  name: string;
+  role: string;
+  managerUserId: string | null;
+  managerName: string | null;
+  atrs: number;
+  vendors: number;
+  todayAtrs: number;
+  todayVendors: number;
+  lastAtrAt: Date | null;
+}
+
+const ymdOf = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const isYmd = (v?: string) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+export async function getAtrTeam(
+  viewer: AtrViewer,
+  query: { from?: string; to?: string; teamOf?: string }
+): Promise<{ rows: AtrTeamRow[]; managers: Array<{ userId: string; name: string }>; scope: "all" | "team" | "own" }> {
+  let ids = await visibleCreatorIds(viewer);
+  if (query.teamOf && mongoose.Types.ObjectId.isValid(query.teamOf)) {
+    const team = [query.teamOf, ...(await employeeService.getDirectReportUserIds(query.teamOf))];
+    ids = ids ? team.filter((id) => ids!.includes(id)) : team;
+  }
+  const idObjects = ids
+    ?.filter((id) => mongoose.Types.ObjectId.isValid(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+
+  // The process runs in IST, so local midnight = IST midnight
+  const now = new Date();
+  const todayYmd = ymdOf(now);
+  const fromYmd = isYmd(query.from) ? query.from! : "";
+  const toYmd = isYmd(query.to) ? query.to! : "";
+  // One query window covering both the chosen range and today
+  const windowStart = fromYmd
+    ? new Date(`${(fromYmd < todayYmd ? fromYmd : todayYmd)}T00:00:00`)
+    : new Date(0);
+  const windowEnd = new Date(`${(toYmd && toYmd > todayYmd ? toYmd : todayYmd)}T23:59:59.999`);
+  const inRange = (day: string) => (!fromYmd || day >= fromYmd) && (!toYmd || day <= toYmd);
+
+  const creatorMatch = idObjects ? { $in: idObjects } : { $ne: null };
+  const [atrDays, vendorDays, lastAtr] = await Promise.all([
+    Site.aggregate([
+      { $match: { deletedAt: null, createdAt: { $gte: windowStart, $lte: windowEnd }, createdBy: creatorMatch } },
+      {
+        $group: {
+          _id: {
+            user: "$createdBy",
+            day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "Asia/Kolkata" } },
+          },
+          count: { $sum: 1 },
+        },
+      },
+    ]) as Promise<Array<{ _id: { user: mongoose.Types.ObjectId; day: string }; count: number }>>,
+    countVendorsCreatedByDay(ids, windowStart, windowEnd),
+    Site.aggregate([
+      { $match: { deletedAt: null, createdBy: creatorMatch } },
+      { $group: { _id: "$createdBy", last: { $max: "$createdAt" } } },
+    ]) as Promise<Array<{ _id: mongoose.Types.ObjectId; last: Date }>>,
+  ]);
+
+  const stats = new Map<string, { atrs: number; vendors: number; todayAtrs: number; todayVendors: number }>();
+  const stat = (id: string) => {
+    let s = stats.get(id);
+    if (!s) {
+      s = { atrs: 0, vendors: 0, todayAtrs: 0, todayVendors: 0 };
+      stats.set(id, s);
+    }
+    return s;
+  };
+  for (const a of atrDays) {
+    const s = stat(String(a._id.user));
+    if (inRange(a._id.day)) s.atrs += a.count;
+    if (a._id.day === todayYmd) s.todayAtrs += a.count;
+  }
+  for (const v of vendorDays) {
+    const s = stat(v.userId);
+    if (inRange(v.day)) s.vendors += v.count;
+    if (v.day === todayYmd) s.todayVendors += v.count;
+  }
+  const lastBy = new Map(lastAtr.map((l) => [String(l._id), l.last]));
+
+  // Who to list
+  let people: string[];
+  if (ids) {
+    people = ids;
+  } else {
+    const ops = await AuthUser.find({ role: { $in: OPS_ROLES }, status: "Active", deletedAt: null }).select("_id").lean();
+    const active = [...stats.entries()].filter(([, s]) => s.atrs > 0 || s.vendors > 0).map(([id]) => id);
+    people = [...new Set([...ops.map((u) => String(u._id)), ...active])];
+  }
+
+  const valid = people.filter((id) => mongoose.Types.ObjectId.isValid(id));
+  const [info, users] = await Promise.all([
+    employeeService.getReportingInfoForUsers(valid),
+    AuthUser.find({ _id: { $in: valid.map((id) => new mongoose.Types.ObjectId(id)) } }).select("name role").lean(),
+  ]);
+  const userById = new Map(users.map((u) => [String(u._id), u]));
+
+  const rows: AtrTeamRow[] = valid
+    .filter((id) => userById.has(id))
+    .map((id) => {
+      const u = userById.get(id)!;
+      const i = info.get(id);
+      const s = stats.get(id);
+      return {
+        userId: id,
+        name: i?.fullName || u.name || "Unknown user",
+        role: u.role,
+        managerUserId: i?.managerUserId ?? null,
+        managerName: i?.managerName ?? null,
+        atrs: s?.atrs ?? 0,
+        vendors: s?.vendors ?? 0,
+        todayAtrs: s?.todayAtrs ?? 0,
+        todayVendors: s?.todayVendors ?? 0,
+        lastAtrAt: lastBy.get(id) ?? null,
+      };
+    })
+    .sort((a, b) => b.atrs - a.atrs || b.vendors - a.vendors || a.name.localeCompare(b.name));
+
+  // Team filter choices for those who see everyone: every Operations Manager
+  let managers: Array<{ userId: string; name: string }> = [];
+  if (SEE_ALL_ATR_ROLES.includes(viewer.role)) {
+    const list = await AuthUser.find({ role: "ops_manager", status: "Active", deletedAt: null }).select("name").lean();
+    const mInfo = await employeeService.getReportingInfoForUsers(list.map((m) => String(m._id)));
+    managers = list
+      .map((m) => ({ userId: String(m._id), name: mInfo.get(String(m._id))?.fullName || m.name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  const seeAll = SEE_ALL_ATR_ROLES.includes(viewer.role);
+  return {
+    rows,
+    managers,
+    scope: seeAll ? "all" : DEPARTMENT_MANAGER_ROLES.includes(viewer.role as Role) ? "team" : "own",
+  };
+}
+
+/** Sales roles → Sales tab, Ops roles → Operations tab; Admin / GM choose (default Operations). */
+function atrTeamFor(
+  role: string | undefined,
+  requested?: "sales" | "operations"
+): "sales" | "operations" {
+  if (SALES_ROLES.includes(role as Role)) return "sales";
+  if (OPS_ROLES.includes(role as Role)) return "operations";
+  return requested ?? "operations";
+}
 
 /* ----------------------------------
    DATE
@@ -192,7 +416,9 @@ export async function backfillAtrNumbers() {
 ----------------------------------- */
 
 export async function createSite(
-  data: CreateSiteInput
+  data: CreateSiteInput,
+  /** Who is filling the ATR — recorded for "my ATRs" and daily performance. */
+  creator?: AtrViewer
 ): Promise<ISite> {
   // Dates are optional now (only CSV imports / old clients send them).
   const startDate = data.startDate
@@ -270,6 +496,9 @@ export async function createSite(
     vendorName:
       data.vendorName.trim(),
 
+    vendorSearchRequired:
+      data.vendorSearchRequired ?? false,
+
     availability:
       data.availability ??
       AvailabilityStatus.AVAILABLE,
@@ -277,6 +506,20 @@ export async function createSite(
     status:
       data.status ??
       ATRStatus.ON_CALL,
+
+    createdBy:
+      creator && mongoose.Types.ObjectId.isValid(creator.id)
+        ? new mongoose.Types.ObjectId(creator.id)
+        : null,
+
+    createdByName:
+      creator?.name ?? "",
+
+    createdByRole:
+      creator?.role ?? "",
+
+    atrTeam:
+      atrTeamFor(creator?.role, data.atrTeam),
 
     deletedAt: null,
   });
@@ -291,13 +534,21 @@ export async function createSite(
 ----------------------------------- */
 
 export async function getSites(
-  filters: SiteQueryInput = {}
+  filters: SiteQueryInput = {},
+  viewer?: AtrViewer
 ) {
   await backfillAtrNumbers();
 
   const query: any = {
     deletedAt: null,
   };
+
+  /* ROLE SCOPE — combined with $and so it can't clash with the search $or */
+
+  const scope = await atrScope(viewer);
+  if (Object.keys(scope).length) {
+    query.$and = [scope];
+  }
 
   /* STATE */
 
@@ -444,7 +695,8 @@ export async function getSites(
 ----------------------------------- */
 
 export async function getSiteById(
-  id: string
+  id: string,
+  viewer?: AtrViewer
 ) {
   if (
     !mongoose.Types.ObjectId.isValid(
@@ -462,6 +714,7 @@ export async function getSiteById(
     await Site.findOne({
       _id: id,
       deletedAt: null,
+      ...(await atrScope(viewer)),
     }).lean();
 
   if (!atr) {
@@ -480,7 +733,8 @@ export async function getSiteById(
 
 export async function updateSite(
   id: string,
-  data: UpdateSiteInput
+  data: UpdateSiteInput,
+  viewer?: AtrViewer
 ) {
   if (
     !mongoose.Types.ObjectId.isValid(
@@ -492,15 +746,28 @@ export async function updateSite(
     );
   }
 
+  // Only ATRs the user can see can be edited
   const existing =
     await Site.findOne({
       _id: id,
       deletedAt: null,
+      ...(await atrScope(viewer)),
     }).lean();
 
   if (!existing) {
     throw new Error(
       "ATR not found"
+    );
+  }
+
+  // Older ATRs (no recorded creator) stay editable only by those who could edit them before
+  if (
+    viewer &&
+    !existing.createdBy &&
+    !LEGACY_ATR_EDITOR_ROLES.includes(viewer.role)
+  ) {
+    throw new Error(
+      "Only Operations or Admin can edit ATRs created before the Sales / Operations split"
     );
   }
 

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Check, X } from "lucide-react";
 import { getVendors } from "@/modules/vendors/api";
+import { getSalesPeople } from "../api";
 import type { Vendor } from "@/modules/vendors/types";
 import { SearchSelect } from "@/shared/ui/search-select";
 import { INDIAN_STATES, citiesOfState } from "@/shared/india-locations";
@@ -100,6 +101,10 @@ export default function SiteForm({
   const [vendorContact, setVendorContact] =
     useState("");
 
+  /** Ticked = the vendor had to be found for this ATR; unticked = existing vendor. Saved only. */
+  const [vendorSearchRequired, setVendorSearchRequired] =
+    useState(false);
+
   const [vendorId, setVendorId] =
     useState<string | undefined>(undefined);
 
@@ -155,6 +160,35 @@ export default function SiteForm({
 
   const [error, setError] =
     useState("");
+
+  /* =========================
+     FETCH SALES PEOPLE (employees with Department = Sales)
+  ========================= */
+
+  const [salesPeople, setSalesPeople] =
+    useState<string[]>([]);
+
+  const [loadingSalesPeople, setLoadingSalesPeople] =
+    useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+
+    getSalesPeople()
+      .then((people) => {
+        if (mounted) setSalesPeople(people.map((p) => p.fullName));
+      })
+      .catch((err) => {
+        console.error("Failed to load sales people:", err);
+      })
+      .finally(() => {
+        if (mounted) setLoadingSalesPeople(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   /* =========================
      FETCH VENDORS
@@ -231,6 +265,7 @@ export default function SiteForm({
       setSalesPersonName("");
       setVendorName("");
       setVendorContact("");
+      setVendorSearchRequired(false);
       setVendorId(undefined);
       setVendorDropdownOpen(false);
       setState("");
@@ -267,6 +302,10 @@ export default function SiteForm({
       site.vendorContact ||
         site.salesPersonContact ||
         ""
+    );
+
+    setVendorSearchRequired(
+      Boolean(site.vendorSearchRequired)
     );
 
     setState(
@@ -442,6 +481,8 @@ export default function SiteForm({
         vendorId:
           vendorId || undefined,
 
+        vendorSearchRequired,
+
         state:
           state.trim(),
 
@@ -548,17 +589,25 @@ export default function SiteForm({
               {/* SALES PERSON */}
 
               <Field label="Sales Person Name *">
-                <input
-                  type="text"
+                <SearchSelect
                   value={salesPersonName}
-                  onChange={(e) =>
-                    setSalesPersonName(
-                      e.target.value
-                    )
+                  options={salesPeople}
+                  placeholder={
+                    loadingSalesPeople
+                      ? "Loading sales team..."
+                      : "Search sales person"
                   }
-                  placeholder="Enter sales person name"
+                  emptyText={
+                    salesPeople.length === 0 && !loadingSalesPeople
+                      ? "No employees with Department set to Sales"
+                      : "No match — check the spelling"
+                  }
                   className={inputClass}
+                  onChange={setSalesPersonName}
                 />
+                <p className="mt-1 text-xs text-[#98A2B3]">
+                  Sales team members — type to search, then pick from the list
+                </p>
               </Field>
 
               {/* VENDOR */}
@@ -661,6 +710,24 @@ export default function SiteForm({
                     )}
                   </div>
                 )}
+
+                {/* Whether the vendor had to be found for this ATR — saved for records only */}
+                <label className="mt-2 flex cursor-pointer items-start gap-2 text-xs text-[#344054]">
+                  <input
+                    type="checkbox"
+                    checked={vendorSearchRequired}
+                    onChange={(e) => setVendorSearchRequired(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-[#8B2424]"
+                  />
+                  <span>
+                    <span className="block text-xs font-medium text-[#344054]">
+                      I had to find this vendor
+                    </span>
+                    <span className="mt-1 block w-fit rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                      Leave unticked if it&apos;s an existing vendor
+                    </span>
+                  </span>
+                </label>
               </div>
 
               {/* VENDOR MOBILE */}

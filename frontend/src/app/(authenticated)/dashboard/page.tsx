@@ -48,7 +48,7 @@ export default function DashboardPage() {
           </>
         )}
 
-        {user.role === 'ops' && (
+        {(user.role === 'ops' || user.role === 'ops_manager') && (
           <>
             <OpsDashboard />
             <MyDayPanel compact />
@@ -57,7 +57,7 @@ export default function DashboardPage() {
 
         {user.role === 'employee' && <MyDayPanel />}
 
-        {user.role === 'sales_agent' && (
+        {(user.role === 'sales_agent' || user.role === 'sales_manager') && (
           <>
             <MyDayPanel compact />
             <SalesAgentDashboard />

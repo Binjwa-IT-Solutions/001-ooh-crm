@@ -98,7 +98,7 @@ export default function TasksContentTab() {
     try {
       const res = await marketingApi.getTeamMembers();
       const rawList = res.data || [];
-      const nonMarketingRoles = ['sales_agent', 'ops', 'finance', 'hr'];
+      const nonMarketingRoles = ['sales_agent', 'sales_manager', 'ops', 'ops_manager', 'finance', 'hr'];
       const filtered = rawList.filter(
         (m) => !nonMarketingRoles.includes((m.role || '').toLowerCase())
       );
