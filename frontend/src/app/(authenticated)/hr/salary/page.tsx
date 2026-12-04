@@ -13,6 +13,8 @@ import { ProcessPaymentModal } from '@/modules/payroll/components/ProcessPayment
 import { PayslipModal } from '@/modules/payroll/components/PayslipModal';
 import { SalaryConfigModal } from '@/modules/payroll/components/SalaryConfigModal';
 import { SalaryHistoryModal } from '@/modules/payroll/components/SalaryHistoryModal';
+import { PayrollReviewModal } from '@/modules/payroll/components/PayrollReviewModal';
+import { ReviewTag } from '@/modules/payroll/components/ReviewTag';
 import { Button, Alert, Spinner, cx } from '@/shared/ui';
 import {
   CreditCard,
@@ -99,6 +101,7 @@ export default function HrSalaryManagementPage() {
   const [showGenerateModal, setShowGenerateModal] = useState<boolean>(false);
   const [payingRecord, setPayingRecord] = useState<Payroll | null>(null);
   const [viewingPayslip, setViewingPayslip] = useState<Payroll | null>(null);
+  const [reviewingRecord, setReviewingRecord] = useState<Payroll | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [editingEmployee, setEditingEmployee] = useState<{
@@ -609,15 +612,39 @@ export default function HrSalaryManagementPage() {
                             {r.transactionReference || '—'}
                           </td>
 
-                          <td className="py-3 px-4 text-center">{getStatusBadge(r.status)}</td>
+                          <td className="py-3 px-4 text-center">
+                            {getStatusBadge(r.status)}
+                            <div>
+                              <ReviewTag payroll={r} />
+                            </div>
+                          </td>
 
                           <td className="py-3 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
+                              {/* Review / edit deductions (HR & admin) */}
+                              {r.status !== 'Paid' && canManageSalary && (
+                                <button
+                                  onClick={() => setReviewingRecord(r)}
+                                  title="Review attendance deductions"
+                                  className={cx(
+                                    'inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded border',
+                                    r.reviewStatus === 'needs_review'
+                                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
+                                  )}
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  {r.reviewStatus === 'needs_review' ? 'Review' : 'Edit'}
+                                </button>
+                              )}
+
                               {/* Process Payment */}
                               {r.status !== 'Paid' && canProcess && (
                                 <button
                                   onClick={() => setPayingRecord(r)}
-                                  className="px-2.5 py-1 text-xs font-semibold rounded bg-[#6E1D1D] hover:bg-[#882424] text-white"
+                                  disabled={r.reviewStatus === 'needs_review'}
+                                  title={r.reviewStatus === 'needs_review' ? 'Review the slip before paying' : undefined}
+                                  className="px-2.5 py-1 text-xs font-semibold rounded bg-[#6E1D1D] hover:bg-[#882424] text-white disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   Pay
                                 </button>
@@ -744,11 +771,11 @@ export default function HrSalaryManagementPage() {
                         <th className="py-3 px-4">Department</th>
                         <th className="py-3 px-4 text-right">Basic (₹)</th>
                         <th className="py-3 px-4 text-right">HRA (₹)</th>
-                        <th className="py-3 px-4 text-right">Allowances</th>
-                        <th className="py-3 px-4 text-right">Bonus</th>
-                        <th className="py-3 px-4 text-right">Gross</th>
-                        <th className="py-3 px-4 text-right">Deductions</th>
-                        <th className="py-3 px-4 text-right">Net Monthly</th>
+                        <th className="py-3 px-4 text-right">Travel</th>
+                        <th className="py-3 px-4 text-right">Other</th>
+                        <th className="py-3 px-4 text-right">Monthly Salary</th>
+                        <th className="py-3 px-4 text-right">PF / ESI</th>
+                        <th className="py-3 px-4 text-right">Take-home</th>
                         <th className="py-3 px-4 text-center">Status</th>
                         <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
@@ -756,7 +783,13 @@ export default function HrSalaryManagementPage() {
                     <tbody className="divide-y divide-slate-100">
                       {employeeSalaries.map(({ employee, salary }, index) => {
                         const hasConfig = !!salary;
-                        const allowances = (salary?.conveyance || 0) + (salary?.otherAllowances || 0);
+                        const other = (salary?.otherAllowances || 0) + (salary?.bonus || 0);
+                        const statutory = [
+                          salary?.pfEnabled ? `PF ${salary.pfPercent}%` : '',
+                          salary?.esiEnabled ? `ESI ${salary.esiPercent}%` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
                         const empId = employee.id || (employee as any)._id || employee.employeeCode || `emp-${index}`;
 
                         return (
@@ -796,11 +829,11 @@ export default function HrSalaryManagementPage() {
                             </td>
 
                             <td className="py-3 px-4 text-right font-mono text-slate-800">
-                              {hasConfig && allowances > 0 ? formatPaise(allowances) : '—'}
+                              {hasConfig && salary.conveyance > 0 ? formatPaise(salary.conveyance) : '—'}
                             </td>
 
                             <td className="py-3 px-4 text-right font-mono text-slate-800">
-                              {hasConfig && salary.bonus > 0 ? formatPaise(salary.bonus) : '—'}
+                              {hasConfig && other > 0 ? formatPaise(other) : '—'}
                             </td>
 
                             <td className="py-3 px-4 text-right font-mono font-medium text-slate-900">
@@ -808,9 +841,14 @@ export default function HrSalaryManagementPage() {
                             </td>
 
                             <td className="py-3 px-4 text-right font-mono text-rose-700">
-                              {hasConfig && salary.deductions > 0
-                                ? `− ${formatPaise(salary.deductions)}`
-                                : '—'}
+                              {hasConfig && salary.deductions > 0 ? (
+                                <>
+                                  − {formatPaise(salary.deductions)}
+                                  <span className="block text-[10px] text-slate-500">{statutory}</span>
+                                </>
+                              ) : (
+                                '—'
+                              )}
                             </td>
 
                             <td className="py-3 px-4 text-right font-mono font-bold text-[#6E1D1D]">
@@ -902,6 +940,18 @@ export default function HrSalaryManagementPage() {
           <PayslipModal
             payroll={viewingPayslip}
             onClose={() => setViewingPayslip(null)}
+          />
+        )}
+
+        {reviewingRecord && (
+          <PayrollReviewModal
+            payroll={reviewingRecord}
+            onClose={() => setReviewingRecord(null)}
+            onSaved={(p) => {
+              setSuccessBanner(`Salary slip for ${reviewingRecord.employeeId?.fullName} saved — net payable ${formatPaise(p.netPayable)}.`);
+              setReviewingRecord(null);
+              fetchPayroll();
+            }}
           />
         )}
 

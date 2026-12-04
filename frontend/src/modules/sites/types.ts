@@ -44,14 +44,16 @@ export interface Site {
 
   state?: string;
   city: string;
-  location: string;
+  location?: string;
 
   mediaType: MediaType;
   quantity: number;
 
-  startDate: string;
-  endDate: string;
-  duration: number;
+  /** Only on older ATRs — the form no longer asks for dates. */
+  startDate?: string | null;
+  endDate?: string | null;
+  /** Days; optional. */
+  duration?: number | null;
 
   vendorName: string;
   vendorId?: string;
@@ -90,14 +92,16 @@ export interface CreateSiteData {
 
   state?: string;
   city: string;
-  location: string;
+  /** Optional. */
+  location?: string;
 
   mediaType: MediaType;
   quantity: number;
 
-  startDate: string;
-  endDate: string;
-  duration: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  /** Days; optional (null = not set). */
+  duration?: number | null;
 
   vendorName: string;
   vendorId?: string;

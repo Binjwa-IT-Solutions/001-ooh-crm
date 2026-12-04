@@ -194,23 +194,27 @@ export async function backfillAtrNumbers() {
 export async function createSite(
   data: CreateSiteInput
 ): Promise<ISite> {
-  const startDate =
-    normalizeDate(data.startDate);
+  // Dates are optional now (only CSV imports / old clients send them).
+  const startDate = data.startDate
+    ? normalizeDate(data.startDate)
+    : null;
 
-  const endDate =
-    normalizeDate(data.endDate);
+  const endDate = data.endDate
+    ? normalizeDate(data.endDate)
+    : null;
 
-  if (endDate < startDate) {
+  if (startDate && endDate && endDate < startDate) {
     throw new Error(
       "End date must be on or after start date"
     );
   }
 
+  // Typed duration wins; otherwise derive it from the dates when both exist.
   const duration =
-    calculateDuration(
-      startDate,
-      endDate
-    );
+    data.duration ??
+    (startDate && endDate
+      ? calculateDuration(startDate, endDate)
+      : null);
 
   const atrNo =
     await generateAtrNo();
@@ -249,7 +253,7 @@ export async function createSite(
       data.city.trim(),
 
     location:
-      data.location.trim(),
+      data.location?.trim() ?? "",
 
     mediaType:
       data.mediaType,
@@ -516,48 +520,48 @@ export async function updateSite(
     );
   }
 
-  /* DATE */
+  /* DATE (optional) */
 
   let startDate =
-    existing.startDate;
+    existing.startDate ?? null;
 
   let endDate =
-    existing.endDate;
+    existing.endDate ?? null;
 
   if (
     data.startDate !== undefined
   ) {
-    startDate =
-      normalizeDate(
-        data.startDate
-      );
+    startDate = data.startDate
+      ? normalizeDate(data.startDate)
+      : null;
   }
 
   if (
     data.endDate !== undefined
   ) {
-    endDate =
-      normalizeDate(
-        data.endDate
-      );
+    endDate = data.endDate
+      ? normalizeDate(data.endDate)
+      : null;
   }
 
-  if (endDate < startDate) {
+  if (startDate && endDate && endDate < startDate) {
     throw new Error(
       "End date must be on or after start date"
     );
   }
 
-  /* DURATION */
+  /* DURATION — a typed value (or blank to clear) wins; else follow the dates */
+
+  const datesChanged =
+    data.startDate !== undefined ||
+    data.endDate !== undefined;
 
   const duration =
-    data.startDate !== undefined ||
-    data.endDate !== undefined
-      ? calculateDuration(
-          startDate,
-          endDate
-        )
-      : existing.duration;
+    data.duration !== undefined
+      ? data.duration
+      : datesChanged && startDate && endDate
+        ? calculateDuration(startDate, endDate)
+        : existing.duration ?? null;
 
   /* UPDATE */
 

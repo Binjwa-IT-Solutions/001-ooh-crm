@@ -51,11 +51,11 @@ export const attendanceApi = {
   /** HR / admin: undo a mistaken check-out — the person is still working. */
   hrResume: (employeeId: string, data: { date?: string; reason?: string } = {}) =>
     api.post<Attendance>(`/api/attendance/employees/${employeeId}/resume`, data),
-  /** HR / admin: change today's check-in time (Late / Present is recalculated). */
-  hrEditCheckInTime: (employeeId: string, data: { time: string; reason?: string }) =>
+  /** HR / admin: change a check-in time, today or up to 2 days back (Late / Present is recalculated). */
+  hrEditCheckInTime: (employeeId: string, data: { date?: string; time: string; reason?: string }) =>
     api.patch<Attendance>(`/api/attendance/employees/${employeeId}/check-in-time`, data),
-  /** HR / admin: change today's check-out time (hours, overtime, half-day recalculated). */
-  hrEditCheckOutTime: (employeeId: string, data: { time: string; reason?: string }) =>
+  /** HR / admin: change a check-out time, today or up to 2 days back (hours, overtime, half-day recalculated). */
+  hrEditCheckOutTime: (employeeId: string, data: { date?: string; time: string; reason?: string }) =>
     api.patch<Attendance>(`/api/attendance/employees/${employeeId}/check-out-time`, data),
   getTeamAttendance: async (params?: Record<string, string | number | boolean>) => {
     const qs = params ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : '';
@@ -258,6 +258,11 @@ export const candidatesApi = {
 
   update: async (id: string, data: Partial<Candidate> | FormData | Record<string, any>) => {
     return await api.patch<{ data: Candidate }>(`/api/candidates/${id}`, data);
+  },
+
+  /** HR / admin only. */
+  remove: async (id: string) => {
+    return await api.delete<{ data: { id: string; name: string } }>(`/api/candidates/${id}`);
   },
 
   addRound: async (

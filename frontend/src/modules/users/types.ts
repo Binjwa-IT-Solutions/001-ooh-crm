@@ -47,6 +47,13 @@ export interface User {
   updatedAt?: string;
   reportingManager?: { id: string; fullName: string; designation: string } | null;
   reportingManagerId?: string | null;
+  /** Their employee record. That profile is where name, email, status and role are edited. */
+  employeeId?: string | null;
+}
+
+/** Where to manage this person: their employee profile, or the security page if they have none. */
+export function profileHref(user: Pick<User, 'id' | 'employeeId'>): string {
+  return user.employeeId ? `/employees/${user.employeeId}` : `/users/${user.id}`;
 }
 
 export interface UserFormValues {

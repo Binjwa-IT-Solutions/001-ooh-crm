@@ -35,6 +35,10 @@ export interface IAttendance extends Document {
     shiftDetails?: IShiftSnapshot;
     workType: 'Office' | 'Remote' | 'Field Visit';
     status: 'Present' | 'Absent' | 'Leave' | 'Break' | 'Half-Day' | 'Late';
+    /** Checked in after the shift's grace period. Kept even when status later becomes 'Half-Day'. */
+    isLate?: boolean;
+    /** Minutes after shift start at check-in (0 when within grace). */
+    lateMinutes?: number;
     deviceInfo?: string;
     autoClosed?: boolean;
     flaggedForReview?: boolean;
@@ -97,6 +101,8 @@ const attendanceSchema = new Schema<IAttendance>(
             enum: ['Present', 'Absent', 'Leave', 'Break', 'Half-Day', 'Late'],
             default: 'Present',
         },
+        isLate: { type: Boolean, default: false },
+        lateMinutes: { type: Number, default: 0 },
         deviceInfo: { type: String },
         autoClosed: { type: Boolean, default: false },
         flaggedForReview: { type: Boolean, default: false },

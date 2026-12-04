@@ -31,6 +31,8 @@ function formatMinutes(mins: number) {
   const m = mins % 60;
   return m ? `${h}h ${pad(m)}m` : `${h}h`;
 }
+/** Minutes after shift start that still count as on time (backend default shift grace). */
+const LATE_GRACE_MINUTES = 15;
 function lateMinutes(r: Attendance): number | null {
   const start = r.shiftDetails?.startTime;
   if (!r.checkInTime || !start) return null;
@@ -39,7 +41,8 @@ function lateMinutes(r: Attendance): number | null {
   const checkIn = new Date(r.checkInTime);
   const expected = new Date(checkIn);
   expected.setHours(h, m || 0, 0, 0);
-  return Math.max(0, Math.round((checkIn.getTime() - expected.getTime()) / 60000));
+  // Late is counted from the end of the 15-min grace period, not the shift start
+  return Math.max(0, Math.round((checkIn.getTime() - expected.getTime()) / 60000) - LATE_GRACE_MINUTES);
 }
 
 type DayKind = 'late' | 'ontime' | 'halfday' | 'leave' | 'absent' | 'off' | 'future';

@@ -19,6 +19,12 @@ function startOfDay(d: Date): Date {
 /** Office timing when a department has no saved shift config. */
 export const DEFAULT_SHIFT = { startTime: '10:00', endTime: '18:00', graceMinutes: 15, halfDayThresholdHours: 4 };
 
+/** Any check-in after this clock time (HH:mm, server/IST time) counts as a half day. */
+export const HALF_DAY_CHECK_IN_AFTER = '11:59';
+
+/** Check-out is refused until this many minutes after check-in (stops accidental double-click check-outs). */
+export const MIN_MINUTES_BEFORE_CHECKOUT = 2;
+
 /** Net working hours (breaks deducted) after which overtime starts. */
 export const REQUIRED_HOURS = 8;
 
@@ -33,9 +39,19 @@ async function resolveShift(department: string | null | undefined, checkInAt: Da
   expectedStart.setHours(startHour, startMin, 0, 0);
   const graceEnd = new Date(expectedStart.getTime() + graceMinutes * 60000);
   const isLate = checkInAt > graceEnd;
+  // Late minutes count from the end of the grace period (10:15), not the shift start (10:00)
+  const lateMinutes = isLate ? Math.round((checkInAt.getTime() - graceEnd.getTime()) / 60000) : 0;
+
+  // Checked in after HALF_DAY_CHECK_IN_AFTER (e.g. 11:59) → half day. 11:59:59 still counts as 11:59.
+  const [cutH, cutM] = HALF_DAY_CHECK_IN_AFTER.split(':').map(Number);
+  const cutoff = new Date(checkInAt);
+  cutoff.setHours(cutH, cutM, 59, 999);
+  const halfDayByCheckIn = checkInAt > cutoff;
 
   return {
     isLate,
+    lateMinutes,
+    halfDayByCheckIn,
     halfDayThresholdHours: shiftConfig?.halfDayThresholdHours ?? 4,
     shiftSnapshot: {
       name: department ? `${department} Shift` : 'General Shift',
@@ -44,6 +60,20 @@ async function resolveShift(department: string | null | undefined, checkInAt: Da
       requiredHours: REQUIRED_HOURS,
     },
   };
+}
+
+/**
+ * Sets status, isLate and lateMinutes from the check-in time. Status is 'Half-Day' after
+ * the half-day cut-off, otherwise 'Late' / 'Present'. isLate stays set even when the
+ * status is 'Half-Day', so lateness is never lost.
+ */
+function applyCheckInStatus(
+  record: IAttendance,
+  shift: { isLate: boolean; lateMinutes: number; halfDayByCheckIn: boolean },
+): void {
+  record.isLate = shift.isLate;
+  record.lateMinutes = shift.lateMinutes;
+  record.status = shift.halfDayByCheckIn ? 'Half-Day' : shift.isLate ? 'Late' : 'Present';
 }
 
 /** Ends a break that is still running at `at` (used on check-out). */
@@ -97,42 +127,46 @@ export async function checkIn(
   const employee = await employeeService.getMine(ctx);
   const employeeId = employee.id;
 
-  const { isLate, shiftSnapshot } = await resolveShift(employee.department, new Date());
+  const now = new Date();
+  const shift = await resolveShift(employee.department, now);
+  const { isLate, shiftSnapshot } = shift;
 
   // Pehle check karo aaj ka record already hai kya
   let record = await Attendance.findOne({ employeeId, date: today });
 
   if (record) {
     // Already check-in ho chuka hai — bas update kar do (dobara create mat karo)
-    record.checkInTime = new Date();
+    record.checkInTime = now;
     if (data.gps) record.checkInGps = data.gps;
     if (data.workType) record.workType = data.workType;
     if (!record.shiftDetails) record.shiftDetails = shiftSnapshot;
-    record.status = isLate ? 'Late' : 'Present';
+    applyCheckInStatus(record, shift);
     await record.save();
     return record;
   }
 
   // Naya record banao
-  record = await Attendance.create({
+  record = new Attendance({
     employeeId,
     date: today,
-    checkInTime: new Date(),
+    checkInTime: now,
     checkInGps: data.gps ?? undefined,
     workType: data.workType ?? 'Office',
     deviceInfo: data.deviceInfo,
     shiftDetails: shiftSnapshot,
-    status: isLate ? 'Late' : 'Present',
     createdBy: employeeId,
   });
+  applyCheckInStatus(record, shift);
+  await record.save();
 
   if (isLate && employee.reportingManager?.id) {
     const sevenDaysAgo = new Date(today);
     sevenDaysAgo.setDate(today.getDate() - 6);
 
+    // Older records have no isLate flag, so also count status 'Late'
     const lateCount = await Attendance.countDocuments({
       employeeId,
-      status: 'Late',
+      $or: [{ isLate: true }, { status: 'Late' }],
       date: { $gte: sevenDaysAgo, $lte: today },
     });
 
@@ -176,6 +210,15 @@ export async function checkOut(
 
   if (!record || !record.checkInTime) {
     throw new ValidationError('Please check in first before checking out.');
+  }
+
+  // Guard against accidental check-out right after check-in (double clicks / mis-taps)
+  const sinceCheckInMs = Date.now() - new Date(record.checkInTime).getTime();
+  if (sinceCheckInMs < MIN_MINUTES_BEFORE_CHECKOUT * 60000) {
+    const waitSec = Math.ceil((MIN_MINUTES_BEFORE_CHECKOUT * 60000 - sinceCheckInMs) / 1000);
+    throw new ValidationError(
+      `You just checked in. Check-out is available ${MIN_MINUTES_BEFORE_CHECKOUT} minutes after check-in (try again in ${waitSec}s).`,
+    );
   }
 
   record.checkOutTime = new Date();
@@ -372,34 +415,66 @@ function formatLocalDate(d: Date | string): string {
 }
 // ---------------------------------------------------------------------------
 // HR / Admin corrections — punch in/out for someone whose device isn't working,
-// or undo a check-out made by mistake. Today only, every change leaves a note.
+// forgot to check out, or undo a check-out made by mistake. Today and up to
+// HR_CORRECTION_DAYS_BACK days back; every change leaves a note.
 // ---------------------------------------------------------------------------
 
+/** How many days back HR can correct (2 → today, yesterday and the day before). */
+export const HR_CORRECTION_DAYS_BACK = 2;
+
 export interface HrPunchInput {
-  /** When it actually happened. Defaults to now. Must be today and not in the future. */
+  /** Day being corrected, YYYY-MM-DD. Defaults to today; at most HR_CORRECTION_DAYS_BACK days back. */
+  date?: string;
+  /** When it actually happened. Defaults to now (today only). Must fall on `date` and not be in the future. */
   time?: Date;
   reason?: string;
 }
 
-async function loadForHrCorrection(employeeId: string, ctx: RequestContext) {
+/** "today" / "yesterday" / "on Mon 1 Dec" */
+function dayLabel(day: Date): string {
+  const diff = Math.round((startOfDay(new Date()).getTime() - day.getTime()) / 86_400_000);
+  if (diff === 0) return 'today';
+  if (diff === 1) return 'yesterday';
+  return `on ${day.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}`;
+}
+
+async function loadForHrCorrection(employeeId: string, ctx: RequestContext, dateStr?: string) {
   if (ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
     throw new ForbiddenError('Only HR or an administrator can correct attendance for someone else.');
   }
   if (!Types.ObjectId.isValid(employeeId)) throw new ValidationError('Invalid employee id');
 
+  const today = startOfDay(new Date());
+  let day = today;
+  if (dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    day = new Date(y, m - 1, d); // local (IST) midnight, same as stored attendance dates
+    if (Number.isNaN(day.getTime())) throw new ValidationError('Invalid date');
+  }
+  const earliest = new Date(today);
+  earliest.setDate(earliest.getDate() - HR_CORRECTION_DAYS_BACK);
+  if (day > today) throw new ValidationError('You cannot correct attendance for a future day.');
+  if (day < earliest) {
+    throw new ValidationError(
+      `Attendance can only be corrected for today and the last ${HR_CORRECTION_DAYS_BACK} days.`,
+    );
+  }
+
   const employee = await Employee.findOne({ _id: employeeId, deletedAt: null });
   if (!employee) throw new NotFoundError('Employee not found');
 
-  const today = startOfDay(new Date());
-  const record = await Attendance.findOne({ employeeId: employee._id, date: today, deletedAt: null });
-  return { employee, today, record };
+  const record = await Attendance.findOne({ employeeId: employee._id, date: day, deletedAt: null });
+  return { employee, today: day, isToday: day.getTime() === today.getTime(), label: dayLabel(day), record };
 }
 
-function resolvePunchTime(time: Date | undefined, today: Date): Date {
+function resolvePunchTime(time: Date | undefined, day: Date): Date {
+  if (!time && startOfDay(new Date()).getTime() !== day.getTime()) {
+    throw new ValidationError('Pick a time for a past day.');
+  }
   const at = time ? new Date(time) : new Date();
   if (Number.isNaN(at.getTime())) throw new ValidationError('Invalid time');
-  if (startOfDay(at).getTime() !== today.getTime()) {
-    throw new ValidationError('Corrections can only be made for today.');
+  if (startOfDay(at).getTime() !== day.getTime()) {
+    throw new ValidationError(`The time must be on ${day.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.`);
   }
   if (at.getTime() > Date.now() + 60_000) {
     throw new ValidationError('Time cannot be in the future.');
@@ -443,17 +518,18 @@ async function actorEmployeeId(ctx: RequestContext) {
 }
 
 export async function hrCheckIn(employeeId: string, input: HrPunchInput, ctx: RequestContext) {
-  const { employee, today, record: existing } = await loadForHrCorrection(employeeId, ctx);
+  const { employee, today, label, record: existing } = await loadForHrCorrection(employeeId, ctx, input.date);
   const at = resolvePunchTime(input.time, today);
 
   if (existing?.checkInTime && !existing.checkOutTime) {
-    throw new ConflictError(`${employee.fullName} is already checked in.`);
+    throw new ConflictError(`${employee.fullName} is already checked in ${label}.`);
   }
   if (existing?.status === 'Leave') {
-    throw new ConflictError(`${employee.fullName} is on approved leave today.`);
+    throw new ConflictError(`${employee.fullName} is on approved leave ${label}.`);
   }
 
-  const { isLate, shiftSnapshot } = await resolveShift(employee.department, at);
+  const shift = await resolveShift(employee.department, at);
+  const { shiftSnapshot } = shift;
   const record = existing ?? new Attendance({ employeeId: employee._id, date: today, workType: 'Office' });
 
   record.checkInTime = at;
@@ -461,7 +537,7 @@ export async function hrCheckIn(employeeId: string, input: HrPunchInput, ctx: Re
   record.totalHours = undefined;
   record.actualHours = undefined;
   record.overtimeHours = 0;
-  record.status = isLate ? 'Late' : 'Present';
+  applyCheckInStatus(record, shift);
   if (!record.shiftDetails) record.shiftDetails = shiftSnapshot;
   appendNote(record, 'Checked in', ctx, input.reason);
 
@@ -471,19 +547,19 @@ export async function hrCheckIn(employeeId: string, input: HrPunchInput, ctx: Re
     if (!existing) record.createdBy = actor;
   }
   await record.save();
-  await notifyEmployeeOfCorrection(employee, `checked you in for today at ${clock(at)}`, ctx, input.reason);
+  await notifyEmployeeOfCorrection(employee, `checked you in ${label} at ${clock(at)}`, ctx, input.reason);
   return record.populate('employeeId', 'fullName name department employeeCode workEmail email');
 }
 
 export async function hrCheckOut(employeeId: string, input: HrPunchInput, ctx: RequestContext) {
-  const { employee, today, record } = await loadForHrCorrection(employeeId, ctx);
+  const { employee, today, label, record } = await loadForHrCorrection(employeeId, ctx, input.date);
   const at = resolvePunchTime(input.time, today);
 
   if (!record?.checkInTime) {
-    throw new ValidationError(`${employee.fullName} hasn't checked in today.`);
+    throw new ValidationError(`${employee.fullName} didn't check in ${label}.`);
   }
   if (record.checkOutTime) {
-    throw new ConflictError(`${employee.fullName} is already checked out.`);
+    throw new ConflictError(`${employee.fullName} is already checked out ${label}. Use Edit check-out time instead.`);
   }
   if (at <= record.checkInTime) {
     throw new ValidationError('Check-out time must be after the check-in time.');
@@ -497,7 +573,7 @@ export async function hrCheckOut(employeeId: string, input: HrPunchInput, ctx: R
   const actor = await actorEmployeeId(ctx);
   if (actor) record.updatedBy = actor;
   await record.save();
-  await notifyEmployeeOfCorrection(employee, `checked you out for today at ${clock(at)}`, ctx, input.reason);
+  await notifyEmployeeOfCorrection(employee, `checked you out ${label} at ${clock(at)}`, ctx, input.reason);
   return record.populate('employeeId', 'fullName name department employeeCode workEmail email');
 }
 
@@ -508,11 +584,11 @@ export async function hrCheckOut(employeeId: string, input: HrPunchInput, ctx: R
  */
 export async function hrEditCheckOutTime(employeeId: string, input: HrPunchInput, ctx: RequestContext) {
   if (!input.time) throw new ValidationError('New check-out time is required.');
-  const { employee, today, record } = await loadForHrCorrection(employeeId, ctx);
+  const { employee, today, label, record } = await loadForHrCorrection(employeeId, ctx, input.date);
   const at = resolvePunchTime(input.time, today);
 
   if (!record?.checkInTime) {
-    throw new ValidationError(`${employee.fullName} hasn't checked in today.`);
+    throw new ValidationError(`${employee.fullName} didn't check in ${label}.`);
   }
   if (!record.checkOutTime) {
     throw new ValidationError(`${employee.fullName} hasn't checked out yet. Use Check out instead.`);
@@ -537,10 +613,11 @@ export async function hrEditCheckOutTime(employeeId: string, input: HrPunchInput
     });
   record.markModified('breaks');
 
-  const { isLate, halfDayThresholdHours } = await resolveShift(employee.department, record.checkInTime);
+  const shift = await resolveShift(employee.department, record.checkInTime);
+  const { halfDayThresholdHours } = shift;
   record.checkOutTime = at;
   record.autoClosed = false;
-  record.status = isLate ? 'Late' : 'Present'; // Half-Day is re-applied below if hours are short
+  applyCheckInStatus(record, shift); // Half-Day is re-applied below if hours are short
   applyCheckOutTotals(record, halfDayThresholdHours);
   appendNote(record, `Check-out time changed from ${clock(oldTime)} to ${clock(at)}`, ctx, input.reason);
 
@@ -549,7 +626,7 @@ export async function hrEditCheckOutTime(employeeId: string, input: HrPunchInput
   await record.save();
   await notifyEmployeeOfCorrection(
     employee,
-    `changed your check-out time today from ${clock(oldTime)} to ${clock(at)}`,
+    `changed your check-out time ${label} from ${clock(oldTime)} to ${clock(at)}`,
     ctx,
     input.reason,
   );
@@ -563,21 +640,22 @@ export async function hrEditCheckOutTime(employeeId: string, input: HrPunchInput
  */
 export async function hrEditCheckInTime(employeeId: string, input: HrPunchInput, ctx: RequestContext) {
   if (!input.time) throw new ValidationError('New check-in time is required.');
-  const { employee, today, record } = await loadForHrCorrection(employeeId, ctx);
+  const { employee, today, label, record } = await loadForHrCorrection(employeeId, ctx, input.date);
   const at = resolvePunchTime(input.time, today);
 
   if (!record?.checkInTime) {
-    throw new ValidationError(`${employee.fullName} hasn't checked in today. Use Check in instead.`);
+    throw new ValidationError(`${employee.fullName} didn't check in ${label}. Use Check in instead.`);
   }
   if (record.checkOutTime && at >= record.checkOutTime) {
     throw new ValidationError('Check-in time must be before the check-out time.');
   }
 
   const oldTime = record.checkInTime;
-  const { isLate, halfDayThresholdHours } = await resolveShift(employee.department, at);
+  const shift = await resolveShift(employee.department, at);
+  const { halfDayThresholdHours } = shift;
 
   record.checkInTime = at;
-  record.status = isLate ? 'Late' : 'Present';
+  applyCheckInStatus(record, shift);
   if (record.checkOutTime) applyCheckOutTotals(record, halfDayThresholdHours);
   appendNote(record, `Check-in time changed from ${clock(oldTime)} to ${clock(at)}`, ctx, input.reason);
 
@@ -586,7 +664,7 @@ export async function hrEditCheckInTime(employeeId: string, input: HrPunchInput,
   await record.save();
   await notifyEmployeeOfCorrection(
     employee,
-    `changed your check-in time today from ${clock(oldTime)} to ${clock(at)}`,
+    `changed your check-in time ${label} from ${clock(oldTime)} to ${clock(at)}`,
     ctx,
     input.reason,
   );
@@ -595,20 +673,24 @@ export async function hrEditCheckInTime(employeeId: string, input: HrPunchInput,
 
 /** Undo a mistaken check-out: the person is still working, so clear the check-out. */
 export async function hrResume(employeeId: string, input: HrPunchInput, ctx: RequestContext) {
-  const { employee, record } = await loadForHrCorrection(employeeId, ctx);
+  const { employee, record, isToday } = await loadForHrCorrection(employeeId, ctx, input.date);
 
+  // "Still working" only makes sense for today; for a past day, edit the check-out time instead
+  if (!isToday) {
+    throw new ValidationError('Undo check-out only works for today. For a past day, edit the check-out time instead.');
+  }
   if (!record?.checkInTime || !record.checkOutTime) {
     throw new ValidationError(`${employee.fullName} isn't checked out today, so there is nothing to undo.`);
   }
 
-  const { isLate } = await resolveShift(employee.department, record.checkInTime);
+  const shift = await resolveShift(employee.department, record.checkInTime);
   record.checkOutTime = undefined;
   record.checkOutGps = undefined;
   record.totalHours = undefined;
   record.actualHours = undefined;
   record.overtimeHours = 0;
   record.autoClosed = false;
-  record.status = isLate ? 'Late' : 'Present';
+  applyCheckInStatus(record, shift);
   appendNote(record, 'Check-out undone (still working)', ctx, input.reason);
 
   const actor = await actorEmployeeId(ctx);

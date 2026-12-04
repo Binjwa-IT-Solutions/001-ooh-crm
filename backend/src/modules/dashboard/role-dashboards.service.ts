@@ -44,14 +44,32 @@ function startOfMonth(d = new Date()): Date {
 function minutesOfDay(d: Date): number {
   return d.getHours() * 60 + d.getMinutes();
 }
+/** Minutes after shift start that still count as on time (default shift grace). */
+const LATE_GRACE_MINUTES = 15;
+/** Minutes past the end of the grace period (shift start + 15 min). */
 function lateMinutes(checkIn?: Date | null, shiftStart?: string): number | null {
   if (!checkIn || !shiftStart) return null;
   const [h, m] = shiftStart.split(':').map(Number);
   if (Number.isNaN(h)) return null;
   const expected = new Date(checkIn);
   expected.setHours(h, m || 0, 0, 0);
-  return Math.max(0, Math.round((checkIn.getTime() - expected.getTime()) / 60000));
+  const pastStart = Math.round((checkIn.getTime() - expected.getTime()) / 60000);
+  return Math.max(0, pastStart - LATE_GRACE_MINUTES);
 }
+
+/**
+ * Minutes late for a record, or null when it wasn't a late check-in. Uses the stored isLate /
+ * lateMinutes when present; older records have neither (and a late check-in may have been
+ * overwritten to 'Half-Day'), so fall back to the check-in time vs. the shift start.
+ */
+function lateBy(r: { isLate?: boolean; lateMinutes?: number; status?: string; checkInTime?: Date | null; shiftDetails?: { startTime?: string } | null }): number | null {
+  if (!r.checkInTime) return null;
+  const computed = lateMinutes(r.checkInTime, r.shiftDetails?.startTime);
+  if (r.isLate) return r.lateMinutes || computed || 0;
+  if (r.status === 'Late') return computed ?? 0;
+  return computed != null && computed > 0 ? computed : null;
+}
+
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const iso = (d?: Date | null) => (d ? d.toISOString() : null);
 
@@ -94,10 +112,10 @@ export async function getMyDashboard(ctx: RequestContext) {
     if (r.status === 'Leave') leave++;
     else if (r.status === 'Half-Day') halfDay++;
     else if (r.checkInTime || r.status === 'Present' || r.status === 'Late') present++;
-    if (r.status === 'Late') {
+    const lm = lateBy(r);
+    if (lm != null) {
       late++;
-      const lm = lateMinutes(r.checkInTime, r.shiftDetails?.startTime);
-      if (lm != null) lateMins.push(lm);
+      lateMins.push(lm);
     }
     if (r.checkInTime) checkIns.push(minutesOfDay(r.checkInTime));
     if (r.checkOutTime) hours += r.actualHours ?? r.totalHours ?? 0;
@@ -144,7 +162,7 @@ export async function getMyDashboard(ctx: RequestContext) {
       status: todayRecord?.status ?? null,
       checkInTime: iso(todayRecord?.checkInTime),
       checkOutTime: iso(todayRecord?.checkOutTime),
-      lateMinutes: todayRecord?.status === 'Late' ? lateMinutes(todayRecord.checkInTime, todayRecord.shiftDetails?.startTime) : null,
+      lateMinutes: todayRecord ? lateBy(todayRecord) : null,
       isSunday: today.getDay() === 0,
     },
     month: {
@@ -157,6 +175,7 @@ export async function getMyDashboard(ctx: RequestContext) {
       hoursWorked: round1(hours),
       avgCheckInMinutes: avg(checkIns),
       avgLateMinutes: avg(lateMins),
+      totalLateMinutes: lateMins.reduce((a, b) => a + b, 0),
     },
     leave: {
       balances: balances
@@ -217,7 +236,7 @@ export async function getHrDashboard() {
       checkedIn++;
       if (!r.checkOutTime) stillWorking++;
     }
-    if (r.status === 'Late') lateToday++;
+    if (r.isLate || r.status === 'Late') lateToday++;
   }
   const isSunday = today.getDay() === 0;
   const notCheckedIn = isSunday ? 0 : total - checkedIn - onLeaveToday;
@@ -241,7 +260,7 @@ export async function getHrDashboard() {
 
   // ---- Lateness this month -----------------------------------------------
   const lateAgg = await Attendance.aggregate<{ _id: Types.ObjectId; count: number }>([
-    { $match: { status: 'Late', date: { $gte: monthStart, $lte: today }, deletedAt: null } },
+    { $match: { $or: [{ isLate: true }, { status: 'Late' }], date: { $gte: monthStart, $lte: today }, deletedAt: null } },
     { $group: { _id: '$employeeId', count: { $sum: 1 } } },
     { $sort: { count: -1 } },
     { $limit: 5 },
@@ -284,7 +303,27 @@ export async function getHrDashboard() {
   birthdays.sort((a, b) => a.date.localeCompare(b.date));
   newJoiners.sort((a, b) => b.date.localeCompare(a.date));
 
+  // ---- Probation ----------------------------------------------------------
+  // Everyone on probation, soonest end first; the panel highlights the next 30 days and overdue ones.
+  const onProbation = await Employee.find({ onProbation: true, status: { $ne: 'Inactive' }, deletedAt: null })
+    .sort({ probationEndDate: 1 })
+    .select('fullName department designation probationEndDate probationMonths');
+  const probationSoonCutoff = addDays(today, 30);
+  const probationEnding = onProbation
+    .filter((e) => e.probationEndDate && e.probationEndDate <= probationSoonCutoff)
+    .map((e) => ({
+      id: String(e._id),
+      name: e.fullName,
+      department: e.department ?? null,
+      endDate: e.probationEndDate!.toISOString(),
+      daysLeft: Math.round((startOfDay(e.probationEndDate!).getTime() - today.getTime()) / 86_400_000),
+    }));
+
   return {
+    probation: {
+      total: onProbation.length,
+      endingSoon: probationEnding,
+    },
     today: {
       date: today.toISOString(),
       isSunday,

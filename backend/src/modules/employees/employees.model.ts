@@ -76,6 +76,18 @@ export interface IEmployee extends BaseDocument {
   /** When HR was reminded to fill the HR-owned fields (sent at most once). */
   hrReminderSentAt?: Date | null;
 
+  // --- Probation (new joiners). Set and ended by HR / admin. ---
+  onProbation?: boolean;
+  /** Length of probation in months (minimum 3). */
+  probationMonths?: number | null;
+  /** dateOfJoining + probationMonths. */
+  probationEndDate?: Date | null;
+  /** When probation was ended (confirmed), early or on time. */
+  probationEndedAt?: Date | null;
+  probationEndedBy?: Types.ObjectId | null;
+  /** When HR was reminded that probation is about to end (once per end date). */
+  probationReminderSentAt?: Date | null;
+
   // --- Sensitive. Never returned without employees.sensitive. ---
   panNumber?: string;
   aadhaarNumber?: string;
@@ -124,6 +136,13 @@ const employeeSchema = new Schema<IEmployee>({
   isProfileComplete: { type: Boolean, default: false, index: true },
   selfProfileSubmittedAt: { type: Date, default: null },
   hrReminderSentAt: { type: Date, default: null },
+
+  onProbation: { type: Boolean, default: false, index: true },
+  probationMonths: { type: Number, min: 3, default: null },
+  probationEndDate: { type: Date, default: null },
+  probationEndedAt: { type: Date, default: null },
+  probationEndedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  probationReminderSentAt: { type: Date, default: null },
 
   panNumber: { type: String, uppercase: true, trim: true },
   aadhaarNumber: { type: String, trim: true },

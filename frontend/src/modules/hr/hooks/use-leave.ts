@@ -32,11 +32,14 @@ export function useLeaveBalance() {
   const [data, setData] = useState<LeaveBalance[] | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  /** Set while the signed-in person is on probation (no leave until it ends). */
+  const [probation, setProbation] = useState<{ endDate: string | null } | null>(null);
 
   const fetchData = useCallback(async () => {
     try {
       setIsLoading(true);
       const employee = await employeesApi.getMine().catch(() => null);
+      setProbation(employee?.onProbation ? { endDate: employee.probationEndDate ?? null } : null);
       const res = await leaveApi.getBalance(employee?.id);
       setData(res);
       setError(null);
@@ -51,7 +54,7 @@ export function useLeaveBalance() {
     void fetchData();
   }, [fetchData]);
 
-  return { data, isLoading, error, mutate: fetchData };
+  return { data, isLoading, error, mutate: fetchData, probation };
 }
 
 export function useMyLeaveRequests(status?: string) {

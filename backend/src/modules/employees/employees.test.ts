@@ -29,6 +29,44 @@ const validEmployee = {
   workLocation: 'Mumbai',
 };
 
+// ------------------------------------------------------------- probation & login
+
+test('probation needs at least 3 months when ticked', () => {
+  assert.ok(createEmployeeSchema.safeParse({ ...validEmployee, onProbation: true, probationMonths: 3 }).success);
+  assert.ok(createEmployeeSchema.safeParse({ ...validEmployee, onProbation: true, probationMonths: 6 }).success);
+  assert.equal(
+    createEmployeeSchema.safeParse({ ...validEmployee, onProbation: true, probationMonths: 2 }).success,
+    false,
+    '2 months is below the minimum',
+  );
+  assert.equal(
+    createEmployeeSchema.safeParse({ ...validEmployee, onProbation: true }).success,
+    false,
+    'ticking probation without months must fail',
+  );
+  assert.ok(
+    createEmployeeSchema.safeParse({ ...validEmployee, onProbation: false }).success,
+    'not on probation needs no months',
+  );
+  assert.equal(
+    updateEmployeeSchema.safeParse({ probationMonths: 1 }).success,
+    false,
+    'edit also enforces the minimum',
+  );
+});
+
+test('optional login needs a real role and an 8+ character password', () => {
+  assert.ok(createEmployeeSchema.safeParse({ ...validEmployee, login: { role: 'employee', password: 'longenough' } }).success);
+  assert.equal(
+    createEmployeeSchema.safeParse({ ...validEmployee, login: { role: 'employee', password: 'short' } }).success,
+    false,
+  );
+  assert.equal(
+    createEmployeeSchema.safeParse({ ...validEmployee, login: { role: 'superuser', password: 'longenough' } }).success,
+    false,
+  );
+});
+
 // ------------------------------------------------------------- validation
 
 test('a valid employee passes validation', () => {

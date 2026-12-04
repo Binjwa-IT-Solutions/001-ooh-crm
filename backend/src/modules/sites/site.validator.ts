@@ -35,6 +35,22 @@ const statusTypes = [
   "Rejected",
 ] as const;
 
+/** Duration in whole days; blank / null means "not set". */
+const durationSchema = z
+  .union([z.literal(""), z.null(), z.coerce.number()])
+  .transform((v) => (v === "" || v === null ? null : v))
+  .refine(
+    (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= 3650),
+    "Duration must be a whole number of days (1 or more)"
+  )
+  .optional();
+
+/** Optional date string; blank means "not set". */
+const optionalDateString = z
+  .union([z.string(), z.null()])
+  .transform((v) => (v && v.trim() ? v : null))
+  .optional();
+
 /* ----------------------------------
    CREATE
 ----------------------------------- */
@@ -62,7 +78,7 @@ export const createSiteSchema =
       z.string().min(1),
 
     location:
-      z.string().min(1),
+      z.string().optional(),
 
     mediaType:
       z.enum(mediaTypes),
@@ -71,13 +87,13 @@ export const createSiteSchema =
       z.coerce.number().min(0),
 
     startDate:
-      z.string().min(1),
+      optionalDateString,
 
     endDate:
-      z.string().min(1),
+      optionalDateString,
 
     duration:
-      z.coerce.number().optional(),
+      durationSchema,
 
     vendorName:
       z.string().min(1),
@@ -118,7 +134,7 @@ export const updateSiteSchema =
         z.string().min(1).optional(),
 
       location:
-        z.string().min(1).optional(),
+        z.string().optional(),
 
       mediaType:
         z.enum(mediaTypes).optional(),
@@ -127,13 +143,13 @@ export const updateSiteSchema =
         z.coerce.number().min(0).optional(),
 
       startDate:
-        z.string().optional(),
+        optionalDateString,
 
       endDate:
-        z.string().optional(),
+        optionalDateString,
 
       duration:
-        z.coerce.number().optional(),
+        durationSchema,
 
       vendorName:
         z.string().min(1).optional(),

@@ -9,6 +9,7 @@ import { SalaryStructure, type ISalaryStructure } from './salary.model.js';
 import {
   Payroll,
   type IPayroll,
+  type IPayrollAttendance,
   type SalaryPaymentMethod,
   PAYROLL_STATUSES,
 } from './payroll.model.js';
@@ -17,7 +18,116 @@ import type {
   GeneratePayrollInput,
   ProcessPaymentInput,
   ListPayrollQuery,
+  ReviewPayrollInput,
 } from './payroll.validator.js';
+import Attendance from '../HR/models/attendance.model.js';
+import Holiday from '../HR/models/holiday.model.js';
+import { LeaveRequest } from '../HR/models/leave.model.js';
+import {
+  computeSlip,
+  needsReview,
+  statutoryOnFull,
+  summarizeAttendance,
+  type SlipAdjustments,
+  type SlipStructure,
+} from './payroll-calc.js';
+
+/** YYYY-MM-DD in IST — attendance, leave and holidays are all keyed by business date. */
+function businessDate(d: Date | string): string {
+  const dt = typeof d === 'string' ? new Date(d) : d;
+  return dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+/**
+ * Counts one employee's attendance for a salary month: present, half days, late
+ * arrivals (with total minutes), absent, paid / unpaid leave, holidays.
+ */
+export async function loadAttendanceSummary(
+  employee: Pick<IEmployee, '_id' | 'dateOfJoining' | 'dateOfExit'>,
+  year: number,
+  month: number,
+): Promise<IPayrollAttendance> {
+  // A day either side so records saved around midnight UTC/IST are all caught; filtered by business date below.
+  const from = new Date(Date.UTC(year, month - 1, 0));
+  const to = new Date(Date.UTC(year, month, 1, 23, 59, 59, 999));
+  const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+
+  const [records, holidays, leaves] = await Promise.all([
+    Attendance.find({ employeeId: employee._id, date: { $gte: from, $lte: to }, deletedAt: null }).select(
+      'date status isLate lateMinutes',
+    ),
+    Holiday.find({ date: { $gte: from, $lte: to }, deletedAt: null }).select('date'),
+    LeaveRequest.find({
+      employeeId: employee._id,
+      status: 'Approved',
+      fromDate: { $lte: to },
+      toDate: { $gte: from },
+      deletedAt: null,
+    }).select('fromDate toDate outsideQuota'),
+  ]);
+
+  const paidLeaveDates = new Set<string>();
+  const unpaidLeaveDates = new Set<string>();
+  for (const l of leaves) {
+    for (let d = new Date(l.fromDate); d <= l.toDate; d = new Date(d.getTime() + 86_400_000)) {
+      const key = businessDate(d);
+      if (!key.startsWith(prefix)) continue;
+      (l.outsideQuota ? unpaidLeaveDates : paidLeaveDates).add(key);
+    }
+  }
+
+  return summarizeAttendance({
+    year,
+    month,
+    today: businessDate(new Date()),
+    records: records
+      .map((r) => ({
+        date: businessDate(r.date),
+        status: r.status,
+        isLate: r.isLate,
+        lateMinutes: r.lateMinutes,
+      }))
+      .filter((r) => r.date.startsWith(prefix)),
+    holidayDates: new Set(holidays.map((h) => businessDate(h.date)).filter((d) => d.startsWith(prefix))),
+    paidLeaveDates,
+    unpaidLeaveDates,
+    joinDate: employee.dateOfJoining ? businessDate(employee.dateOfJoining) : null,
+    exitDate: employee.dateOfExit ? businessDate(employee.dateOfExit) : null,
+  });
+}
+
+function slipStructureOf(snapshot: IPayroll['salaryStructureSnapshot']): SlipStructure {
+  return {
+    monthlySalary: snapshot.grossSalary,
+    pfEnabled: Boolean(snapshot.pfEnabled),
+    pfPercent: snapshot.pfPercent ?? 0,
+    esiEnabled: Boolean(snapshot.esiEnabled),
+    esiPercent: snapshot.esiPercent ?? 0,
+  };
+}
+
+/** Writes a computed breakdown onto a payroll record. */
+function applyBreakdown(payroll: IPayroll, adj: SlipAdjustments): void {
+  const attendance = payroll.attendance!;
+  const b = computeSlip(slipStructureOf(payroll.salaryStructureSnapshot), attendance, adj);
+  payroll.breakdown = {
+    perDayRate: b.perDayRate,
+    absentDaysCounted: b.absentDaysCounted,
+    absentDeduction: b.absentDeduction,
+    notEmployedDeduction: b.notEmployedDeduction,
+    halfDaysCounted: b.halfDaysCounted,
+    halfDayDeduction: b.halfDayDeduction,
+    lateDaysCounted: b.lateDaysCounted,
+    lateMinutesCounted: b.lateMinutesCounted,
+    lateDeduction: b.lateDeduction,
+    earnedSalary: b.earnedSalary,
+    pfAmount: b.pfAmount,
+    esiAmount: b.esiAmount,
+  };
+  payroll.grossSalary = payroll.salaryStructureSnapshot.grossSalary;
+  payroll.deductions = b.totalDeductions;
+  payroll.netPayable = b.netPayable;
+}
 
 const MONTH_NAMES = [
   'January',
@@ -177,11 +287,20 @@ export class PayrollService {
     const hra = Math.round(Number(data.hra || 0));
     const conveyance = Math.round(Number(data.conveyance || 0));
     const otherAllowances = Math.round(Number(data.otherAllowances || 0));
-    const bonus = Math.round(Number(data.bonus || 0));
-    const deductions = Math.round(Number(data.deductions || 0));
+    const bonus = 0;
+    const grossSalary = basicSalary + hra + conveyance + otherAllowances;
+    if (grossSalary !== Math.round(Number(data.monthlySalary))) {
+      throw new ValidationError('Basic + HRA + Travel Allowance + Other Allowances must add up to the monthly salary');
+    }
 
-    const grossSalary = basicSalary + hra + conveyance + otherAllowances + bonus;
-    const netSalary = Math.max(0, grossSalary - deductions);
+    const pfEnabled = Boolean(data.pfEnabled);
+    const pfPercent = pfEnabled ? Number(data.pfPercent || 0) : 0;
+    const esiEnabled = Boolean(data.esiEnabled);
+    const esiPercent = esiEnabled ? Number(data.esiPercent || 0) : 0;
+    // PF / ESI on the full salary — what they take home with full attendance.
+    const statutory = statutoryOnFull({ monthlySalary: grossSalary, pfEnabled, pfPercent, esiEnabled, esiPercent });
+    const deductions = statutory.pfAmount + statutory.esiAmount;
+    const netSalary = statutory.net;
 
     let updaterName: string | undefined;
     if (userId) {
@@ -208,6 +327,10 @@ export class PayrollService {
         grossSalary,
         deductions,
         netSalary,
+        pfEnabled,
+        pfPercent,
+        esiEnabled,
+        esiPercent,
         notes: data.notes?.trim() || '',
         updatedBy: userId ? new Types.ObjectId(userId) : null,
         history: [],
@@ -222,6 +345,10 @@ export class PayrollService {
       existing.otherAllowances !== otherAllowances ||
       existing.bonus !== bonus ||
       existing.deductions !== deductions ||
+      Boolean(existing.pfEnabled) !== pfEnabled ||
+      (existing.pfPercent ?? 0) !== pfPercent ||
+      Boolean(existing.esiEnabled) !== esiEnabled ||
+      (existing.esiPercent ?? 0) !== esiPercent ||
       (data.effectiveFrom &&
         new Date(existing.effectiveFrom).getTime() !== new Date(data.effectiveFrom).getTime());
 
@@ -237,6 +364,10 @@ export class PayrollService {
         grossSalary: existing.grossSalary,
         deductions: existing.deductions,
         netSalary: existing.netSalary,
+        pfEnabled: existing.pfEnabled,
+        pfPercent: existing.pfPercent,
+        esiEnabled: existing.esiEnabled,
+        esiPercent: existing.esiPercent,
         notes: existing.notes,
         updatedBy: existing.updatedBy,
         updatedByName: updaterName,
@@ -252,6 +383,10 @@ export class PayrollService {
     existing.grossSalary = grossSalary;
     existing.deductions = deductions;
     existing.netSalary = netSalary;
+    existing.pfEnabled = pfEnabled;
+    existing.pfPercent = pfPercent;
+    existing.esiEnabled = esiEnabled;
+    existing.esiPercent = esiPercent;
     if (data.effectiveFrom) {
       existing.effectiveFrom = data.effectiveFrom;
     }
@@ -404,6 +539,7 @@ export class PayrollService {
     generated: number;
     skipped: number;
     notConfigured: number;
+    needsReview: number;
     periodLabel: string;
   }> {
     const month = input.salaryMonth;
@@ -429,6 +565,7 @@ export class PayrollService {
     let generated = 0;
     let skipped = 0;
     let notConfigured = 0;
+    let needsReviewCount = 0;
 
     for (const employee of employees) {
       // 1. Check if payroll record already exists for this employee + month + year
@@ -457,8 +594,12 @@ export class PayrollService {
         3,
       );
 
-      // 4. Create payroll snapshot
-      await Payroll.create({
+      // 4. Count the month's attendance and work out the slip.
+      //    Absent days are deducted automatically; half days and late arrivals wait for HR's review.
+      const attendance = await loadAttendanceSummary(employee, year, month);
+      const toReview = needsReview(attendance);
+
+      const payroll = new Payroll({
         payslipNumber,
         employeeId: employee._id,
         salaryMonth: month,
@@ -473,23 +614,91 @@ export class PayrollService {
           grossSalary: salaryStructure.grossSalary,
           deductions: salaryStructure.deductions,
           netSalary: salaryStructure.netSalary,
+          pfEnabled: salaryStructure.pfEnabled,
+          pfPercent: salaryStructure.pfPercent,
+          esiEnabled: salaryStructure.esiEnabled,
+          esiPercent: salaryStructure.esiPercent,
         },
+        attendance,
+        reviewStatus: toReview ? 'needs_review' : 'ready',
         grossSalary: salaryStructure.grossSalary,
-        deductions: salaryStructure.deductions,
-        netPayable: salaryStructure.netSalary,
+        deductions: 0,
+        netPayable: 0,
         status: 'Pending',
         processedBy: userId ? new Types.ObjectId(userId) : null,
       });
+      applyBreakdown(payroll, {});
+      await payroll.save();
 
       generated++;
+      if (toReview) needsReviewCount++;
     }
 
     return {
       generated,
       skipped,
       notConfigured,
+      needsReview: needsReviewCount,
       periodLabel,
     };
+  }
+
+  /**
+   * HR / admin review of a slip: decide how many half days and late arrivals to
+   * deduct (and how much), optionally re-read attendance, then recompute PF / ESI
+   * and the net payable. Paid slips can't be changed.
+   */
+  static async reviewPayroll(
+    payrollId: string,
+    input: ReviewPayrollInput,
+    userId?: string,
+  ): Promise<IPayroll> {
+    const payroll = await PayrollService.resolvePayroll(payrollId);
+    if (!payroll) throw new NotFoundError('Payroll record not found');
+    if (payroll.status === 'Paid') {
+      throw new ConflictError('This salary has already been paid, so the slip can no longer be changed');
+    }
+
+    if (input.refreshAttendance || !payroll.attendance) {
+      const emp = await Employee.findById(
+        (payroll.employeeId as unknown as { _id?: Types.ObjectId })?._id ?? payroll.employeeId,
+      ).select('dateOfJoining dateOfExit');
+      if (!emp) throw new NotFoundError('Employee not found');
+      payroll.attendance = await loadAttendanceSummary(emp, payroll.salaryYear, payroll.salaryMonth);
+    }
+
+    // Re-sync only (no decisions sent): start again from the fresh attendance, still awaiting review.
+    const { refreshAttendance, reviewNote, ...decisions } = input;
+    if (refreshAttendance && Object.values(decisions).every((v) => v === undefined) && reviewNote === undefined) {
+      applyBreakdown(payroll, {});
+      payroll.reviewStatus = needsReview(payroll.attendance!) ? 'needs_review' : 'ready';
+      await payroll.save();
+      return payroll;
+    }
+
+    const prev = payroll.breakdown;
+    applyBreakdown(payroll, {
+      absentDaysCounted: input.absentDaysCounted ?? prev?.absentDaysCounted,
+      halfDaysCounted: input.halfDaysCounted ?? prev?.halfDaysCounted,
+      halfDayDeduction: input.halfDayDeduction,
+      lateDaysCounted: input.lateDaysCounted ?? prev?.lateDaysCounted,
+      lateMinutesCounted: input.lateMinutesCounted ?? prev?.lateMinutesCounted,
+      lateDeduction: input.lateDeduction ?? prev?.lateDeduction,
+    });
+
+    let reviewerName = '';
+    if (userId) {
+      const u = await AuthUser.findById(userId).select('name');
+      reviewerName = u?.name ?? '';
+    }
+    payroll.reviewStatus = 'reviewed';
+    payroll.reviewNote = reviewNote ?? payroll.reviewNote ?? '';
+    payroll.reviewedBy = userId ? new Types.ObjectId(userId) : null;
+    payroll.reviewedByName = reviewerName;
+    payroll.reviewedAt = new Date();
+
+    await payroll.save();
+    return payroll;
   }
 
   /**
@@ -504,6 +713,11 @@ export class PayrollService {
     const payroll = await PayrollService.resolvePayroll(payrollId);
     if (!payroll) {
       throw new NotFoundError('Payroll record not found');
+    }
+    if (payroll.reviewStatus === 'needs_review') {
+      throw new ValidationError(
+        'This slip has half days or late arrivals to review. Open Edit, set the deductions and save before paying.',
+      );
     }
 
     // Cash rule: transactionReference must remain empty
@@ -545,6 +759,8 @@ export class PayrollService {
 
     const employee = payroll.employeeId as unknown as IEmployee;
     const snapshot = payroll.salaryStructureSnapshot as any;
+    const breakdown = payroll.breakdown ?? null;
+    const attendance = payroll.attendance ?? null;
     const period = payroll.periodLabel;
     const brand = await getCompanyBrand();
 
@@ -724,6 +940,25 @@ export class PayrollService {
         // ====================================================================
         // 3. Salary Breakdown Table (Dynamic Positive Components Only!)
         // ====================================================================
+        if (attendance) {
+          ensureSpace(34);
+          doc.fontSize(9).font('Helvetica-Bold').fillColor('#6E1D1D').text('ATTENDANCE', PAGE_MARGIN, currentY);
+          currentY += 13;
+          const lateTime = attendance.lateMinutes > 0 ? ` (${Math.floor(attendance.lateMinutes / 60)}h ${attendance.lateMinutes % 60}m)` : '';
+          const parts = [
+            `Working days: ${attendance.workingDays}`,
+            `Present: ${attendance.presentDays}`,
+            `Half days: ${attendance.halfDays}`,
+            `Late: ${attendance.lateDays}${lateTime}`,
+            `Absent: ${attendance.absentDays}`,
+            `Paid leave: ${attendance.paidLeaveDays}`,
+            attendance.unpaidLeaveDays > 0 ? `Unpaid leave: ${attendance.unpaidLeaveDays}` : '',
+            attendance.holidays > 0 ? `Holidays: ${attendance.holidays}` : '',
+          ].filter(Boolean);
+          doc.fontSize(8.5).font('Helvetica').fillColor('#1e293b').text(parts.join('   ·   '), PAGE_MARGIN, currentY, { width: USABLE_WIDTH });
+          currentY = doc.y + 10;
+        }
+
         const salaryRows: Array<{ label: string; amountPaise: number }> = [];
 
         if (typeof snapshot?.basicSalary === 'number' && snapshot.basicSalary > 0) {
@@ -733,7 +968,7 @@ export class PayrollService {
           salaryRows.push({ label: 'House Rent Allowance (HRA)', amountPaise: snapshot.hra });
         }
         if (typeof snapshot?.conveyance === 'number' && snapshot.conveyance > 0) {
-          salaryRows.push({ label: 'Conveyance Allowance', amountPaise: snapshot.conveyance });
+          salaryRows.push({ label: 'Travel Allowance', amountPaise: snapshot.conveyance });
         }
         if (typeof snapshot?.otherAllowances === 'number' && snapshot.otherAllowances > 0) {
           salaryRows.push({ label: 'Other Allowances', amountPaise: snapshot.otherAllowances });
@@ -753,6 +988,10 @@ export class PayrollService {
             'grossSalary',
             'deductions',
             'netSalary',
+            'pfEnabled',
+            'pfPercent',
+            'esiEnabled',
+            'esiPercent',
             '_id',
             'id',
             'createdAt',
@@ -829,8 +1068,44 @@ export class PayrollService {
             .stroke();
 
           doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#0f172a');
-          doc.text('Gross Salary', PAGE_MARGIN + 10, currentY + 4, { width: USABLE_WIDTH * 0.65 });
+          doc.text(breakdown ? 'Monthly Salary' : 'Gross Salary', PAGE_MARGIN + 10, currentY + 4, { width: USABLE_WIDTH * 0.65 });
           doc.text(formatPaise(payroll.grossSalary), PAGE_MARGIN + USABLE_WIDTH * 0.65, currentY + 4, {
+            width: USABLE_WIDTH * 0.35 - 10,
+            align: 'right',
+          });
+          currentY += 17;
+        }
+
+        // Itemised deductions (slips generated from attendance)
+        const deductionRows: Array<{ label: string; amountPaise: number }> = [];
+        if (breakdown) {
+          const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+          if (breakdown.notEmployedDeduction > 0) {
+            deductionRows.push({ label: `Days not employed (${days(attendance?.notEmployedDays ?? 0)})`, amountPaise: breakdown.notEmployedDeduction });
+          }
+          if (breakdown.absentDeduction > 0) {
+            deductionRows.push({ label: `Absent / unpaid leave (${days(breakdown.absentDaysCounted)})`, amountPaise: breakdown.absentDeduction });
+          }
+          if (breakdown.halfDayDeduction > 0) {
+            deductionRows.push({ label: `Half days (${days(breakdown.halfDaysCounted)})`, amountPaise: breakdown.halfDayDeduction });
+          }
+          if (breakdown.lateDeduction > 0) {
+            const mins = breakdown.lateMinutesCounted;
+            const time = mins > 0 ? `, ${Math.floor(mins / 60)}h ${mins % 60}m` : '';
+            deductionRows.push({ label: `Late coming (${days(breakdown.lateDaysCounted)}${time})`, amountPaise: breakdown.lateDeduction });
+          }
+          if (breakdown.pfAmount > 0) {
+            deductionRows.push({ label: `Provident Fund (PF ${snapshot?.pfPercent ?? 0}%)`, amountPaise: breakdown.pfAmount });
+          }
+          if (breakdown.esiAmount > 0) {
+            deductionRows.push({ label: `ESI (${snapshot?.esiPercent ?? 0}%)`, amountPaise: breakdown.esiAmount });
+          }
+        }
+        for (const item of deductionRows) {
+          if (ensureSpace(20)) drawTableHeader();
+          doc.fontSize(8.5).font('Helvetica').fillColor('#b91c1c');
+          doc.text(item.label, PAGE_MARGIN + 10, currentY + 4, { width: USABLE_WIDTH * 0.65 });
+          doc.text(`- ${formatPaise(item.amountPaise)}`, PAGE_MARGIN + USABLE_WIDTH * 0.65, currentY + 4, {
             width: USABLE_WIDTH * 0.35 - 10,
             align: 'right',
           });

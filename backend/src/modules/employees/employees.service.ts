@@ -18,6 +18,7 @@ import { leaveTypeService } from '../HR/services/leave.service.js';
 import { notifyMany } from '../../core/notifications/index.js';
 import type {
   CreateEmployeeInput,
+  GrantLoginInput,
   ListEmployeesQuery,
   UpdateEmployeeInput,
   UpdateMyProfileInput,
@@ -67,11 +68,17 @@ export interface EmployeeDto {
   workLocation: string;
   status: string;
   isProfileComplete?: boolean;
+  onProbation: boolean;
+  probationMonths: number | null;
+  probationEndDate: string | null;
+  probationEndedAt: string | null;
   emergencyContact?: { name?: string; relationship?: string; mobile?: string };
   address?: string;
   createdAt: string;
   updatedAt: string;
   documents?: EmployeeDocumentDto[];
+  /** Their CRM login, or null if they can't sign in. Same person — edited from this one profile. */
+  login?: EmployeeLoginDto | null;
 
   // Present only when the caller holds `employees.sensitive`.
   panNumber?: string;
@@ -137,6 +144,49 @@ export interface PaginatedEmployees {
   totalPages: number;
 }
 
+export interface EmployeeLoginDto {
+  userId: string;
+  email: string;
+  role: string;
+  status: 'Active' | 'Inactive';
+  lastLoginAt: string | null;
+  mfaEnabled: boolean;
+}
+
+/** Employee status → login status: people on notice can still sign in; resigned / inactive can't. */
+function loginStatusFor(employeeStatus: string): 'Active' | 'Inactive' {
+  return employeeStatus === 'Active' || employeeStatus === 'On Notice' ? 'Active' : 'Inactive';
+}
+
+/** Live (not deleted) login accounts for these employees, keyed by employee id. */
+async function loginsFor(employees: IEmployee[]): Promise<Map<string, EmployeeLoginDto>> {
+  const userIds = employees.map((e) => e.userId).filter(Boolean) as Types.ObjectId[];
+  const out = new Map<string, EmployeeLoginDto>();
+  if (!userIds.length) return out;
+  const users = await AuthUser.find({ _id: { $in: userIds }, deletedAt: null }).select(
+    'email role status lastLoginAt totpEnabledAt',
+  );
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+  for (const e of employees) {
+    const u = e.userId ? byId.get(String(e.userId)) : undefined;
+    if (!u) continue;
+    out.set(String(e._id), {
+      userId: String(u._id),
+      email: u.email,
+      role: u.role,
+      status: u.status,
+      lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
+      mfaEnabled: Boolean(u.totpEnabledAt),
+    });
+  }
+  return out;
+}
+
+async function withLogins(employees: IEmployee[], includeSensitive: boolean): Promise<EmployeeDto[]> {
+  const logins = await loginsFor(employees);
+  return employees.map((doc) => ({ ...toDto(doc, includeSensitive), login: logins.get(String(doc._id)) ?? null }));
+}
+
 function canSeeSensitive(ctx: RequestContext): boolean {
   return ctx.user.permissions.includes('employees.sensitive');
 }
@@ -189,6 +239,10 @@ function toDto(employee: IEmployee, includeSensitive: boolean): EmployeeDto {
     workLocation: employee.workLocation || '',
     status: employee.status,
     isProfileComplete,
+    onProbation: Boolean(employee.onProbation),
+    probationMonths: employee.probationMonths ?? null,
+    probationEndDate: iso(employee.probationEndDate),
+    probationEndedAt: iso(employee.probationEndedAt),
     emergencyContact: employee.emergencyContact,
     address: employee.address,
     documents: (employee.documents || []).map((d: any) => ({
@@ -269,6 +323,56 @@ async function remindHrIfIncomplete(employee: IEmployee): Promise<void> {
   }
 }
 
+/** Same calendar day `months` later (clamped to the month's last day: 30 Nov + 3 → 28/29 Feb). */
+function addMonths(date: Date, months: number): Date {
+  const d = new Date(date);
+  const day = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + months);
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(day, lastDay));
+  return d;
+}
+
+/**
+ * Applies the probation checkbox / months from the form.
+ *   onProbation true  → (re)start: end date = joining date (or today) + months
+ *   onProbation false → if they were on probation, it ends now (confirmed early)
+ * A changed joining date or month count moves the end date and re-arms the HR reminder.
+ */
+function applyProbation(
+  employee: IEmployee,
+  input: { onProbation?: boolean; probationMonths?: number | null },
+  ctx: RequestContext,
+): void {
+  const wantsProbation = input.onProbation ?? employee.onProbation ?? false;
+
+  if (!wantsProbation) {
+    if (employee.onProbation) {
+      employee.onProbation = false;
+      employee.probationEndedAt = new Date();
+      employee.probationEndedBy = toObjectId(ctx.user.id);
+    }
+    return;
+  }
+
+  const months = input.probationMonths ?? employee.probationMonths;
+  if (!months || months < 3) {
+    throw new ValidationError('Enter the probation period in months (at least 3)');
+  }
+
+  const start = employee.dateOfJoining ? new Date(employee.dateOfJoining) : new Date();
+  const endDate = addMonths(start, months);
+  const endChanged = !employee.probationEndDate || employee.probationEndDate.getTime() !== endDate.getTime();
+
+  employee.onProbation = true;
+  employee.probationMonths = months;
+  employee.probationEndDate = endDate;
+  employee.probationEndedAt = null;
+  employee.probationEndedBy = null;
+  if (endChanged) employee.probationReminderSentAt = null;
+}
+
 /** Empty strings from the form mean "not provided", not "set to empty". */
 function dropBlanks<T extends Record<string, unknown>>(input: T): T {
   const cleaned = { ...input };
@@ -319,6 +423,11 @@ export const employeeService = {
     if (query.status) filter.status = query.status;
     if (query.reportingManagerId) filter.reportingManagerId = query.reportingManagerId;
 
+    if (query.login && query.login !== 'all') {
+      const liveUserIds = (await AuthUser.find({ deletedAt: null }).select('_id')).map((u) => u._id);
+      filter.userId = query.login === 'with' ? { $in: liveUserIds } : { $nin: liveUserIds };
+    }
+
     if (query.search) {
       // Escaped so a user typing "a+b" cannot inject a pattern.
       const safe = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -345,7 +454,7 @@ export const employeeService = {
     const includeSensitive = canSeeSensitive(ctx);
 
     return {
-      employees: documents.map((doc) => toDto(doc, includeSensitive)),
+      employees: await withLogins(documents, includeSensitive),
       page: query.page,
       pageSize: query.pageSize,
       total,
@@ -361,7 +470,8 @@ export const employeeService = {
 
     if (!employee) throw new NotFoundError('Employee not found');
 
-    return toDto(employee, canSeeSensitive(ctx));
+    const [dto] = await withLogins([employee], canSeeSensitive(ctx));
+    return dto;
   },
 
   async getMine(ctx: RequestContext): Promise<EmployeeDto> {
@@ -486,11 +596,20 @@ export const employeeService = {
   },
 
   async create(input: CreateEmployeeInput, ctx: RequestContext): Promise<EmployeeDto> {
-    const payload = dropBlanks(stripSensitiveInput({ ...input }, ctx));
+    const { login, onProbation, probationMonths, ...rest } = input;
+    const payload = dropBlanks(stripSensitiveInput({ ...rest }, ctx));
 
     const existing = await Employee.findOne({ workEmail: payload.workEmail });
     if (existing) {
       throw new ConflictError('An employee with this work email already exists');
+    }
+
+    if (login) {
+      if (!ctx.user.permissions.includes('users.create')) {
+        throw new ForbiddenError('You are not allowed to create login accounts.');
+      }
+      const loginClash = await AuthUser.findOne({ email: payload.workEmail });
+      if (loginClash) throw new ConflictError('A login with this work email already exists');
     }
 
     if (payload.reportingManagerId) {
@@ -507,27 +626,108 @@ export const employeeService = {
       employeeCode = await formattedSequence('employee', 'MO-EMP');
     }
 
-    const created = await Employee.create({
+    const created = new Employee({
       ...payload,
       employeeCode,
       createdBy: toObjectId(ctx.user.id),
       updatedBy: toObjectId(ctx.user.id),
     });
+    if (onProbation) applyProbation(created, { onProbation, probationMonths }, ctx);
+    await created.save();
+
+    // Login account, created after the employee so registerUser links it by work email.
+    // If it fails, remove the just-created employee so a retry doesn't hit "email exists".
+    if (login) {
+      try {
+        const { AuthService } = await import('../../core/auth/auth-service.js');
+        await AuthService.registerUser({
+          name: created.fullName,
+          email: created.workEmail,
+          passwordPlain: login.password,
+          role: login.role,
+          status: created.status === 'Active' ? 'Active' : 'Inactive',
+          reportingManagerId: created.reportingManagerId ? String(created.reportingManagerId) : undefined,
+          notifyHr: false, // HR just filled the full profile themselves
+        });
+      } catch (err) {
+        await Employee.deleteOne({ _id: created._id });
+        throw err;
+      }
+      const linked = await Employee.findById(created._id);
+      if (linked) {
+        await linked.populate('reportingManagerId', 'fullName designation');
+        return toDto(linked, canSeeSensitive(ctx));
+      }
+    }
 
     await created.populate('reportingManagerId', 'fullName designation');
 
     return toDto(created, canSeeSensitive(ctx));
   },
 
+  /** HR / admin: end someone's probation now (confirm them), and let them know. */
+  async endProbation(id: string, note: string | undefined, ctx: RequestContext): Promise<EmployeeDto> {
+    if (ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
+      throw new ForbiddenError('Only HR or an administrator can end probation.');
+    }
+    const employee = await Employee.findOne({ _id: id, deletedAt: null });
+    if (!employee) throw new NotFoundError('Employee not found');
+    if (!employee.onProbation) throw new ValidationError(`${employee.fullName} is not on probation.`);
+
+    applyProbation(employee, { onProbation: false }, ctx);
+    employee.updatedBy = toObjectId(ctx.user.id);
+    await employee.save();
+
+    if (employee.userId && String(employee.userId) !== ctx.user.id) {
+      try {
+        const { notify } = await import('../../core/notifications/index.js');
+        await notify({
+          userId: String(employee.userId),
+          type: 'employees.probation_ended',
+          title: 'Your probation is complete 🎉',
+          body: `${ctx.user.name} confirmed the end of your probation period.${note?.trim() ? ` Note: ${note.trim()}` : ''}`,
+          link: '/profile',
+        });
+      } catch (err) {
+        console.error('[employees] failed to notify employee about probation end', err);
+      }
+    }
+
+    await employee.populate('reportingManagerId', 'fullName designation');
+    return toDto(employee, canSeeSensitive(ctx));
+  },
+
   async update(id: string, input: UpdateEmployeeInput, ctx: RequestContext): Promise<EmployeeDto> {
     const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
     if (!employee) throw new NotFoundError('Employee not found');
 
-    const payload = dropBlanks(stripSensitiveInput({ ...input }, ctx));
+    const { onProbation, probationMonths, loginRole, ...rest } = input;
+    const payload = dropBlanks(stripSensitiveInput({ ...rest }, ctx));
+
+    // The linked login account — this one form edits both.
+    const linkedUser = employee.userId
+      ? await AuthUser.findOne({ _id: employee.userId, deletedAt: null })
+      : null;
 
     if (payload.workEmail && payload.workEmail !== employee.workEmail) {
       const clash = await Employee.findOne({ workEmail: payload.workEmail });
       if (clash) throw new ConflictError('An employee with this work email already exists');
+      if (linkedUser) {
+        const loginClash = await AuthUser.findOne({ email: payload.workEmail, _id: { $ne: linkedUser._id } });
+        if (loginClash) throw new ConflictError('Another login already uses this email');
+      }
+    }
+
+    if (loginRole !== undefined && linkedUser && loginRole !== linkedUser.role) {
+      if (!ctx.user.permissions.includes('users.update')) {
+        throw new ForbiddenError('You are not allowed to change CRM roles.');
+      }
+      if ((loginRole === 'admin' || linkedUser.role === 'admin') && ctx.user.role !== 'admin') {
+        throw new ForbiddenError('Only an administrator can grant or remove the Administrator role.');
+      }
+      if (String(linkedUser._id) === ctx.user.id) {
+        throw new ForbiddenError('You cannot change your own role.');
+      }
     }
 
     // Role-based restrictions on teamName and reportingManagerId
@@ -605,6 +805,17 @@ export const employeeService = {
     }
 
     Object.assign(employee, payload, { updatedBy: toObjectId(ctx.user.id) });
+
+    // Probation is HR / admin only (both hold employees.manage; managers don't).
+    // Re-apply when the joining date changes too, so the end date follows it.
+    const probationTouched = onProbation !== undefined || probationMonths !== undefined;
+    if (probationTouched || (payload.dateOfJoining && employee.onProbation)) {
+      if (probationTouched && ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
+        throw new ForbiddenError('Only HR or an administrator can change probation.');
+      }
+      applyProbation(employee, { onProbation, probationMonths }, ctx);
+    }
+
     employee.isProfileComplete = Boolean(
       employee.department &&
       employee.designation &&
@@ -612,9 +823,64 @@ export const employeeService = {
       employee.mobile
     );
     await employee.save();
-    await employee.populate('reportingManagerId', 'fullName designation');
 
-    return toDto(employee, canSeeSensitive(ctx));
+    // Keep the login account in step: name, work email, active/inactive and role.
+    if (linkedUser) {
+      const nextStatus = loginStatusFor(employee.status);
+      const wasActive = linkedUser.status === 'Active';
+      const roleChanged = loginRole !== undefined && loginRole !== linkedUser.role;
+      linkedUser.name = employee.fullName;
+      linkedUser.email = employee.workEmail;
+      linkedUser.status = nextStatus;
+      if (roleChanged) linkedUser.role = loginRole!;
+      await linkedUser.save();
+      // Sign them out when they lose access or their permissions change.
+      if ((wasActive && nextStatus === 'Inactive') || roleChanged) {
+        const { AuthService } = await import('../../core/auth/auth-service.js');
+        await AuthService.logout(undefined, String(linkedUser._id));
+      }
+    }
+
+    await employee.populate('reportingManagerId', 'fullName designation');
+    const [dto] = await withLogins([employee], canSeeSensitive(ctx));
+    return dto;
+  },
+
+  /**
+   * Give an existing employee a CRM login (role + password), linked to this record.
+   * Needs users.create; only an admin can create another admin.
+   */
+  async grantLogin(id: string, input: GrantLoginInput, ctx: RequestContext): Promise<EmployeeDto> {
+    if (!ctx.user.permissions.includes('users.create')) {
+      throw new ForbiddenError('You are not allowed to create login accounts.');
+    }
+    if (input.role === 'admin' && ctx.user.role !== 'admin') {
+      throw new ForbiddenError('Only an administrator can create another administrator.');
+    }
+    const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
+    if (!employee) throw new NotFoundError('Employee not found');
+    if (employee.userId && (await AuthUser.exists({ _id: employee.userId, deletedAt: null }))) {
+      throw new ConflictError(`${employee.fullName} already has a login.`);
+    }
+    if (await AuthUser.exists({ email: employee.workEmail })) {
+      throw new ConflictError('A login with this work email already exists');
+    }
+
+    const { AuthService } = await import('../../core/auth/auth-service.js');
+    // registerUser links the new account to this employee by work email.
+    await AuthService.registerUser({
+      name: employee.fullName,
+      email: employee.workEmail,
+      passwordPlain: input.password,
+      role: input.role,
+      status: loginStatusFor(employee.status),
+      reportingManagerId: employee.reportingManagerId ? String(employee.reportingManagerId) : undefined,
+      notifyHr: false,
+    });
+
+    const linked = await Employee.findById(employee._id).populate('reportingManagerId', 'fullName designation');
+    const [dto] = await withLogins([linked!], canSeeSensitive(ctx));
+    return dto;
   },
 
   /**
@@ -641,6 +907,17 @@ export const employeeService = {
     employee.deletedAt = new Date();
     employee.updatedBy = toObjectId(ctx.user.id);
     await employee.save();
+
+    // Removing the person also switches off their login and signs them out.
+    if (employee.userId) {
+      const user = await AuthUser.findOne({ _id: employee.userId, deletedAt: null });
+      if (user && user.status !== 'Inactive') {
+        user.status = 'Inactive';
+        await user.save();
+        const { AuthService } = await import('../../core/auth/auth-service.js');
+        await AuthService.logout(undefined, String(user._id));
+      }
+    }
 
     return { id: String(employee._id) };
   },

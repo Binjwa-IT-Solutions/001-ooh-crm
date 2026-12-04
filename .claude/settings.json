@@ -6,7 +6,8 @@
       "Bash(python -)",
       "Bash(npm test *)",
       "Bash(cd \"c:/Users/Tarun/Documents/binjwa/001/code/backend/src\" && grep -n \"function applyCheckOutTotals\" -A30 modules/HR/services/attendance.service.ts; sed -n 40,60p modules/HR/services/attendance.service.ts; sed -n 1,30p server.ts; grep -rn \"HrCorrectionPanel\" ../../frontend/src | head)",
-      "Read(//c/Users/Tarun/Documents/binjwa/frontend/**)"
+      "Read(//c/Users/Tarun/Documents/binjwa/frontend/**)",
+      "PowerShell($o = npx eslint src/modules/sites/components/SiteForm.tsx 2>&1 | Out-String; \\($o -split \"`n\"\\) | Where-Object { $_ -match '^\\\\s+\\\\d+:\\\\d+' } | ForEach-Object { $_.Trim\\(\\).Substring\\(0, [Math]::Min\\(100, $_.Trim\\(\\).Length\\)\\) })"
     ]
   }
 }

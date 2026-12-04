@@ -980,7 +980,10 @@ export function AttendanceReportsView() {
                                 let l = 0;
                                 let h = 0;
                                 if (row.attendance) {
-                                  Object.values(row.attendance).forEach((st) => {
+                                  // Backend stores single-month days under both "YYYY-MM-DD" and day-number
+                                  // keys; count only the date-string keys so each day is counted once.
+                                  Object.entries(row.attendance).forEach(([key, st]) => {
+                                    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
                                     if (st === 'Present' || st === 'Late' || st === 'Break') p++;
                                     else if (st === 'Half-Day') { p += 0.5; h++; }
                                     else if (st === 'Absent') a++;

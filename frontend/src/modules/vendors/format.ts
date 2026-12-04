@@ -1,5 +1,8 @@
 import type { Vendor, VendorFormData } from "./types";
 
+/** The preset choices; anything else is custom terms typed under "Manual". */
+const STANDARD_PAYMENT_TERMS: string[] = ["Net 30", "Net 45"];
+
 export function getEmptyVendorForm(): VendorFormData {
   return {
     name: "",
@@ -69,8 +72,13 @@ export function vendorToForm(vendor: Vendor): VendorFormData {
 
     secondaryContacts: vendor.secondaryContacts || [],
 
-    paymentTerms: vendor.paymentTerms || "Net 30",
-    manualPaymentTerms: vendor.manualPaymentTerms || "",
+    // Custom terms are stored as their text; show them as "Manual" + the text.
+    ...(vendor.paymentTerms && !STANDARD_PAYMENT_TERMS.includes(vendor.paymentTerms)
+      ? { paymentTerms: "Manual" as const, manualPaymentTerms: vendor.paymentTerms }
+      : {
+          paymentTerms: (vendor.paymentTerms as VendorFormData["paymentTerms"]) || "Net 30",
+          manualPaymentTerms: vendor.manualPaymentTerms || "",
+        }),
 
     bankDetails: vendor.bankDetails || {
       accountHolder: "",

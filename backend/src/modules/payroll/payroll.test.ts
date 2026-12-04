@@ -196,7 +196,7 @@ test('generatePayslipPdf: CASE 2 - Basic + Allowances + Deductions (single page,
     const text = extractPdfText(pdf);
     assert.ok(text.includes('Basic Salary'), 'Should include Basic Salary');
     assert.ok(text.includes('House Rent Allowance (HRA)'), 'Should include HRA');
-    assert.ok(text.includes('Conveyance Allowance'), 'Should include Conveyance');
+    assert.ok(text.includes('Travel Allowance'), 'Should include Travel Allowance');
     assert.ok(text.includes('Other Allowances'), 'Should include Other Allowances');
     assert.ok(text.includes('Total Deductions'), 'Should include Total Deductions');
     assert.ok(!text.includes('Bonus / Incentives'), 'Bonus row must be omitted');
@@ -520,21 +520,43 @@ test('Authoritative Salary: Single data source synchronizes Employee.annualCtc a
 
   try {
     const res = await PayrollService.upsertEmployeeSalary(mockEmpId, {
+      monthlySalary: 8000000, // 80,000 INR total
       basicSalary: 5000000, // 50,000 INR
       hra: 2000000,        // 20,000 INR
-      conveyance: 500000,   // 5,000 INR
+      conveyance: 500000,   // 5,000 INR travel allowance
       otherAllowances: 500000, // 5,000 INR
-      bonus: 0,
-      deductions: 400000,   // 4,000 INR
+      pfEnabled: true,
+      pfPercent: 12,
+      esiEnabled: false,
+      esiPercent: 0,
       effectiveFrom: new Date('2026-04-01'),
     });
 
-    assert.equal(res.grossSalary, 8000000, 'Gross monthly must equal sum of earnings (80,000 INR)');
-    assert.equal(res.netSalary, 7600000, 'Net monthly must equal gross minus deductions (76,000 INR)');
+    assert.equal(res.grossSalary, 8000000, 'Monthly salary = sum of components (80,000 INR)');
+    assert.equal(res.deductions, 960000, 'PF 12% of 80,000 = 9,600 INR');
+    assert.equal(res.netSalary, 7040000, 'Net with full attendance = 80,000 − 9,600');
     assert.equal(
       savedAnnualCtc,
       8000000 * 12,
-      'Employee annual CTC must strictly equal monthly gross * 12 (96,000,000 paise / 9.6 Lakh)',
+      'Employee annual CTC must strictly equal monthly salary * 12 (9.6 Lakh)',
+    );
+
+    await assert.rejects(
+      () =>
+        PayrollService.upsertEmployeeSalary(mockEmpId, {
+          monthlySalary: 8000000,
+          basicSalary: 5000000,
+          hra: 0,
+          conveyance: 0,
+          otherAllowances: 0,
+          pfEnabled: false,
+          pfPercent: 0,
+          esiEnabled: false,
+          esiPercent: 0,
+          effectiveFrom: new Date('2026-04-01'),
+        }),
+      /must add up to the monthly salary/,
+      'components that do not add up to the total are rejected',
     );
   } finally {
     Employee.findById = origEmpFindById;

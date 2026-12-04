@@ -1,4 +1,6 @@
 import { Vendor } from "./vendor.model.js";
+import { fileService } from "../../core/files/index.js";
+import { NotFoundError } from "../../core/errors/index.js";
 import { Site } from "../sites/site.model.js";
 
 export const getVendors = async (filters: any = {}) => {
@@ -138,18 +140,34 @@ export const setRegistrationStatus = async (
   return vendor;
 };
 
-export const addDocument = async (
+/** Stores each uploaded file and attaches them all to the vendor in one update. */
+export const addDocuments = async (
   id: string,
-  document: any
+  uploads: { file: Express.Multer.File; type: string }[]
 ) => {
+  if (!(await Vendor.exists({ _id: id }))) {
+    throw new NotFoundError("Vendor not found");
+  }
+
+  const documents = [];
+  for (const { file, type } of uploads) {
+    const stored = await fileService.save(file, { folder: "vendors" });
+    documents.push({
+      type,
+      name: file.originalname,
+      url: stored.url,
+      fileKey: stored.key,
+    });
+  }
+
   const vendor = await Vendor.findByIdAndUpdate(
     id,
-    { $push: { documents: document } },
+    { $push: { documents: { $each: documents } } },
     { new: true, runValidators: true }
   );
 
   if (!vendor) {
-    throw new Error("Vendor not found");
+    throw new NotFoundError("Vendor not found");
   }
 
   return vendor;
@@ -159,6 +177,14 @@ export const removeDocument = async (
   id: string,
   documentId: string
 ) => {
+  const existing = await Vendor.findById(id);
+  if (!existing) {
+    throw new NotFoundError("Vendor not found");
+  }
+  const doc = existing.documents.find(
+    (d) => String((d as { _id?: unknown })._id) === documentId
+  );
+
   const vendor = await Vendor.findByIdAndUpdate(
     id,
     {
@@ -169,8 +195,9 @@ export const removeDocument = async (
     { new: true }
   );
 
-  if (!vendor) {
-    throw new Error("Vendor not found");
+  // Files stored through fileService have a "folder/date/uuid" key; best-effort cleanup.
+  if (doc?.fileKey?.includes("/")) {
+    await fileService.remove(doc.fileKey).catch(() => undefined);
   }
 
   return vendor;

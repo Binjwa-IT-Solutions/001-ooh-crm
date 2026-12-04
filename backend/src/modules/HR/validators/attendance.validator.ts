@@ -29,7 +29,7 @@ export const checkOutSchema = z.object({
 });
 /** HR / admin correction: check someone in/out, or undo a check-out. */
 export const hrPunchSchema = z.object({
-  /** Day being corrected, YYYY-MM-DD (defaults to today; up to 30 days back). */
+  /** Day being corrected, YYYY-MM-DD (defaults to today; up to 2 days back — enforced in the service). */
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD').optional(),
   time: z.coerce.date().optional(),
   reason: z.string().trim().max(300).optional(),

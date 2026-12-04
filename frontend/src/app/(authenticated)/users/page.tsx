@@ -10,7 +10,7 @@ import { RequireAuth } from '@/shared/auth/require-auth';
 import { Alert, Button, Card, EmptyState, SelectField, Spinner, StatusPill } from '@/shared/ui';
 
 import { useUserList } from '@/modules/users/hooks/use-users';
-import { ROLES, ROLE_LABELS, USER_STATUSES, type Role, type UserListQuery, type UserStatus } from '@/modules/users/types';
+import { ROLES, ROLE_LABELS, USER_STATUSES, profileHref, type Role, type UserListQuery, type UserStatus } from '@/modules/users/types';
 
 const PAGE_SIZE = 10;
 
@@ -86,7 +86,8 @@ function UsersContent() {
         </div>
 
         {canCreate && (
-          <Link href="/users/new">
+          // New people are added through the employee form (it creates the login too)
+          <Link href="/employees/new">
             <Button className="bg-[#6E1D1D] hover:bg-[#882424] text-white flex items-center gap-2 shadow-sm">
               <Plus className="h-4 w-4" />
               <span>Create User</span>
@@ -174,7 +175,7 @@ function UsersContent() {
                 Clear filters
               </Button>
             ) : canCreate ? (
-              <Link href="/users/new">
+              <Link href="/employees/new">
                 <Button className="bg-[#6E1D1D] text-white">Create user</Button>
               </Link>
             ) : undefined
@@ -201,7 +202,7 @@ function UsersContent() {
                 {data.users.map((user) => (
                   <tr
                     key={user.id}
-                    onClick={() => router.push(`/users/${user.id}`)}
+                    onClick={() => router.push(profileHref(user))}
                     className="transition-colors hover:bg-[#F8E6E6]/30 cursor-pointer group"
                   >
                     <td className="px-5 py-3.5">
@@ -233,7 +234,7 @@ function UsersContent() {
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <Link
-                        href={`/users/${user.id}`}
+                        href={profileHref(user)}
                         onClick={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-[#6E1D1D] hover:bg-[#F8E6E6] transition-colors"
                       >
@@ -252,7 +253,7 @@ function UsersContent() {
             {data.users.map((user) => (
               <Link
                 key={user.id}
-                href={`/users/${user.id}`}
+                href={profileHref(user)}
                 className="block transition-transform active:scale-[0.99]"
               >
                 <Card className="p-4 border border-[#E6E8EC] hover:border-[#6E1D1D]/40 transition-colors">

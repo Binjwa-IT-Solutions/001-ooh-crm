@@ -1,4 +1,5 @@
 import type {
+  PendingVendorFile,
   VendorFormData,
   VendorResponse,
   VendorSitesResponse,
@@ -48,15 +49,33 @@ export async function getVendor(id: string) {
   return api.get<VendorResponse>(`/api/vendors/${id}`);
 }
 
-export async function createVendor(data: VendorFormData) {
+export async function createVendor(data: Partial<VendorFormData> | Record<string, unknown>) {
   return api.post<VendorResponse>("/api/vendors", data);
 }
 
 export async function updateVendor(
   id: string,
-  data: Partial<VendorFormData>
+  data: Partial<VendorFormData> | Record<string, unknown>
 ) {
   return api.patch<VendorResponse>(`/api/vendors/${id}`, data);
+}
+
+/** Uploads files to a vendor, 10 per request (the server's limit). */
+export async function uploadVendorDocuments(id: string, files: PendingVendorFile[]) {
+  let last: VendorResponse | null = null;
+  for (let i = 0; i < files.length; i += 10) {
+    const form = new FormData();
+    for (const { file, type } of files.slice(i, i + 10)) {
+      form.append("files", file);
+      form.append("types", type);
+    }
+    last = await api.post<VendorResponse>(`/api/vendors/${id}/documents`, form);
+  }
+  return last;
+}
+
+export async function removeVendorDocument(id: string, documentId: string) {
+  return api.delete<VendorResponse>(`/api/vendors/${id}/documents/${documentId}`);
 }
 
 export async function deactivateVendor(id: string) {

@@ -56,7 +56,9 @@ export function GeneratePayrollModal({
 
       const summary = employeeName
         ? `Generated payslip for ${employeeName} for ${res.periodLabel}.`
-        : `Generated payroll for ${res.generated} employee(s) for ${res.periodLabel}. (${res.skipped} already existed, ${res.notConfigured} unconfigured).`;
+        : `Generated payroll for ${res.generated} employee(s) for ${res.periodLabel}.${
+            res.needsReview ? ` ${res.needsReview} slip(s) need review for half days / late arrivals.` : ''
+          } (${res.skipped} already existed, ${res.notConfigured} without a salary structure).`;
       onSuccess(summary);
       onClose();
     } catch (err: unknown) {
@@ -99,6 +101,11 @@ export function GeneratePayrollModal({
               {employeeName
                 ? `Generates payslip for ${employeeName} from their configured salary structure. If a record already exists for this period, it will not be duplicated.`
                 : 'Payroll will be generated from each employee’s configured salary structure. If an employee already has a payroll record for this period, it will not be duplicated.'}
+            </p>
+            <p>
+              Each slip takes the monthly salary and the month&apos;s attendance: absent days are deducted at the
+              per-day rate. Slips with half days or late arrivals are tagged <strong>Needs review</strong> so HR can
+              set those deductions; PF / ESI are then taken off what&apos;s left.
             </p>
           </div>
 

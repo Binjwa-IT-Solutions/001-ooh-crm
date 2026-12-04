@@ -48,15 +48,15 @@ export interface ISite extends Document {
 
   state: string;
   city: string;
-  location: string;
+  location?: string;
 
   mediaType: MediaType;
 
   quantity: number;
 
-  startDate: Date;
-  endDate: Date;
-  duration: number;
+  startDate?: Date | null;
+  endDate?: Date | null;
+  duration?: number | null;
 
   vendorName: string;
   vendorContact?: string;
@@ -114,10 +114,12 @@ const siteSchema =
         index: true,
       },
 
+      /** Location / landmark — optional. */
       location: {
         type: String,
-        required: true,
+        required: false,
         trim: true,
+        default: "",
       },
 
       mediaType: {
@@ -132,20 +134,25 @@ const siteSchema =
         min: 0,
       },
 
+      // The form no longer asks for dates; older ATRs may still have them.
       startDate: {
         type: Date,
-        required: true,
+        required: false,
+        default: null,
       },
 
       endDate: {
         type: Date,
-        required: true,
+        required: false,
+        default: null,
       },
 
+      /** Duration in days — optional. */
       duration: {
         type: Number,
-        required: true,
+        required: false,
         min: 1,
+        default: null,
       },
 
       vendorName: {

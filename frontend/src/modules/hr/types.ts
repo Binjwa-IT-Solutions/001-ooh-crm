@@ -50,6 +50,10 @@ export interface Attendance {
   shiftDetails?: ShiftSnapshot;
   workType: WorkType;
   status: AttendanceStatus;
+  /** Checked in after the grace period; stays set when status is 'Half-Day'. Missing on older records. */
+  isLate?: boolean;
+  /** Minutes after shift start at check-in (0 when on time). Missing on older records. */
+  lateMinutes?: number;
   deviceInfo?: string;
   reviewNotes?: string;
 }
@@ -94,6 +98,8 @@ export interface LeaveRequest {
   decidedByName?: string;
   decidedByRole?: string;
   decidedAt?: string | null;
+  /** Probation leave — approved normally but not taken from the allocated leave pool. */
+  outsideQuota?: boolean;
   employeeName?: string;
   employeeCode?: string;
   department?: string;

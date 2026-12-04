@@ -10,6 +10,7 @@ import type { Payroll } from '@/modules/payroll/types';
 import { GeneratePayrollModal } from '@/modules/payroll/components/GeneratePayrollModal';
 import { ProcessPaymentModal } from '@/modules/payroll/components/ProcessPaymentModal';
 import { PayslipModal } from '@/modules/payroll/components/PayslipModal';
+import { ReviewTag } from '@/modules/payroll/components/ReviewTag';
 import { Button, Alert, Spinner } from '@/shared/ui';
 import {
   CreditCard,
@@ -501,15 +502,22 @@ export default function PayrollPage() {
                         {r.transactionReference || '—'}
                       </td>
 
-                      <td className="py-3 px-4 text-center">{getStatusBadge(r.status)}</td>
+                      <td className="py-3 px-4 text-center">
+                        {getStatusBadge(r.status)}
+                        <div>
+                          <ReviewTag payroll={r} />
+                        </div>
+                      </td>
 
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Process Payment */}
+                          {/* Process Payment — only once HR has reviewed half days / late arrivals */}
                           {r.status !== 'Paid' && canProcess && (
                             <button
                               onClick={() => setPayingRecord(r)}
-                              className="px-2.5 py-1 text-xs font-semibold rounded bg-[#6E1D1D] hover:bg-[#882424] text-white"
+                              disabled={r.reviewStatus === 'needs_review'}
+                              title={r.reviewStatus === 'needs_review' ? 'Waiting for HR to review this slip' : undefined}
+                              className="px-2.5 py-1 text-xs font-semibold rounded bg-[#6E1D1D] hover:bg-[#882424] text-white disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               Pay
                             </button>

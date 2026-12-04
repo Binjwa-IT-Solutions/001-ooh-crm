@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { ROLES } from '../../core/rbac/permissions.js';
 import { DEPARTMENTS, EMPLOYEE_STATUSES, EMPLOYMENT_TYPES } from './employees.model.js';
 
 /**
@@ -11,6 +12,9 @@ const objectId = z
   .string()
   .trim()
   .regex(/^[0-9a-fA-F]{24}$/, 'Not a valid id');
+
+/** Shortest probation HR can set. */
+export const MIN_PROBATION_MONTHS = 3;
 
 const isoDate = z.coerce.date();
 const optionalDate = z
@@ -100,23 +104,59 @@ const baseEmployeeShape = {
     })
     .optional(),
   address: z.string().trim().max(500).optional().or(z.literal('')),
+
+  /** New joiner on probation. Unticking it on edit ends probation. HR / admin only. */
+  onProbation: z.boolean().optional(),
+  probationMonths: z.coerce
+    .number()
+    .int('Whole months only')
+    .min(MIN_PROBATION_MONTHS, `Probation must be at least ${MIN_PROBATION_MONTHS} months`)
+    .max(24, 'Probation cannot be longer than 24 months')
+    .optional()
+    .nullable(),
 };
+
+const probationNeedsMonths = (data: { onProbation?: boolean; probationMonths?: number | null }) =>
+  !data.onProbation || (data.probationMonths != null && data.probationMonths >= MIN_PROBATION_MONTHS);
+
+/** Optional login account created together with the employee (needs users.create). */
+const loginShape = z.object({
+  role: z.enum(ROLES),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password is too long'),
+});
 
 /**
  * `employeeCode` is deliberately absent — it is server-generated. Anything the
  * client sends under that name is ignored rather than trusted.
  */
 export const createEmployeeSchema = z
-  .object(baseEmployeeShape)
+  .object({ ...baseEmployeeShape, login: loginShape.optional() })
   .refine((data) => !data.dateOfExit || data.dateOfExit >= data.dateOfJoining, {
     message: 'Exit date cannot be before the joining date',
     path: ['dateOfExit'],
+  })
+  .refine(probationNeedsMonths, {
+    message: `Enter the probation period in months (at least ${MIN_PROBATION_MONTHS})`,
+    path: ['probationMonths'],
   });
 
+/**
+ * One edit form for the whole person: HR fields plus, when they have a login,
+ * their CRM role (needs users.update). Name, work email and status are copied
+ * to the login account automatically.
+ */
 export const updateEmployeeSchema = z
-  .object(baseEmployeeShape)
+  .object({ ...baseEmployeeShape, loginRole: z.enum(ROLES).optional() })
   .partial()
   .refine((data) => Object.keys(data).length > 0, { message: 'Nothing to update' });
+
+/** Give an existing employee (who has no login yet) access to the CRM. */
+export const grantLoginSchema = loginShape;
+
+/** HR / admin: end someone's probation (confirm them). */
+export const endProbationSchema = z.object({
+  note: z.string().trim().max(300).optional(),
+});
 
 /**
  * What an employee may set on their own record: personal details, emergency
@@ -146,6 +186,8 @@ export const listEmployeesSchema = z.object({
   department: z.enum(DEPARTMENTS).optional(),
   status: z.enum(EMPLOYEE_STATUSES).optional(),
   reportingManagerId: objectId.optional(),
+  /** with → only people who can sign in; without → HR records with no login. */
+  login: z.enum(['all', 'with', 'without']).default('all'),
   // Pagination is server-side. Never fetch everything and filter in the browser.
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
@@ -189,6 +231,8 @@ export const assignTeamMemberSchema = z.object({
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
 export type UpdateMyProfileInput = z.infer<typeof updateMyProfileSchema>;
+export type EndProbationInput = z.infer<typeof endProbationSchema>;
+export type GrantLoginInput = z.infer<typeof grantLoginSchema>;
 export type ListEmployeesQuery = z.infer<typeof listEmployeesSchema>;
 export type CreateTeamInput = z.infer<typeof createTeamSchema>;
 export type UpdateTeamInput = z.infer<typeof updateTeamSchema>;
