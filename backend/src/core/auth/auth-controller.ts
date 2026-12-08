@@ -111,6 +111,12 @@ export class AuthController {
       return;
     }
 
+    // MFA_DISABLED (development only): the password step already issued a session.
+    if ('accessToken' in result) {
+      res.status(200).json({ message: 'Signed in', ...result });
+      return;
+    }
+
     res.status(200).json({
       message: result.method === 'email' ? 'Verification code sent' : 'Authenticator required',
       // The client uses this to decide whether to show the dev-mode OTP hint.

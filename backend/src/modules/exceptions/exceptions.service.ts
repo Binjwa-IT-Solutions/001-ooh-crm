@@ -201,7 +201,7 @@ export class ExceptionsService {
     // ── Exception 1: Missing or rejected proof photos (Track E) ─────────────
     try {
       // 1A: Rejected proofs
-      const rejectedProofs = await Proof.find({ status: 'Rejected' }).sort({ createdAt: -1 }).limit(100).lean();
+      const rejectedProofs = await Proof.find({ status: 'Rejected', deletedAt: null }).sort({ createdAt: -1 }).limit(100).lean();
       for (const p of rejectedProofs) {
         const pId = String(p._id);
         const key = `proof_rejected:${pId}`;

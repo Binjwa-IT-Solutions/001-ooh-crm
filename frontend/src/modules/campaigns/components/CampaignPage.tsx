@@ -116,8 +116,8 @@ useEffect(() => {
         const quotationNameMatch = (campaign.quotationName || "").toLowerCase().includes(term);
         const piNoMatch = (campaign.piNo || "").toLowerCase().includes(term);
 
-        let leadMatch = false;
-        if (campaign.leadId) {
+        let leadMatch = (campaign.clientName || "").toLowerCase().includes(term);
+        if (!leadMatch && campaign.leadId) {
           if (typeof campaign.leadId === "object") {
             const comp = campaign.leadId.companyName || campaign.leadId.company || "";
             const person = campaign.leadId.contactPerson || campaign.leadId.name || "";

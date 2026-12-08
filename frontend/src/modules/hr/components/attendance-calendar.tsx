@@ -793,5 +793,8 @@ function toBreakdownInput(d: DayAttendanceDetail) {
     totalHours: d.totalHours,
     actualHours: d.actualHours,
     overtimeHours: d.overtimeHours,
+    graceMinutes: d.shiftDetails?.graceMinutes,
+    isLate: d.isLate,
+    lateMinutes: d.lateMinutes,
   };
 }

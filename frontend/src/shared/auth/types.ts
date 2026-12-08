@@ -1,8 +1,12 @@
 export const ROLE_LABELS: Record<string, string> = {
   admin: 'Administrator',
-  manager: 'Manager',
-  sales_agent: 'Sales Agent',
-  ops: 'Operations',
+  manager: 'General Manager',
+  sales_manager: 'Sales Manager',
+  ops_manager: 'Operations Manager',
+  marketing_manager: 'Marketing Manager',
+  sales_agent: 'Sales Executive',
+  ops: 'Operations Executive',
+  marketing_executive: 'Marketing Executive',
   finance: 'Finance',
   hr: 'HR',
   employee: 'Employee',
@@ -58,7 +62,11 @@ export interface AdminApprovalRequiredResponse {
   expiresAt: string;
 }
 
-export type LoginStartResponse = LoginChallengeResponse | AdminApprovalRequiredResponse;
+/** AuthSessionResponse only when the backend runs with MFA_DISABLED (development). */
+export type LoginStartResponse =
+  | LoginChallengeResponse
+  | AdminApprovalRequiredResponse
+  | AuthSessionResponse;
 
 export interface LoginApprovalStatusResponse {
   status: 'pending' | 'approved' | 'denied' | 'expired';

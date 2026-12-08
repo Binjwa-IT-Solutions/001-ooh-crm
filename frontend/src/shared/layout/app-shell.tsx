@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { type ReactNode, useState, useEffect } from 'react';
 import { exceptionsApi } from '@/modules/exceptions/api';
 import {
@@ -51,8 +51,17 @@ interface NavGroup {
     icon: LucideIcon | React.ComponentType<{ className?: string }>;
     permission?: string;
     roles?: string[];
+    /** Roles that never see this page, whatever their permissions. */
+    hideForRoles?: string[];
   }>;
 }
+
+/**
+ * The Sales team (Sales Manager / Sales Executive) keeps the read access their own
+ * screens need (media sites in quotations, campaigns in My Campaigns), but the
+ * Operations pages themselves are not theirs.
+ */
+const SALES_ONLY = ['sales_manager', 'sales_agent'];
 
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -84,7 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
         href: '/marketing',
         label: 'Marketing Hub',
         icon: Megaphone,
-        roles: ['admin', 'superadmin', 'managing_director', 'manager'],
+        permission: 'marketing.view',
       },
     ],
   },
@@ -92,7 +101,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'OPERATIONS',
     items: [
       { href: '/vendors', label: 'Vendors', icon: Building2, permission: 'vendors.view' },
-      { href: '/sites', label: 'Operation ATR', icon: MapPin, permission: 'sites.view' },
+      { href: '/sites', label: 'Operation ATR', icon: MapPin, permission: 'sites.view', hideForRoles: SALES_ONLY },
       {
         href: '/purchase-orders',
         label: 'Purchase Orders',
@@ -104,6 +113,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Campaigns',
         icon: Megaphone,
         permission: 'campaigns.view',
+        hideForRoles: SALES_ONLY,
       },
       {
         href: '/escalations',
@@ -112,7 +122,7 @@ export const NAV_GROUPS: NavGroup[] = [
         permission: 'tasks.view',
         roles: ['admin', 'superadmin', 'manager', 'ops', 'ops_manager'],
       },
-      { href: '/proofs', label: 'Proofs', icon: Camera, permission: 'proofs.view' },
+      { href: '/proofs', label: 'Proofs', icon: Camera, permission: 'proofs.view', hideForRoles: SALES_ONLY },
     ],
   },
   {
@@ -194,9 +204,21 @@ export const NAV_GROUPS: NavGroup[] = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { user, hasPermission, signOut } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [exceptionCount, setExceptionCount] = useState<number>(0);
+
+  // A page hidden from this role is closed to it too, not just missing from the menu.
+  const role = (user?.role || '').toLowerCase();
+  const blockedPage = NAV_GROUPS.flatMap((g) => g.items).find(
+    (item) =>
+      item.hideForRoles?.includes(role) &&
+      (pathname === item.href || pathname.startsWith(item.href + '/')),
+  );
+  useEffect(() => {
+    if (blockedPage) router.replace('/dashboard');
+  }, [blockedPage, router]);
 
   useEffect(() => {
     exceptionsApi
@@ -248,13 +270,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             {NAV_GROUPS.map((group) => {
               const visibleItems = group.items.filter((item) => {
                 if (item.href === '/marketing') {
-                  const roleStr = (user?.role || '').toLowerCase();
-                  // Admin, superadmin, manager always see Marketing Hub
-                  if (['admin', 'superadmin', 'managing_director', 'manager'].includes(roleStr)) {
-                    return true;
-                  }
-                  // Marketing employees see it (by email or designation)
-                  if (roleStr === 'employee') {
+                  // Marketing roles, General Manager and Admin (marketing.view) — plus
+                  // marketing staff still on the plain Employee role, recognised by email
+                  // or designation until they are moved to a Marketing role.
+                  if (hasPermission('marketing.view')) return true;
+                  if ((user?.role || '').toLowerCase() === 'employee') {
                     const email = (user?.email || '').toLowerCase();
                     const desig = (user?.designation || '').toLowerCase();
                     return (
@@ -265,6 +285,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   return false;
                 }
 
+                if (item.hideForRoles?.includes(role)) return false;
                 if (item.roles) {
                   const userRole = (user?.role || '').toLowerCase();
                   if (!item.roles.map((r) => r.toLowerCase()).includes(userRole)) {

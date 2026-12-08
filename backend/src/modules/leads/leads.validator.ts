@@ -3,8 +3,8 @@ import {
   LEAD_SOURCES,
   LEAD_STATUSES,
   LOCATION_PREFERENCES,
-  FOLLOW_UP_TYPES,
   LEAD_DOCUMENT_TYPES,
+  CONTACT_OUTCOMES,
 } from './leads.model.js';
 
 export const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid object ID');
@@ -54,7 +54,8 @@ export const leadQualificationSchema = z.object({
 });
 
 export const logFollowUpSchema = z.object({
-  followUpType: z.enum(FOLLOW_UP_TYPES).default('Call'),
+  // A standard type or a custom one typed via "Manual".
+  followUpType: z.string().trim().min(1, 'Interaction type is required').max(50).default('Call'),
   contactedPerson: z.string().trim().optional(),
   campaignId: z.string().trim().optional(),
   reason: z.string().trim().optional(),
@@ -99,7 +100,7 @@ export const createLeadSchema = z.object({
   city: z.string().trim().optional().default(''),
   source: z.enum(LEAD_SOURCES).default('Manual'),
   qualification: leadQualificationSchema.optional(),
-  followUpType: z.enum(FOLLOW_UP_TYPES).optional(),
+  followUpType: z.string().trim().min(1).max(50).optional(),
   reason: z.string().trim().optional(),
   remarks: z.string().trim().optional(),
   note: z.string().trim().optional(),
@@ -201,14 +202,30 @@ export const listLeadsSchema = z.object({
   source: z.enum(LEAD_SOURCES).optional(),
   assignedTo: objectIdSchema.optional(),
   assignedToMe: z.coerce.boolean().optional(),
+  /** Sales Manager: leads held by their team (direct reports). */
+  team: z.coerce.boolean().optional(),
   unassigned: z.coerce.boolean().optional(),
   overdueOnly: z.coerce.boolean().optional(),
   sortBy: z.enum(['receivedAt', 'createdAt', 'claimedAt', 'companyName', 'source', 'nextActionDate']).optional(),
   /** yes = a follow-up has been logged (or the lead moved past New); no = still untouched */
   contacted: z.enum(['yes', 'no']).optional(),
+  /** Contacted leads with this outcome (Rejected / Call Back / Not Connected / Fulfilled). */
+  contactOutcome: z.enum(CONTACT_OUTCOMES).optional(),
+  /** Next follow-up date: today, after today (upcoming) or before today (missed). IST days. */
+  followUp: z.enum(['today', 'upcoming', 'missed']).optional(),
+  /**
+   * Unclaimed pool only: breached = came back after a claim breached the 24h SLA;
+   * fresh = never released for an SLA breach.
+   */
+  slaPool: z.enum(['breached', 'fresh']).optional(),
   sortDir: z.enum(['asc', 'desc']).optional(),
   fromDate: z.coerce.date().optional(),
   toDate: z.coerce.date().optional(),
+});
+
+export const contactOutcomeSchema = z.object({
+  outcome: z.enum(CONTACT_OUTCOMES),
+  remark: z.string().trim().max(1000).optional(),
 });
 
 export const uploadLeadDocumentSchema = z.object({

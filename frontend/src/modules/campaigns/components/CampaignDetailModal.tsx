@@ -46,8 +46,8 @@ function getDurationCount(startDateStr?: string, endDateStr?: string): string {
   return `${diffDays} ${diffDays === 1 ? "Day" : "Days"}`;
 }
 
-function getLeadInfo(lead: Campaign["leadId"]) {
-  if (!lead) return { primary: "—", secondary: "", email: "", phone: "", city: "" };
+function getLeadInfo(lead: Campaign["leadId"], clientName?: string) {
+  if (!lead) return { primary: clientName?.trim() || "—", secondary: "", email: "", phone: "", city: "" };
   if (typeof lead === "string") return { primary: `#${lead.slice(-6)}`, secondary: "", email: "", phone: "", city: "" };
   const company = lead.companyName || lead.company;
   const person = lead.contactPerson || lead.name;
@@ -100,7 +100,7 @@ export default function CampaignDetailModal({
 
   if (!isOpen || !campaign) return null;
 
-  const lead = getLeadInfo(campaign.leadId);
+  const lead = getLeadInfo(campaign.leadId, campaign.clientName);
   const manager = getManagerInfo(campaign.assignedManager);
   const duration = getDurationCount(campaign.startDate, campaign.endDate);
   const location = getCleanLocation(campaign.city, campaign.state);

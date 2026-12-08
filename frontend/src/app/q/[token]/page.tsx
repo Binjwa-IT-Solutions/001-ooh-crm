@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { quotationsApi } from '@/modules/quotations/api';
 import type { PublicProposalView } from '@/modules/quotations/types';
+import { gstTotalLabel } from '@/modules/quotations/tax';
 import { AlertTriangle, CheckCircle, XCircle, Building2, CreditCard, Clock, Calendar, Download } from 'lucide-react';
 
 export default function PublicProposalPage() {
@@ -225,6 +226,7 @@ export default function PublicProposalPage() {
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {item.type || 'Hoarding'} &bull; {item.city}
+                          {item.size ? <> &bull; {item.size}</> : null}
                         </div>
                       </td>
                       <td className="px-3 py-3 text-center whitespace-nowrap">
@@ -265,7 +267,7 @@ export default function PublicProposalPage() {
               <span className="font-semibold text-slate-900">₹{proposal.subtotalRupees.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
             </div>
             <div className="flex justify-between text-slate-600">
-              <span>GST ({proposal.taxPercent}%):</span>
+              <span>{gstTotalLabel(proposal.sites.map((s) => s.taxPercent), proposal.taxPercent ?? 18)}:</span>
               <span className="font-semibold text-slate-900">₹{proposal.taxAmountRupees.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
             </div>
             <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold text-[#8B2424]">

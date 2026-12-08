@@ -8,7 +8,7 @@ import { useAuth } from '@/shared/auth/auth-context';
 import { useLeads } from '@/modules/leads/hooks/use-leads';
 import { leadsApi } from '@/modules/leads/api';
 import { api } from '@/shared/api/client';
-import { LeadStatus, LeadSource, Lead, LogCallValues } from '@/modules/leads/types';
+import { LeadStatus, LeadSource, Lead, LogCallValues, CONTACT_OUTCOMES, wasSlaReleased, type ContactOutcome } from '@/modules/leads/types';
 import { Card, Button, Badge, Spinner, Field, SelectField, Alert, Modal, TextAreaField } from '@/shared/ui';
 import LogCallModal from '@/modules/leads/component/log-call-modal';
 import QuickLogActionModal from '@/modules/leads/component/quick-log-action-modal';
@@ -29,14 +29,53 @@ const STATUS_STYLES: Record<string, string> = {
   Rejected: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
 };
 
-function StatusBadge({ status }: { status: LeadStatus }) {
+const CONTACT_OUTCOME_STYLES: Record<ContactOutcome, string> = {
+  Rejected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300',
+  'Call Back': 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300',
+  'Not Connected': 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  Fulfilled: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300',
+};
+
+type FollowUpFilter = '' | 'today' | 'upcoming' | 'missed';
+
+/** Reads the follow-up filter from the URL; null when neither param is present. */
+function parseFollowUpParam(followUp?: string | null, overdue?: string | null): FollowUpFilter | null {
+  if (followUp === 'today' || followUp === 'upcoming' || followUp === 'missed') return followUp;
+  if (followUp === '') return '';
+  if (overdue !== null && overdue !== undefined) return overdue === 'true' ? 'missed' : '';
+  return null;
+}
+
+/* Status-filter value for a contact outcome, e.g. "Contacted:Call Back". */
+const OUTCOME_FILTER_PREFIX = 'Contacted:';
+
+function StatusBadge({
+  status,
+  contactOutcome,
+  contactRemark,
+}: {
+  status: LeadStatus;
+  contactOutcome?: ContactOutcome | null;
+  contactRemark?: string;
+}) {
+  const showOutcome = status === 'Contacted' && contactOutcome;
   return (
-    <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-        STATUS_STYLES[status] ?? 'border-red-200 bg-red-50 text-red-700'
-      }`}
-    >
-      {status}
+    <span className="inline-flex items-center gap-1">
+      <span
+        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+          STATUS_STYLES[status] ?? 'border-red-200 bg-red-50 text-red-700'
+        }`}
+      >
+        {status}
+      </span>
+      {showOutcome && (
+        <span
+          title={contactRemark ? `Remark: ${contactRemark}` : undefined}
+          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${CONTACT_OUTCOME_STYLES[contactOutcome]}`}
+        >
+          {contactOutcome}
+        </span>
+      )}
     </span>
   );
 }
@@ -283,18 +322,24 @@ function SearchableCitySelect({
   );
 }
 
+type LeadsTab = 'my-leads' | 'team' | 'unclaimed' | 'all' | 'rejected';
+const LEADS_TABS: LeadsTab[] = ['my-leads', 'team', 'unclaimed', 'all', 'rejected'];
+
 function LeadsContent() {
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const isManagerOrAdmin = ['admin', 'manager'].includes(user?.role?.toLowerCase() || '');
+  // Sales Manager: a "Team Leads" tab with the leads of the people who report to them.
+  const isSalesManager = user?.role?.toLowerCase() === 'sales_manager';
 
   const urlStatus = searchParams?.get('status') as LeadStatus | null;
-  const urlTab = searchParams?.get('tab') as 'my-leads' | 'unclaimed' | 'all' | 'rejected' | null;
+  const urlTab = searchParams?.get('tab') as LeadsTab | null;
   const urlSearch = searchParams?.get('search');
-  const urlOverdue = searchParams?.get('overdue') === 'true';
+  // ?followUp=today|upcoming|missed; the older ?overdue=true means "missed".
+  const urlFollowUp = parseFollowUpParam(searchParams?.get('followUp'), searchParams?.get('overdue'));
 
-  const [activeTab, setActiveTab] = useState<'my-leads' | 'unclaimed' | 'all' | 'rejected'>(() => {
-    if (urlTab && ['my-leads', 'unclaimed', 'all', 'rejected'].includes(urlTab)) {
+  const [activeTab, setActiveTab] = useState<LeadsTab>(() => {
+    if (urlTab && LEADS_TABS.includes(urlTab)) {
       return urlTab;
     }
     return 'my-leads';
@@ -305,8 +350,12 @@ function LeadsContent() {
   const [status, setStatus] = useState<LeadStatus | ''>(() => urlStatus || '');
   const [city, setCity] = useState('');
   const [source, setSource] = useState<LeadSource | ''>('');
-  const [overdueOnly, setOverdueOnly] = useState(() => urlOverdue);
+  const [followUp, setFollowUp] = useState<FollowUpFilter>(() => urlFollowUp ?? '');
   const [contacted, setContacted] = useState<'' | 'yes' | 'no'>('');
+  // Sub-status of Contacted, chosen from the Status filter (e.g. "Contacted · Call Back").
+  const [contactOutcome, setContactOutcome] = useState<ContactOutcome | ''>('');
+  // Unclaimed pool: leads returned after a breached 24h claim, or fresh ones.
+  const [slaPool, setSlaPool] = useState<'' | 'breached' | 'fresh'>('');
   const [sortBy, setSortBy] = useState<'nextActionDate' | 'createdAt' | ''>('');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
@@ -314,15 +363,16 @@ function LeadsContent() {
   // Sync state when URL params change
   useEffect(() => {
     const s = searchParams?.get('status') as LeadStatus | null;
-    const t = searchParams?.get('tab') as 'my-leads' | 'unclaimed' | 'all' | 'rejected' | null;
+    const t = searchParams?.get('tab') as LeadsTab | null;
     const q = searchParams?.get('search');
-    const o = searchParams?.get('overdue');
+    const f = parseFollowUpParam(searchParams?.get('followUp'), searchParams?.get('overdue'));
 
     if (s !== null) {
       setStatus(s || '');
+      setContactOutcome('');
       setPage(1);
     }
-    if (t && ['my-leads', 'unclaimed', 'all', 'rejected'].includes(t)) {
+    if (t && LEADS_TABS.includes(t)) {
       setActiveTab(t);
       setPage(1);
     }
@@ -330,8 +380,12 @@ function LeadsContent() {
       setSearch(q || '');
       setPage(1);
     }
-    if (o !== null) {
-      setOverdueOnly(o === 'true');
+    if (f !== null) {
+      setFollowUp(f);
+      if (f) {
+        setSortBy('nextActionDate');
+        setSortDir('asc');
+      }
       setPage(1);
     }
   }, [searchParams]);
@@ -358,6 +412,9 @@ function LeadsContent() {
 
   // Executive Summary & Agent Filter State (For Admin & Manager)
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
+  // Team Leads: one team member, or everyone on the team
+  const [teamMemberId, setTeamMemberId] = useState<string>('');
+  const [teamMembers, setTeamMembers] = useState<{ _id: string; name: string; email: string; role: string; status: string }[]>([]);
   const [agentOptions, setAgentOptions] = useState<{ _id: string; name: string; email: string; role: string }[]>([]);
   const [stats, setStats] = useState<{
     totalActive: number;
@@ -367,19 +424,55 @@ function LeadsContent() {
     wonRevenue: number;
   } | null>(null);
 
+  // Status filter options depend on the tab: Unclaimed is always New and Rejected is
+  // always Rejected (no status filter there); Contacted and its outcomes are only
+  // useful on My Leads.
+  const statusOptions = useMemo(() => {
+    const base = [
+      { label: 'New', value: 'New' },
+      { label: 'Interested', value: 'Interested' },
+      { label: 'Qualified', value: 'Qualified' },
+      { label: 'Proposal Sent', value: 'Proposal Sent' },
+      { label: 'Negotiation', value: 'Negotiation' },
+      { label: 'Won', value: 'Won' },
+      { label: 'Lost', value: 'Lost' },
+    ];
+    if (activeTab !== 'my-leads' && activeTab !== 'team') return base;
+    return [
+      base[0],
+      { label: 'Contacted (all)', value: 'Contacted' },
+      ...CONTACT_OUTCOMES.map((o) => ({
+        label: `Contacted · ${o}`,
+        value: `${OUTCOME_FILTER_PREFIX}${o}`,
+      })),
+      ...base.slice(1),
+    ];
+  }, [activeTab]);
+  const showStatusFilter = activeTab === 'my-leads' || activeTab === 'team' || activeTab === 'all';
+  // A status picked on another tab that this tab does not offer is not applied.
+  const effectiveStatus: LeadStatus | '' =
+    showStatusFilter && statusOptions.some((o) => o.value === status) ? status : '';
+  const effectiveOutcome: ContactOutcome | '' = activeTab === 'my-leads' || activeTab === 'team' ? contactOutcome : '';
+  const effectiveSlaPool = activeTab === 'unclaimed' ? slaPool : '';
+
   const filters = {
     search,
-    status: activeTab === 'rejected' ? ('Rejected' as LeadStatus) : status,
+    status: activeTab === 'rejected' ? ('Rejected' as LeadStatus) : effectiveStatus,
     city,
     source,
     page,
     limit: 25,
     ...(activeTab === 'unclaimed' ? { unassigned: true } : {}),
     ...(activeTab === 'my-leads' ? { assignedToMe: true } : {}),
+    ...(activeTab === 'team' ? { team: true, ...(teamMemberId ? { assignedTo: teamMemberId } : {}) } : {}),
     ...(selectedAgentId && activeTab === 'all' ? { assignedTo: selectedAgentId } : {}),
-    ...(overdueOnly && activeTab !== 'unclaimed' && activeTab !== 'rejected' ? { overdueOnly: true } : {}),
-    ...(sortBy ? { sortBy, sortDir } : {}),
+    ...(followUp && activeTab !== 'unclaimed' && activeTab !== 'rejected' ? { followUp } : {}),
+    // Sorting is a My Leads / All Leads control: Unclaimed is always newest first
+    // and Rejected has its own order, so a sort chosen elsewhere must not leak in.
+    ...(sortBy && activeTab !== 'unclaimed' && activeTab !== 'rejected' ? { sortBy, sortDir } : {}),
     ...(contacted && activeTab !== 'unclaimed' && activeTab !== 'rejected' ? { contacted } : {}),
+    ...(effectiveOutcome ? { contactOutcome: effectiveOutcome } : {}),
+    ...(effectiveSlaPool ? { slaPool: effectiveSlaPool } : {}),
   };
 
   const pollInterval = activeTab === 'unclaimed' ? 15000 : undefined;
@@ -398,6 +491,14 @@ function LeadsContent() {
         .catch(() => {});
     }
   }, [isManagerOrAdmin]);
+
+  useEffect(() => {
+    if (isSalesManager) {
+      leadsApi.listTeamMembers()
+        .then((res) => setTeamMembers(res.members || []))
+        .catch(() => {});
+    }
+  }, [isSalesManager]);
 
   useEffect(() => {
     if (isManagerOrAdmin && activeTab === 'all') {
@@ -511,6 +612,37 @@ function LeadsContent() {
     }
   };
 
+  // Contacted (with outcome + optional remark) modal state & handlers
+  const [contactTargetLead, setContactTargetLead] = useState<Lead | null>(null);
+  const [contactOutcomeChoice, setContactOutcomeChoice] = useState<ContactOutcome | ''>('');
+  const [contactRemarkText, setContactRemarkText] = useState('');
+  const [isSavingContact, setIsSavingContact] = useState(false);
+
+  const openContactModal = (lead: Lead) => {
+    setContactTargetLead(lead);
+    setContactOutcomeChoice(lead.status === 'Contacted' && lead.contactOutcome ? lead.contactOutcome : '');
+    setContactRemarkText('');
+    setIsSavingContact(false);
+  };
+
+  const handleConfirmContact = async () => {
+    if (!contactTargetLead || !contactOutcomeChoice) return;
+    setIsSavingContact(true);
+    try {
+      await leadsApi.setContactOutcome(contactTargetLead._id || contactTargetLead.id, {
+        outcome: contactOutcomeChoice,
+        remark: contactRemarkText.trim() || undefined,
+      });
+      showToast(`Lead marked as Contacted — ${contactOutcomeChoice}`, 'success');
+      setContactTargetLead(null);
+      await mutate();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to save contact outcome', 'error');
+    } finally {
+      setIsSavingContact(false);
+    }
+  };
+
   // Release / Unclaim to pool state & handlers
   const [releaseModalOpen, setReleaseModalOpen] = useState(false);
   const [releaseTargetId, setReleaseTargetId] = useState<string | null>(null);
@@ -567,7 +699,10 @@ function LeadsContent() {
       if (activeTab === 'my-leads') queryParams.set('assignedToMe', 'true');
       if (contacted && activeTab !== 'unclaimed' && activeTab !== 'rejected') queryParams.set('contacted', contacted);
       if (activeTab === 'rejected') queryParams.set('status', 'Rejected');
-      else if (status) queryParams.set('status', status);
+      else if (effectiveStatus) queryParams.set('status', effectiveStatus);
+      if (effectiveOutcome) queryParams.set('contactOutcome', effectiveOutcome);
+      if (effectiveSlaPool) queryParams.set('slaPool', effectiveSlaPool);
+      if (followUp && activeTab !== 'unclaimed' && activeTab !== 'rejected') queryParams.set('followUp', followUp);
       if (city) queryParams.set('city', city);
       if (source) queryParams.set('source', source);
       if (search) queryParams.set('search', search);
@@ -592,7 +727,12 @@ function LeadsContent() {
     }
   };
 
-  const displayedLeads = (data?.data ?? []).filter((l) => !claimedIds.includes(l._id || l.id));
+  // Just-claimed leads are hidden from the Unclaimed pool only (optimistic removal).
+  // On My Leads / All they must show — that is where a claimed lead belongs.
+  const displayedLeads =
+    activeTab === 'unclaimed'
+      ? (data?.data ?? []).filter((l) => !claimedIds.includes(l._id || l.id))
+      : (data?.data ?? []);
 
   return (
     <div className="space-y-6 pb-8">
@@ -635,6 +775,19 @@ function LeadsContent() {
         >
           My Leads
         </button>
+        {isSalesManager && (
+          <button
+            onClick={() => { setActiveTab('team'); setPage(1); }}
+            className={`h-11 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
+              activeTab === 'team'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            Team Leads
+            {teamMembers.length > 0 && <Badge>{teamMembers.length}</Badge>}
+          </button>
+        )}
         <button
           onClick={() => { setActiveTab('unclaimed'); setPage(1); }}
           className={`h-11 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
@@ -733,29 +886,44 @@ function LeadsContent() {
         </div>
       )}
 
-      <Card className={`grid grid-cols-1 gap-6 p-6 md:grid-cols-2 ${isManagerOrAdmin && activeTab === 'all' ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
+      <Card className={`grid grid-cols-1 gap-6 p-6 md:grid-cols-2 ${(isManagerOrAdmin && activeTab === 'all') || activeTab === 'team' ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
         <Field
           label="Search"
           placeholder="Company or Mobile"
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
         />
-        <SelectField
-          label="Status"
-          options={[
-            { label: 'New', value: 'New' },
-            { label: 'Contacted', value: 'Contacted' },
-            { label: 'Interested', value: 'Interested' },
-            { label: 'Qualified', value: 'Qualified' },
-            { label: 'Proposal Sent', value: 'Proposal Sent' },
-            { label: 'Negotiation', value: 'Negotiation' },
-            { label: 'Won', value: 'Won' },
-            { label: 'Lost', value: 'Lost' },
-          ]}
-          value={status}
-          onChange={(e) => { setStatus(e.target.value as LeadStatus); setPage(1); }}
-          placeholder="All Statuses"
-        />
+        {showStatusFilter && (
+          <SelectField
+            label="Status"
+            options={statusOptions}
+            value={effectiveOutcome ? `${OUTCOME_FILTER_PREFIX}${effectiveOutcome}` : effectiveStatus}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.startsWith(OUTCOME_FILTER_PREFIX)) {
+                setStatus('Contacted');
+                setContactOutcome(v.slice(OUTCOME_FILTER_PREFIX.length) as ContactOutcome);
+              } else {
+                setStatus(v as LeadStatus);
+                setContactOutcome('');
+              }
+              setPage(1);
+            }}
+            placeholder="All Statuses"
+          />
+        )}
+        {activeTab === 'unclaimed' && (
+          <SelectField
+            label="Pool"
+            options={[
+              { label: 'SLA breached — returned to pool', value: 'breached' },
+              { label: 'Fresh — never claimed past SLA', value: 'fresh' },
+            ]}
+            value={slaPool}
+            onChange={(e) => { setSlaPool(e.target.value as '' | 'breached' | 'fresh'); setPage(1); }}
+            placeholder="All Unclaimed Leads"
+          />
+        )}
         <SelectField
           label="Source"
           options={[
@@ -779,6 +947,18 @@ function LeadsContent() {
           onChange={(newCity) => { setCity(newCity); setPage(1); }}
           placeholder="All Cities"
         />
+        {activeTab === 'team' && (
+          <SelectField
+            label="Team Member"
+            options={teamMembers.map((m) => ({
+              label: m.status === 'Active' ? m.name : `${m.name} (${m.status})`,
+              value: m._id,
+            }))}
+            value={teamMemberId}
+            onChange={(e) => { setTeamMemberId(e.target.value); setPage(1); }}
+            placeholder="Whole team"
+          />
+        )}
         {isManagerOrAdmin && activeTab === 'all' && (
           <SelectField
             label="Assigned Agent"
@@ -796,33 +976,52 @@ function LeadsContent() {
       {activeTab !== 'unclaimed' && activeTab !== 'rejected' && (
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                const nextVal = !overdueOnly;
-                setOverdueOnly(nextVal);
-                if (nextVal) {
-                  setSortBy('nextActionDate');
-                  setSortDir('asc');
-                } else {
-                  setSortBy('');
-                }
-                setPage(1);
-              }}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition border shadow-xs ${
-                overdueOnly
-                  ? 'bg-rose-50 border-rose-300 text-rose-700 dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-300 ring-2 ring-rose-500/20 font-bold'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-            >
-              <AlertCircle className={`w-3.5 h-3.5 ${overdueOnly ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`} />
-              <span>Missed Actions / Overdue Follow-ups</span>
-              {overdueOnly && (
-                <span className="text-[10px] bg-rose-200 text-rose-800 dark:bg-rose-900 dark:text-rose-200 rounded px-1.5 py-0.5 font-extrabold uppercase tracking-wide">
-                  Active
-                </span>
-              )}
-            </button>
+            {/* Follow-ups: by next follow-up date (open leads only) */}
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <span className="flex items-center gap-1 pl-2 pr-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <Clock className="w-3.5 h-3.5" />
+                Follow-ups
+              </span>
+              {([
+                { value: '', label: 'All', title: undefined },
+                { value: 'today', label: "Today's", title: 'Follow-up due today' },
+                { value: 'upcoming', label: 'Upcoming', title: 'Follow-up due after today' },
+                { value: 'missed', label: 'Missed', title: 'Follow-up date has passed (open leads)' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.value || 'all'}
+                  type="button"
+                  title={opt.title}
+                  onClick={() => {
+                    setFollowUp(opt.value);
+                    // Sort by follow-up date while a follow-up filter is on.
+                    if (opt.value) {
+                      setSortBy('nextActionDate');
+                      setSortDir('asc');
+                    } else if (sortBy === 'nextActionDate') {
+                      setSortBy('');
+                    }
+                    setPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    followUp === opt.value
+                      ? opt.value === 'missed'
+                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                        : opt.value === 'today'
+                          ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                          : opt.value === 'upcoming'
+                            ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                            : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.value === 'missed' && (
+                    <AlertCircle className={`w-3.5 h-3.5 ${followUp === 'missed' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`} />
+                  )}
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             {/* Contacted / not contacted */}
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
@@ -877,12 +1076,14 @@ function LeadsContent() {
             )}
           </div>
 
-          {(overdueOnly || sortBy || search || status || city || source || contacted) && (
+          {(followUp || sortBy || search || status || city || source || contacted || contactOutcome || (activeTab === 'team' && teamMemberId)) && (
             <button
               type="button"
               onClick={() => {
-                setOverdueOnly(false);
+                setFollowUp('');
+                setTeamMemberId('');
                 setContacted('');
+                setContactOutcome('');
                 setSortBy('');
                 setSortDir('asc');
                 setSearch('');
@@ -985,7 +1186,23 @@ function LeadsContent() {
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5 flex-nowrap">
-                          <StatusBadge status={lead.status} />
+                          <StatusBadge
+                            status={lead.status}
+                            contactOutcome={lead.contactOutcome}
+                            contactRemark={lead.contactRemark}
+                          />
+                          {activeTab === 'unclaimed' && wasSlaReleased(lead) && (
+                            <span
+                              title={`Returned to the pool: a claim breached the 24h SLA with no action${
+                                lead.slaReleasedAt ? ` (${formatDateTime(lead.slaReleasedAt)})` : ''
+                              }${lead.slaReleaseCount && lead.slaReleaseCount > 1 ? ` · ${lead.slaReleaseCount} times` : ''}`}
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+                            >
+                              <Timer className="h-3 w-3" />
+                              SLA breached
+                              {lead.slaReleaseCount && lead.slaReleaseCount > 1 ? ` ×${lead.slaReleaseCount}` : ''}
+                            </span>
+                          )}
                           {activeTab !== 'unclaimed' && activeTab !== 'rejected' && ((lead.status === 'New' || lead.status === 'Contacted') && !lead.firstResponseAt && !lead.firstCallAt) && (
                             <SlaCountdown end={lead.slaTimerEnd || (lead.createdAt ? new Date(new Date(lead.createdAt).getTime() + 24 * 60 * 60 * 1000).toISOString() : null)} />
                           )}
@@ -1043,6 +1260,15 @@ function LeadsContent() {
                               Reject
                             </Button>
                           </div>
+                        ) : activeTab === 'team' ? (
+                          <Link href={`/leads/${lead._id || lead.id}`}>
+                            <Button
+                              variant="ghost"
+                              className="bg-blue-50 text-blue-700 border border-blue-200/60 hover:bg-blue-100 hover:text-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 dark:hover:bg-blue-900/50 text-xs px-2.5 py-1 h-8"
+                            >
+                              View
+                            </Button>
+                          </Link>
                         ) : activeTab === 'rejected' ? (
                           <div className="flex items-center gap-2">
                             <Link href={`/leads/${lead._id || lead.id}`}>
@@ -1259,6 +1485,71 @@ function LeadsContent() {
         </div>
       </Modal>
 
+      {/* Mark as Contacted (outcome + optional remark) Modal */}
+      <Modal
+        open={Boolean(contactTargetLead)}
+        onClose={() => setContactTargetLead(null)}
+        title="Mark as Contacted"
+      >
+        {contactTargetLead && (
+          <div className="space-y-4 pt-2">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              <strong>{contactTargetLead.companyName}</strong>
+              {contactTargetLead.contactPerson ? ` · ${contactTargetLead.contactPerson}` : ''}
+              {contactTargetLead.mobile ? ` · ${contactTargetLead.mobile}` : ''}
+            </p>
+
+            <div>
+              <span className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                Outcome <span className="text-[#8B2424]">*</span>
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {CONTACT_OUTCOMES.map((o) => {
+                  const selected = contactOutcomeChoice === o;
+                  return (
+                    <button
+                      key={o}
+                      type="button"
+                      onClick={() => setContactOutcomeChoice(o)}
+                      className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                        selected
+                          ? `${CONTACT_OUTCOME_STYLES[o]} ring-2 ring-offset-1 ring-[#8B2424]/40`
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {selected && <Check className="w-3.5 h-3.5" />}
+                      {o}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <TextAreaField
+              label="Remark (optional)"
+              placeholder="Add a note about this call..."
+              value={contactRemarkText}
+              onChange={(e) => setContactRemarkText(e.target.value)}
+              rows={3}
+            />
+
+            <div className="flex justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <Button variant="secondary" onClick={() => setContactTargetLead(null)}>
+                Cancel
+              </Button>
+              <Button
+                isLoading={isSavingContact}
+                disabled={!contactOutcomeChoice}
+                className="bg-[#8B2424] hover:bg-[#6E1D1D] text-white shadow-xs"
+                onClick={handleConfirmContact}
+              >
+                Save
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Release Lead Back to Unclaimed Pool Modal */}
       <Modal
         open={releaseModalOpen}
@@ -1454,7 +1745,7 @@ function LeadsContent() {
         (() => {
           const lead = menuAnchor.lead;
           const spaceBelow = window.innerHeight - menuAnchor.rect.bottom;
-          const openUpward = spaceBelow < 170;
+          const openUpward = spaceBelow < 210;
 
           return (
             <div
@@ -1483,6 +1774,23 @@ function LeadsContent() {
                   <span>Edit Lead Details</span>
                 </button>
               </div>
+
+              {(lead.status === 'New' || lead.status === 'Contacted') && (
+                <div className="py-1">
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors text-left font-medium"
+                    onClick={() => {
+                      const target = lead;
+                      setMenuAnchor(null);
+                      openContactModal(target);
+                    }}
+                  >
+                    <Phone className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Contacted</span>
+                  </button>
+                </div>
+              )}
 
               {Boolean(lead.assignedTo || lead.claimedBy) && lead.status !== 'Won' && lead.status !== 'Lost' && (
                 <div className="py-1">

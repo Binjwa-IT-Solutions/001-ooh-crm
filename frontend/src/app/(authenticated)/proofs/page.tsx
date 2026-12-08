@@ -15,8 +15,10 @@ import {
 import ProofTable from "@/modules/proofs/components/ProofTable";
 import ManualProofModal from "@/modules/proofs/components/ManualProofModal";
 import { appConfig } from "@/shared/config";
+import { useAuth } from "@/shared/auth/auth-context";
 
 import {
+  deleteCampaignPow,
   generateProofLink,
   getCampaignsByVendor,
   getCampaignPow,
@@ -252,9 +254,14 @@ function ProofsDashboard() {
     approveProof,
     completeProof,
     rejectProof,
+    deleteProof,
     updateFilter,
     reload,
   } = useProofs(urlCampaignId ? { campaignId: urlCampaignId } : undefined);
+
+  const { hasPermission } = useAuth();
+  // Same people who approve / reject proofs can delete them.
+  const canDelete = hasPermission("proofs.approve");
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -275,6 +282,11 @@ function ProofsDashboard() {
     } catch {
       // ignore
     }
+  };
+
+  const handleDeleteCampaignPow = async (id: string) => {
+    await deleteCampaignPow(id);
+    setSavedCampaignPows((prev) => prev.filter((p) => p._id !== id));
   };
 
   // Cascading campaigns for the generate link section
@@ -737,6 +749,8 @@ function ProofsDashboard() {
           onApprove={approveProof}
           onComplete={completeProof}
           onReject={rejectProof}
+          onDelete={canDelete ? deleteProof : undefined}
+          onDeleteCampaignPow={canDelete ? handleDeleteCampaignPow : undefined}
         />
 
         <ManualProofModal

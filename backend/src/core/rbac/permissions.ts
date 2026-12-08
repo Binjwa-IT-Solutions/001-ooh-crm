@@ -13,7 +13,8 @@
  *   manager     → "General Manager"   (sees all data)
  *   sales_agent → "Sales Executive"
  *   ops         → "Operations Executive"
- * Department managers (sales_manager / ops_manager) see themselves + their direct reports
+ * Department managers (sales_manager / ops_manager / marketing_manager) see themselves +
+ * their direct reports
  * (employees whose Reporting Manager is them). Elsewhere they behave like their executives.
  */
 export const ROLES = [
@@ -21,8 +22,10 @@ export const ROLES = [
   'manager',
   'sales_manager',
   'ops_manager',
+  'marketing_manager',
   'sales_agent',
   'ops',
+  'marketing_executive',
   'finance',
   'hr',
   'employee',
@@ -36,8 +39,10 @@ export const ROLE_LABELS: Record<Role, string> = {
   manager: 'General Manager',
   sales_manager: 'Sales Manager',
   ops_manager: 'Operations Manager',
+  marketing_manager: 'Marketing Manager',
   sales_agent: 'Sales Executive',
   ops: 'Operations Executive',
+  marketing_executive: 'Marketing Executive',
   finance: 'Finance',
   hr: 'HR',
   employee: 'Employee',
@@ -47,8 +52,32 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const SALES_ROLES: readonly Role[] = ['sales_agent', 'sales_manager'];
 /** Operations side — their ATRs go in the "Operations ATRs" tab. */
 export const OPS_ROLES: readonly Role[] = ['ops', 'ops_manager'];
+/** Marketing side: Marketing Executive / Marketing Manager (Marketing Hub). */
+export const MARKETING_ROLES: readonly Role[] = ['marketing_executive', 'marketing_manager'];
+/**
+ * The department a role belongs to — an employee's Department follows their CRM role.
+ * `employee` (no department of its own) is not listed: HR picks it by hand.
+ */
+export const ROLE_DEPARTMENTS: Partial<Record<Role, 'Sales' | 'Operations' | 'Marketing' | 'Finance' | 'HR' | 'Management'>> = {
+  admin: 'Management',
+  manager: 'Management',
+  sales_manager: 'Sales',
+  sales_agent: 'Sales',
+  ops_manager: 'Operations',
+  ops: 'Operations',
+  marketing_manager: 'Marketing',
+  marketing_executive: 'Marketing',
+  finance: 'Finance',
+  hr: 'HR',
+};
+
+/** Department for this role, or null when it has none (the plain Employee role). */
+export function departmentForRole(role: string | null | undefined) {
+  return (role && ROLE_DEPARTMENTS[role as Role]) || null;
+}
+
 /** Department managers: see their own + direct reports' work. */
-export const DEPARTMENT_MANAGER_ROLES: readonly Role[] = ['sales_manager', 'ops_manager'];
+export const DEPARTMENT_MANAGER_ROLES: readonly Role[] = ['sales_manager', 'ops_manager', 'marketing_manager'];
 
 /**
  * Every permission the system knows about. Grouped by module so it stays
@@ -136,6 +165,11 @@ export const PERMISSIONS = [
 
   // Track H — Audit
   'audit.view',
+
+  // Marketing Hub
+  // view: own daily logs and tasks. manage: team logs / tasks, overview, budget, spend, leads.
+  'marketing.view',
+  'marketing.manage',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -171,8 +205,7 @@ const OPS_EXECUTIVE: Permission[] = [
   'bookings.manage',
   'vendors.view',
   'vendors.manage',
-  'purchase_orders.view',
-  'purchase_orders.manage',
+  // Purchase Orders hidden from the Operations team for now.
   'campaigns.view',
   'campaigns.manage',
   'tasks.view',
@@ -180,6 +213,8 @@ const OPS_EXECUTIVE: Permission[] = [
   'proofs.view',
   'proofs.upload',
 ];
+
+const MARKETING_EXECUTIVE: Permission[] = [...BASE, 'tasks.view', 'marketing.view'];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   // Admin gets everything. Keep this as the only wildcard in the system.
@@ -216,6 +251,8 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'reports.view',
     'candidates.view',
     'candidates.manage',
+    'marketing.view',
+    'marketing.manage',
   ],
 
   // Sales Executive
@@ -223,13 +260,23 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
 
   // Sales Manager: a Sales Executive who also sees their direct reports' Sales ATRs
   // (scoped in leads/sales-atr.service.ts by role, no extra permission needed)
-  sales_manager: SALES_EXECUTIVE,
+  // and their department's attendance (times / breaks only — no salary or reports).
+  sales_manager: [...SALES_EXECUTIVE, 'attendance.view_team'],
 
   // Operations Executive
   ops: OPS_EXECUTIVE,
 
   // Operations Manager: an Operations Executive who also sees their team's ATRs + performance
-  ops_manager: [...OPS_EXECUTIVE, 'sites.performance'],
+  // and their department's attendance (times / breaks only).
+  ops_manager: [...OPS_EXECUTIVE, 'sites.performance', 'attendance.view_team'],
+
+  // Marketing Executive: own daily logs and tasks in the Marketing Hub
+  marketing_executive: MARKETING_EXECUTIVE,
+
+  // Marketing Manager: also runs the hub for their direct reports (logs, tasks) and
+  // sees the overview, budget, spend and marketing leads
+  // Also their department's attendance (times / breaks only).
+  marketing_manager: [...MARKETING_EXECUTIVE, 'marketing.manage', 'attendance.view_team'],
 
   finance: [
     ...BASE,

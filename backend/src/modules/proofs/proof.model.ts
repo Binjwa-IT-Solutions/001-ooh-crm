@@ -47,6 +47,10 @@ export interface IProof extends Document {
   proofLinkActive?: boolean;
   proofLinkExpiresAt?: Date;
   proofLinkCreatedBy?: mongoose.Types.ObjectId;
+
+  /** Soft delete marker: deleted proofs are hidden, never physically removed. */
+  deletedAt?: Date | null;
+  deletedBy?: mongoose.Types.ObjectId;
 }
 
 const proofSchema =
@@ -152,6 +156,17 @@ const proofSchema =
       proofLinkCreatedBy: {
         type: Schema.Types.ObjectId,
       },
+
+      deletedAt: {
+        type: Date,
+        default: null,
+        index: true,
+      },
+
+      deletedBy: {
+        type: Schema.Types.ObjectId,
+        ref: "User",
+      },
     },
     {
       timestamps: true,
@@ -173,6 +188,9 @@ export interface ICampaignPow extends Document {
   message?: string;
   savedAt: Date;
   savedBy?: mongoose.Types.ObjectId;
+  /** Soft delete marker; cleared again if the campaign's POW is re-saved. */
+  deletedAt?: Date | null;
+  deletedBy?: mongoose.Types.ObjectId;
 }
 
 const campaignPowSchema = new Schema<ICampaignPow>(
@@ -201,6 +219,14 @@ const campaignPowSchema = new Schema<ICampaignPow>(
       default: Date.now,
     },
     savedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
       type: Schema.Types.ObjectId,
       ref: "User",
     },

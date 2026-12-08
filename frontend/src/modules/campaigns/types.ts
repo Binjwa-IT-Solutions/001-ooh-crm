@@ -54,9 +54,13 @@ export interface Campaign {
 
   name: string;
 
-  leadId:
+  leadId?:
     | string
-    | CampaignLead;
+    | CampaignLead
+    | null;
+
+  /* Manually typed client name (when not linked to a lead). */
+  clientName?: string;
 
   /*
    * Quotation is optional.
@@ -138,7 +142,10 @@ export interface ManagerOption {
 export interface CreateCampaignPayload {
   name: string;
 
-  leadId: string;
+  /* Existing lead, or null when a manual client name is used. */
+  leadId?: string | null;
+
+  clientName?: string;
 
   quotationId?: string;
 

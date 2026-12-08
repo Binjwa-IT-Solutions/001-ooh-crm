@@ -8,6 +8,7 @@ import {
   leadQualificationSchema,
   intakeLeadSchema,
   changeStatusSchema,
+  contactOutcomeSchema,
   logFollowUpSchema,
   managerApprovalSchema,
   uploadLeadDocumentSchema,
@@ -29,6 +30,11 @@ export class LeadsController {
   static async listAgents(_req: Request, res: Response) {
     const agents = await LeadsService.listAgents();
     res.status(200).json({ agents });
+  }
+
+  static async listTeamMembers(req: Request, res: Response) {
+    const members = await LeadsService.listTeamMembers(req.ctx!);
+    res.status(200).json({ members });
   }
 
   static async getCities(req: Request, res: Response) {
@@ -56,7 +62,7 @@ export class LeadsController {
   }
 
   static async get(req: Request, res: Response) {
-    const lead = await LeadsService.getLead(req.params.id as string, req.ctx!);
+    const lead = await LeadsService.getLead(req.params.id as string, req.ctx!, { teamRead: true });
     res.status(200).json(lead);
   }
 
@@ -134,6 +140,12 @@ export class LeadsController {
   static async changeStatus(req: Request, res: Response) {
     const data = changeStatusSchema.parse(req.body);
     const lead = await LeadsService.changeStatus(req.params.id as string, data, req.ctx!);
+    res.status(200).json(lead);
+  }
+
+  static async setContactOutcome(req: Request, res: Response) {
+    const data = contactOutcomeSchema.parse(req.body);
+    const lead = await LeadsService.setContactOutcome(req.params.id as string, data, req.ctx!);
     res.status(200).json(lead);
   }
 

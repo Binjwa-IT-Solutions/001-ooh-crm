@@ -44,7 +44,7 @@ ROLE_PERMISSIONS = {
         "sites.view", "sites.manage",
         "bookings.view", "bookings.manage",
         "vendors.view", "vendors.manage",
-        "purchase_orders.view", "purchase_orders.manage",
+        # Purchase Orders hidden from the Operations team for now.
         "campaigns.view", "campaigns.manage",
         "tasks.view", "tasks.manage",
         "proofs.view", "proofs.manage", "proofs.upload",
@@ -79,6 +79,14 @@ ROLE_PERMISSIONS = {
         "leave.self"
     ]
 }
+
+# Department roles (keep in step with backend/src/core/rbac/permissions.ts).
+# Sales / Operations Managers have their executives' rights; the team scoping
+# (direct reports) is enforced by the backend.
+ROLE_PERMISSIONS["sales_manager"] = list(ROLE_PERMISSIONS["sales_agent"])
+ROLE_PERMISSIONS["ops_manager"] = list(ROLE_PERMISSIONS["ops"])
+ROLE_PERMISSIONS["marketing_executive"] = ROLE_PERMISSIONS["employee"] + ["marketing.view"]
+ROLE_PERMISSIONS["marketing_manager"] = ROLE_PERMISSIONS["marketing_executive"] + ["marketing.manage"]
 
 # ============================================================
 # TOOL-PERMISSION MAPPING

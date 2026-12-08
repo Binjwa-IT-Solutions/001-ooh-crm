@@ -41,7 +41,13 @@ function QuotationsContent() {
   const { user, hasPermission } = useAuth();
   const isManagerOrAdmin = ["admin", "manager"].includes(user?.role?.toLowerCase() || "");
   const canCreate = hasPermission("quotations.create");
-  const canEdit = hasPermission("quotations.update");
+  // Sales Manager: switch between their own quotations and their team's (view only).
+  const isSalesManager = user?.role?.toLowerCase() === "sales_manager";
+  const [scope, setScope] = useState<"mine" | "team">(() =>
+    searchParams.get("scope") === "team" ? "team" : "mine"
+  );
+  const isTeamView = isSalesManager && scope === "team";
+  const canEdit = hasPermission("quotations.update") && !isTeamView;
 
   // Stepper state: 1 = Dashboard, 2 = Create, 3 = Details, 4 = Document PDF, 5 = Tracking
   const [currentStep, setCurrentStep] = useState<QuotationFlowStep>(1);
@@ -59,6 +65,7 @@ function QuotationsContent() {
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [agentFilter, setAgentFilter] = useState<string>("");
   const [agentOptions, setAgentOptions] = useState<{ _id: string; name: string }[]>([]);
+  const [teamMembers, setTeamMembers] = useState<{ _id: string; name: string }[]>([]);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -75,7 +82,7 @@ function QuotationsContent() {
     try {
       setLoading(true);
       setError(null);
-      const res = await quotationsApi.list({ limit: 100 });
+      const res = await quotationsApi.list({ limit: 100, ...(isTeamView ? { team: true } : {}) });
       setQuotations(res.quotations || []);
     } catch (err: any) {
       setError(err?.message || "Failed to load quotations");
@@ -84,8 +91,24 @@ function QuotationsContent() {
     }
   };
 
+  // Reload when switching My / Team (the agent filter belongs to one list only)
   useEffect(() => {
+    setAgentFilter("");
+    setCurrentPage(1);
     loadQuotations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTeamView]);
+
+  useEffect(() => {
+    if (isSalesManager) {
+      leadsApi
+        .listTeamMembers()
+        .then((res) => setTeamMembers((res.members || []).map((m) => ({ _id: m._id, name: m.name }))))
+        .catch(() => {});
+    }
+  }, [isSalesManager]);
+
+  useEffect(() => {
     if (isManagerOrAdmin) {
       leadsApi
         .listAgents()
@@ -384,6 +407,34 @@ function QuotationsContent() {
 
           {/* Filter Tabs & Search Bar */}
           <div className="space-y-3">
+            {isSalesManager && (
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex rounded-xl border border-gray-200 bg-white p-0.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+                  {([
+                    { id: "mine", label: "My Quotations" },
+                    { id: "team", label: `Team Quotations${teamMembers.length ? ` (${teamMembers.length} people)` : ""}` },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setScope(opt.id)}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                        scope === opt.id
+                          ? "bg-[#8B2424] text-white"
+                          : "text-gray-600 hover:text-gray-900 dark:text-gray-300"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {isTeamView && (
+                  <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                    Quotations created by people who report to you — view only.
+                  </span>
+                )}
+              </div>
+            )}
             {/* Filter Pills */}
             <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3 dark:border-slate-800">
               {[
@@ -453,6 +504,21 @@ function QuotationsContent() {
                   <option value="Expired">Expired</option>
                 </select>
 
+                {isTeamView && teamMembers.length > 0 && (
+                  <select
+                    value={agentFilter}
+                    onChange={(e) => setAgentFilter(e.target.value)}
+                    className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-xs font-semibold text-gray-700 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-gray-300 shadow-2xs"
+                  >
+                    <option value="">Whole team</option>
+                    {teamMembers.map((m) => (
+                      <option key={m._id} value={m._id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 {isManagerOrAdmin && agentOptions.length > 0 && (
                   <select
                     value={agentFilter}
@@ -512,6 +578,7 @@ function QuotationsContent() {
               onTrack={handleTrack}
               onEdit={handleEdit}
               canEdit={canEdit}
+              showCreator={isTeamView || isManagerOrAdmin}
             />
           )}
         </div>

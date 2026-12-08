@@ -234,7 +234,7 @@ export const dashboardService = {
     if (hasPerm('proofs.view')) {
       tasks.push(
         (async () => {
-          const pendingProofs = await Proof.countDocuments({ status: 'Pending' });
+          const pendingProofs = await Proof.countDocuments({ status: 'Pending', deletedAt: null });
           businessSummary.pendingProofs = pendingProofs;
 
           if (pendingProofs > 0) {

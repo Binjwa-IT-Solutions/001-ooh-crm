@@ -8,6 +8,7 @@ import {
 
 import {
   createProof,
+  deleteProof as deleteProofApi,
   getProofs,
   reviewProof,
 } from "../api";
@@ -185,6 +186,24 @@ export function useProofs(initialFilters?: Partial<ProofFilters>) {
     }
   };
 
+  const deleteProof = async (
+    id: string
+  ) => {
+    try {
+      await deleteProofApi(id);
+      setProofs((prev) =>
+        prev.filter((proof) => proof._id !== id)
+      );
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          "Failed to delete proof"
+      );
+
+      throw err;
+    }
+  };
+
   const updateFilter = (
     key: keyof ProofFilters,
     value: string
@@ -215,6 +234,7 @@ export function useProofs(initialFilters?: Partial<ProofFilters>) {
     approveProof,
     completeProof,
     rejectProof,
+    deleteProof,
     updateFilter,
     clearFilters,
     reload: loadProofs,

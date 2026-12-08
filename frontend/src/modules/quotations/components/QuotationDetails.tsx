@@ -21,6 +21,7 @@ import {
   FileText,
 } from "lucide-react";
 import type { Quotation } from "../types";
+import { gstTotalLabel } from "../tax";
 import { quotationsApi } from "../api";
 import ShareProposalModal from "./ShareProposalModal";
 
@@ -271,7 +272,7 @@ export default function QuotationDetails({
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-slate-800/60">
                   {(quotation.sites || []).map((item, idx) => {
-                    const siteObj: any = typeof item.siteId === "object" ? item.siteId : null;
+                    const siteObj: any = item.siteId && typeof item.siteId === "object" ? item.siteId : null;
                     const siteLabel = item.description || siteObj?.name || siteObj?.siteCode || "Media Site";
 
                     return (
@@ -280,6 +281,7 @@ export default function QuotationDetails({
                         <td className="px-3 py-3">
                           <div className="font-semibold text-gray-900 dark:text-white">{siteLabel}</div>
                           {siteObj?.city && <div className="text-[10px] text-gray-400">{siteObj.city}</div>}
+                          {item.size && <div className="text-[10px] text-gray-500">Size: {item.size}</div>}
                         </td>
                         <td className="px-3 py-3 text-center text-gray-600 dark:text-gray-300 whitespace-nowrap">
                           <span className="font-bold text-gray-800 dark:text-gray-200">{item.days} Days</span>
@@ -354,7 +356,7 @@ export default function QuotationDetails({
                 <span className="font-semibold text-gray-900 dark:text-white">{formatRupees(quotation.subtotal)}</span>
               </div>
               <div className="flex justify-between text-gray-600 dark:text-gray-400">
-                <span>GST ({quotation.taxPercent || 18}%):</span>
+                <span>{gstTotalLabel((quotation.sites || []).map((s) => s.taxPercent), quotation.taxPercent ?? 18)}:</span>
                 <span className="font-semibold text-gray-900 dark:text-white">{formatRupees(quotation.taxAmount)}</span>
               </div>
               <div className="border-t border-gray-100 pt-2 flex justify-between text-sm font-bold text-[#8B2424] dark:text-rose-400">

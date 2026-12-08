@@ -18,6 +18,8 @@ export interface IShiftSnapshot {
     startTime?: string;
     endTime?: string;
     requiredHours?: number;
+    /** Grace minutes in force at check-in (HR's shift setting then). Missing on older records. */
+    graceMinutes?: number;
 }
 
 export interface IAttendance extends Document {
@@ -73,6 +75,7 @@ const shiftSnapshotSchema = new Schema<IShiftSnapshot>(
         startTime: { type: String },
         endTime: { type: String },
         requiredHours: { type: Number, default: 8 },
+        graceMinutes: { type: Number },
     },
     { _id: false }
 );

@@ -21,6 +21,8 @@ export default function AttendanceContainerPage() {
   const { hasPermission } = useAuth();
 
   const canViewTeam = hasPermission('attendance.view_team');
+  // HR reports (registers, overtime, exports) are not for department managers.
+  const canViewReports = canViewTeam && hasPermission('reports.view');
   const canViewSelf = hasPermission('attendance.self');
   const canManageShifts = hasPermission('employees.manage');
 
@@ -45,7 +47,7 @@ export default function AttendanceContainerPage() {
   const tabs = [
     { id: 'my', label: 'My Attendance', icon: Clock, show: canViewSelf },
     { id: 'team', label: 'Attendance Metrics', icon: Users, show: canViewTeam },
-    { id: 'reports', label: 'Attendance Reports', icon: FileBarChart, show: canViewTeam },
+    { id: 'reports', label: 'Attendance Reports', icon: FileBarChart, show: canViewReports },
     { id: 'shifts', label: 'Shift Timings', icon: Timer, show: canManageShifts },
   ].filter(tab => tab.show);
 

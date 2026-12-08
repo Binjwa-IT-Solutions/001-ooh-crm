@@ -8,6 +8,10 @@ export function useLeads(filters?: LeadFilters, pollIntervalMs?: number) {
   const [error, setError] = useState<Error | null>(null);
   const filtersRef = useRef(filters);
   const serializedFilters = JSON.stringify(filters);
+  // Only the most recent request may update state: an older one (e.g. the Unclaimed
+  // poll, or the refresh right after a claim) finishing late must not overwrite the
+  // list for the tab / filters now on screen.
+  const latestRequestRef = useRef(0);
 
   // Keep filtersRef up to date
   useEffect(() => {
@@ -15,17 +19,22 @@ export function useLeads(filters?: LeadFilters, pollIntervalMs?: number) {
   }, [filters]);
 
   const fetchLeads = useCallback(async () => {
+    const requestId = ++latestRequestRef.current;
     try {
       setIsLoading(true);
       const res = await leadsApi.getLeads(filtersRef.current);
+      if (requestId !== latestRequestRef.current) return;
       setData(res);
       setError(null);
     } catch (err: unknown) {
+      if (requestId !== latestRequestRef.current) return;
       if (err instanceof Error) {
         setError(err);
       }
     } finally {
-      setIsLoading(false);
+      if (requestId === latestRequestRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 

@@ -471,7 +471,7 @@ export class WorkloadAuditService {
         status: { $in: [CampaignStatus.IN_PROGRESS, CampaignStatus.APPROVED] },
         deletedAt: null,
       }),
-      Proof.countDocuments({ uploadedBy: userObjectId }),
+      Proof.countDocuments({ uploadedBy: userObjectId, deletedAt: null }),
     ]);
 
     const tasksByType = {

@@ -57,7 +57,8 @@ const baseEmployeeShape = {
     .or(z.literal('')),
   dateOfBirth: optionalDate,
 
-  department: z.enum(DEPARTMENTS),
+  /** Set from the CRM role by the server; none for the plain Employee role. */
+  department: z.enum(DEPARTMENTS).optional(),
   designation: z.string().trim().min(2, 'Designation is required').max(120),
   employmentType: z.enum(EMPLOYMENT_TYPES).default('Full-time'),
   dateOfJoining: isoDate,

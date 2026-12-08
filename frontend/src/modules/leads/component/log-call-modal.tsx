@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { Button, Field, TextAreaField, SelectField, DatePicker } from '@/shared/ui';
 import { ChevronDown } from 'lucide-react';
-import { FOLLOW_UP_TYPES, FOLLOW_UP_REASONS, type FollowUpType } from '../types';
+import { ComboInputField } from '@/shared/ui/combo-input';
+import { FOLLOW_UP_TYPES, FOLLOW_UP_REASONS, DELAY_RESPONSIBILITIES, type FollowUpType } from '../types';
 
 function toLocalDatetimeString(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -145,18 +146,19 @@ function LogCallModalContent({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <SelectField
-              label="Type of Follow-Up *"
+            <ComboInputField
+              label="Interaction Type *"
               value={followUpType}
-              onChange={(e) => setFollowUpType(e.target.value as FollowUpType)}
-              options={FOLLOW_UP_TYPES.map((t) => ({ value: t, label: t }))}
+              onChange={setFollowUpType}
+              options={FOLLOW_UP_TYPES}
+              maxLength={50}
             />
 
-            <SelectField
+            <ComboInputField
               label="Reason for Follow-up"
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              options={FOLLOW_UP_REASONS.map((r) => ({ value: r, label: r }))}
+              onChange={setReason}
+              options={FOLLOW_UP_REASONS}
             />
           </div>
 
@@ -223,17 +225,12 @@ function LogCallModalContent({
               triggerClassName="h-11"
             />
 
-            <SelectField
+            <ComboInputField
               label="Delay Responsibility (If any)"
               value={delayResponsibility}
-              onChange={(e) => setDelayResponsibility(e.target.value)}
+              onChange={setDelayResponsibility}
               placeholder="None / On Time"
-              options={[
-                { value: 'Agent / Sales Rep', label: 'Agent / Sales Rep' },
-                { value: 'Client Delay', label: 'Client Delay' },
-                { value: 'Operations / Media Site', label: 'Operations / Media Site' },
-                { value: 'Management Review', label: 'Management Review' },
-              ]}
+              options={DELAY_RESPONSIBILITIES}
             />
           </div>
 
@@ -313,7 +310,7 @@ function LogCallModalContent({
             Cancel
           </Button>
           <Button
-            disabled={!remarks.trim()}
+            disabled={!remarks.trim() || !followUpType.trim()}
             onClick={async () => {
               if (loggedAt) {
                 const loggedDate = new Date(loggedAt);
@@ -335,15 +332,15 @@ function LogCallModalContent({
               setIsSubmitting(true);
               try {
                 const payload: LogFollowUpPayload = {
-                  followUpType,
+                  followUpType: followUpType.trim(),
                   contactedPerson: contactedPerson || undefined,
                   campaignId: campaignId || undefined,
-                  reason,
+                  reason: reason.trim() || undefined,
                   remarks: remarks.trim(),
                   note: remarks.trim(),
                   loggedAt: loggedAt ? new Date(loggedAt).toISOString() : undefined,
                   nextActionDate: nextActionDate ? new Date(nextActionDate).toISOString() : null,
-                  delayResponsibility: delayResponsibility || undefined,
+                  delayResponsibility: delayResponsibility.trim() || undefined,
                   durationSec: durationSec ? Number(durationSec) : undefined,
                 };
 

@@ -548,7 +548,7 @@ export default function MyCampaignsPage() {
               ) : (
                 visibleCampaigns.map((c) => {
                   const leadObj = typeof c.leadId === 'object' ? c.leadId : null;
-                  const company = leadObj?.companyName || leadObj?.company || 'Valued Client';
+                  const company = leadObj?.companyName || leadObj?.company || c.clientName || 'Valued Client';
                   const contactPerson = leadObj?.contactPerson || leadObj?.name || null;
 
                   let agentName = 'Unassigned';

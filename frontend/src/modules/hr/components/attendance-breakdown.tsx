@@ -22,6 +22,11 @@ export interface BreakdownInput {
   totalHours?: number | null;
   actualHours?: number | null;
   overtimeHours?: number | null;
+  /** Grace minutes for this record (saved at check-in, else the department's current setting). */
+  graceMinutes?: number | null;
+  /** The server's verdict at check-in. Missing on older records. */
+  isLate?: boolean | null;
+  lateMinutes?: number | null;
 }
 
 export interface Breakdown {
@@ -38,8 +43,39 @@ export interface Breakdown {
   breaks: Array<{ type: string; start: Date; end: Date | null; minutes: number }>;
 }
 
-/** Minutes after shift start that still count as on time (backend default shift grace). */
-const LATE_GRACE_MINUTES = 15;
+/**
+ * Grace used only when neither the record nor the department has one: the same
+ * default the server uses for a department HR has never configured.
+ */
+export const DEFAULT_GRACE_MINUTES = 15;
+
+/**
+ * Was this check-in late, and by how much? The server judges lateness at check-in with
+ * HR's grace setting for that day and saves isLate / lateMinutes, so that verdict is
+ * used as-is. Only older records without it are worked out here, from the shift start
+ * and the grace minutes passed in (record's own, else department's, else default).
+ */
+export function lateVerdict(r: {
+  checkInTime?: string | Date | null;
+  shiftStart?: string | null;
+  graceMinutes?: number | null;
+  isLate?: boolean | null;
+  lateMinutes?: number | null;
+  status?: string;
+}): { isLate: boolean; lateMinutes: number | null } {
+  if (!r.checkInTime) return { isLate: r.status === 'Late', lateMinutes: null };
+  const inAt = new Date(r.checkInTime);
+  const start = atClock(inAt, r.shiftStart);
+  const grace = r.graceMinutes ?? DEFAULT_GRACE_MINUTES;
+  const computed = start ? Math.max(0, Math.round((inAt.getTime() - start.getTime()) / 60000) - grace) : null;
+
+  if (typeof r.isLate === 'boolean') {
+    if (r.isLate) return { isLate: true, lateMinutes: r.lateMinutes ?? computed ?? 0 };
+    return { isLate: r.status === 'Late', lateMinutes: 0 };
+  }
+  // Older records: a late check-in may since have become 'Half-Day', so use the times
+  return { isLate: r.status === 'Late' || (computed ?? 0) > 0, lateMinutes: computed };
+}
 
 function atClock(base: Date, hhmm?: string | null): Date | null {
   if (!hhmm) return null;
@@ -77,11 +113,9 @@ export function computeBreakdown(r: BreakdownInput, now: Date = new Date()): Bre
 
   const shiftStart = atClock(inAt, r.shiftStart);
   const shiftEnd = atClock(inAt, r.shiftEnd);
-  // From the check-in time, not only status 'Late': a late check-in becomes 'Half-Day' at check-out
-  // when hours are short, and must still show as late.
-  const minsPastStart = shiftStart ? minsBetween(shiftStart, inAt) : 0;
-  // Late is counted from the end of the grace period (shift start + 15 min)
-  const lateMinutes = Math.max(0, minsPastStart - LATE_GRACE_MINUTES);
+  // The server's verdict when saved; older records are worked out from the times with the
+  // record's / department's grace (a late check-in can since have become 'Half-Day').
+  const lateMinutes = lateVerdict(r).lateMinutes ?? 0;
   const earlyLeaveMinutes = outAt && shiftEnd && outAt < shiftEnd ? minsBetween(outAt, shiftEnd) : 0;
 
   return {

@@ -7,8 +7,10 @@ export const ROLES = [
   'manager',
   'sales_manager',
   'ops_manager',
+  'marketing_manager',
   'sales_agent',
   'ops',
+  'marketing_executive',
   'finance',
   'hr',
   'employee',
@@ -19,8 +21,10 @@ export const USER_ASSIGNABLE_ROLES = [
   'manager',
   'sales_manager',
   'ops_manager',
+  'marketing_manager',
   'sales_agent',
   'ops',
+  'marketing_executive',
   'finance',
   'hr',
   'employee',
@@ -34,8 +38,10 @@ export const ROLE_LABELS: Record<Role, string> = {
   manager: 'General Manager',
   sales_manager: 'Sales Manager',
   ops_manager: 'Operations Manager',
+  marketing_manager: 'Marketing Manager',
   sales_agent: 'Sales Executive',
   ops: 'Operations Executive',
+  marketing_executive: 'Marketing Executive',
   finance: 'Finance',
   hr: 'HR',
   employee: 'Employee',
@@ -45,6 +51,29 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const SALES_ROLES: readonly string[] = ['sales_agent', 'sales_manager'];
 /** Operations side: Operations Executive + Operations Manager. */
 export const OPS_ROLES: readonly string[] = ['ops', 'ops_manager'];
+/** Marketing side: Marketing Executive + Marketing Manager. */
+export const MARKETING_ROLES: readonly string[] = ['marketing_executive', 'marketing_manager'];
+
+/**
+ * An employee's Department follows their CRM role (same table as the backend).
+ * The plain Employee role has none; the department is never picked by hand.
+ */
+export const ROLE_DEPARTMENTS: Partial<Record<Role, 'Sales' | 'Operations' | 'Marketing' | 'Finance' | 'HR' | 'Management'>> = {
+  admin: 'Management',
+  manager: 'Management',
+  sales_manager: 'Sales',
+  sales_agent: 'Sales',
+  ops_manager: 'Operations',
+  ops: 'Operations',
+  marketing_manager: 'Marketing',
+  marketing_executive: 'Marketing',
+  finance: 'Finance',
+  hr: 'HR',
+};
+
+export function departmentForRole(role: string | null | undefined) {
+  return (role && ROLE_DEPARTMENTS[role as Role]) || null;
+}
 
 export const USER_STATUSES = ['Active', 'Inactive'] as const;
 export type UserStatus = (typeof USER_STATUSES)[number];

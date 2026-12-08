@@ -13,6 +13,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type { Quotation } from "../types";
+import { gstBillingLabel, gstTotalLabel } from "../tax";
 import { quotationsApi } from "../api";
 import ShareProposalModal from "./ShareProposalModal";
 import { useCompanySignature } from "@/shared/document-signature";
@@ -275,7 +276,9 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
               <span className="font-semibold">Place of Supply:</span> {quotation.clientState || "Madhya Pradesh"}
             </div>
             <div className="text-gray-600 dark:text-gray-400">
-              <span className="font-semibold">Billing Type:</span> {quotation.isInterState ? "Inter-State (IGST 18%)" : "Intra-State (CGST 9% + SGST 9%)"}
+              <span className="font-semibold">Billing Type:</span>{" "}
+              {quotation.isInterState ? "Inter-State" : "Intra-State"} (
+              {gstBillingLabel(quotation.isInterState, (quotation.sites || []).map((s) => s.taxPercent), quotation.taxPercent ?? 18)})
             </div>
           </div>
         </div>
@@ -296,7 +299,7 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-slate-800/60">
               {(quotation.sites || []).map((item, idx) => {
-                const siteObj: any = typeof item.siteId === "object" ? item.siteId : null;
+                const siteObj: any = item.siteId && typeof item.siteId === "object" ? item.siteId : null;
                 const siteLabel = item.description || siteObj?.name || siteObj?.location || siteObj?.siteCode || "Media Site";
                 const city = siteObj?.city ? ` (${siteObj.city})` : "";
 
@@ -309,6 +312,9 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
                       </div>
                       {siteObj?.code && (
                         <div className="text-[10px] font-mono text-gray-400">Code: {siteObj.code}</div>
+                      )}
+                      {item.size && (
+                        <div className="text-[10px] text-gray-500">Size: {item.size}</div>
                       )}
                     </td>
                     <td className="px-3 py-3 text-center text-gray-600 dark:text-gray-300 whitespace-nowrap">
@@ -360,7 +366,7 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
               <span className="font-semibold text-gray-900 dark:text-white">{formatRupees(quotation.subtotal)}</span>
             </div>
             <div className="flex justify-between text-gray-600 dark:text-gray-400">
-              <span>GST ({quotation.taxPercent || 18}%):</span>
+              <span>{gstTotalLabel((quotation.sites || []).map((s) => s.taxPercent), quotation.taxPercent ?? 18)}:</span>
               <span className="font-semibold text-gray-900 dark:text-white">{formatRupees(quotation.taxAmount)}</span>
             </div>
             <div className="border-t border-gray-200 pt-2 flex justify-between text-sm font-bold text-[#8B2424] dark:text-rose-400">

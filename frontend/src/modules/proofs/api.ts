@@ -219,6 +219,14 @@ export async function reviewProof(
   return getData<Proof>(response);
 }
 
+export async function deleteProof(id: string): Promise<void> {
+  await api.delete(`/api/proofs/${id}`);
+}
+
+export async function deleteCampaignPow(id: string): Promise<void> {
+  await api.delete(`/api/proofs/campaign-pow/${id}`);
+}
+
 export async function getCampaignsByVendor(
   vendorId: string
 ): Promise<Array<{ _id: string; name: string; campaignCode?: string }>> {

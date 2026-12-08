@@ -17,9 +17,9 @@ import BudgetLeadsTab from '@/modules/marketing/components/BudgetLeadsTab';
 type TabKey = 'overview' | 'logs' | 'tasks' | 'budget';
 
 export default function MarketingHubPage() {
-  const { user } = useAuth();
-  const userRole = (user?.role || '').toLowerCase();
-  const isManagerOrAdmin = ['admin', 'superadmin', 'managing_director', 'manager'].includes(userRole);
+  const { user, hasPermission } = useAuth();
+  // Management mode: Marketing Manager, General Manager, Admin.
+  const isManagerOrAdmin = hasPermission('marketing.manage');
 
   const [activeTab, setActiveTab] = useState<TabKey>('logs');
 

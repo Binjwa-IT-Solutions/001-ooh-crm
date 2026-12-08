@@ -690,6 +690,10 @@ function UserDetailsContent() {
               'Everything a Sales Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
             {(isEditing ? editRole : user.role) === 'ops_manager' &&
               'Everything an Operations Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
+            {(isEditing ? editRole : user.role) === 'marketing_manager' &&
+              'Runs the Marketing Hub: daily logs and tasks of the executives who report directly to them, plus the marketing overview, budget, spend and marketing leads.'}
+            {(isEditing ? editRole : user.role) === 'marketing_executive' &&
+              'Access to the Marketing Hub: their own daily work logs and the marketing tasks / content assigned to them.'}
             {(isEditing ? editRole : user.role) === 'sales_agent' &&
               'Access to create, update, and follow up on leads, quotations, active campaigns, and their own Sales ATRs.'}
             {(isEditing ? editRole : user.role) === 'ops' &&

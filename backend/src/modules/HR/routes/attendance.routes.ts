@@ -15,6 +15,8 @@ attendanceRoutes.post('/break/end', requirePermission('attendance.self'), contro
 attendanceRoutes.get('/me', requirePermission('attendance.self'), controller.getMine);
 attendanceRoutes.get('/me/summary', requirePermission('attendance.self'), controller.getMineSummary);
 attendanceRoutes.get('/team', requirePermission('attendance.view_team'), controller.getTeam);
+// Who is on the team screen (department managers: their department only)
+attendanceRoutes.get('/team/members', requirePermission('attendance.view_team'), controller.getTeamMembers);
 
 // HR / admin corrections for someone else's attendance (role is re-checked in the service)
 attendanceRoutes.post('/employees/:employeeId/check-in', requirePermission('attendance.view_team'), controller.hrCheckIn);

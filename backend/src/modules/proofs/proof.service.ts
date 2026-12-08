@@ -281,7 +281,7 @@ export async function getProofs(
   const mongoQuery: Record<
     string,
     unknown
-  > = {};
+  > = { deletedAt: null };
 
   if (filters.taskId && mongoose.Types.ObjectId.isValid(filters.taskId)) {
     mongoQuery.taskId =
@@ -341,6 +341,7 @@ export async function getTaskProofs(
 
   return Proof.find({
     taskId,
+    deletedAt: null,
   })
     .populate("campaignId", "name campaignCode")
     .populate("vendorId", "name primaryContact")
@@ -373,7 +374,7 @@ export async function reviewProof(
     reviewProofSchema.parse(data);
 
   const proof =
-    await Proof.findById(proofId);
+    await Proof.findOne({ _id: proofId, deletedAt: null });
 
   if (!proof) {
     throw new Error(
@@ -414,6 +415,7 @@ export async function reviewProof(
             status: "Complete",
             message: "Campaign status has been saved as Complete for this campaign's POW.",
             savedAt: new Date(),
+            deletedAt: null,
           },
           { upsert: true }
         );
@@ -429,6 +431,7 @@ export async function reviewProof(
             status: "Rejected",
             message: "Campaign status has been saved as Rejected for this campaign's POW.",
             savedAt: new Date(),
+            deletedAt: null,
           },
           { upsert: true }
         );
@@ -470,6 +473,7 @@ export async function getCampaignsByVendor(vendorId: string) {
   const proofCampaignIds = await Proof.find({
     vendorId: vId,
     campaignId: { $ne: null },
+    deletedAt: null,
   }).distinct("campaignId");
 
   // Combine unique valid ObjectIds
@@ -546,6 +550,8 @@ export async function syncCampaignPow(campaignId: string, userId?: string) {
       locationName: location,
       message,
       savedAt: new Date(),
+      // Re-saving a campaign's POW brings back a previously deleted record.
+      deletedAt: null,
       savedBy:
         userId && mongoose.Types.ObjectId.isValid(userId)
           ? new mongoose.Types.ObjectId(userId)
@@ -562,12 +568,74 @@ export async function syncCampaignPow(campaignId: string, userId?: string) {
 }
 
 export async function getAllCampaignPows() {
-  return CampaignPow.find().sort({ savedAt: -1 }).lean();
+  return CampaignPow.find({ deletedAt: null }).sort({ savedAt: -1 }).lean();
 }
 
 export async function getCampaignPow(campaignId: string) {
   if (!mongoose.Types.ObjectId.isValid(campaignId)) return null;
   return CampaignPow.findOne({
     campaignId: new mongoose.Types.ObjectId(campaignId),
+    deletedAt: null,
   }).lean();
+}
+
+// =====================================================
+// Delete (soft) — proof photo / Campaign POW record
+// =====================================================
+
+function toDeletedBy(userId?: string) {
+  return userId && mongoose.Types.ObjectId.isValid(userId)
+    ? new mongoose.Types.ObjectId(userId)
+    : undefined;
+}
+
+export async function deleteProof(proofId: string, userId?: string) {
+  if (!mongoose.Types.ObjectId.isValid(proofId)) {
+    throw new Error("Invalid proof ID");
+  }
+
+  const proof = await Proof.findOneAndUpdate(
+    { _id: proofId, deletedAt: null },
+    {
+      deletedAt: new Date(),
+      deletedBy: toDeletedBy(userId),
+      // A deleted link record must not accept further uploads.
+      proofLinkActive: false,
+    },
+    { new: true }
+  );
+
+  if (!proof) {
+    throw new Error("Proof not found");
+  }
+
+  return { _id: proof._id };
+}
+
+export async function deleteCampaignPow(powId: string, userId?: string) {
+  if (!mongoose.Types.ObjectId.isValid(powId)) {
+    throw new Error("Invalid Campaign POW ID");
+  }
+
+  const record = await CampaignPow.findOneAndUpdate(
+    { _id: powId, deletedAt: null },
+    { deletedAt: new Date(), deletedBy: toDeletedBy(userId) },
+    { new: true }
+  );
+
+  if (!record) {
+    throw new Error("Campaign POW record not found");
+  }
+
+  // The campaign no longer has a saved POW.
+  try {
+    const { Campaign } = await import("../campaigns/campaign.model.js");
+    await Campaign.findByIdAndUpdate(record.campaignId, {
+      isPowUpdated: false,
+    });
+  } catch {
+    // ignore
+  }
+
+  return { _id: record._id };
 }

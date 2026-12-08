@@ -5,8 +5,11 @@ export const QUOTATION_STATUSES = ['Draft', 'Sent', 'Accepted', 'Rejected', 'Exp
 export type QuotationStatus = (typeof QUOTATION_STATUSES)[number];
 
 export interface IQuotationLine {
-  siteId: Types.ObjectId;
+  /** null when the site was typed in by hand — `description` then holds its name. */
+  siteId?: Types.ObjectId | null;
   description?: string;
+  /** Free-text display size, e.g. "20 x 10 ft" (height x length). */
+  size?: string;
   ratePerDay: number; // paise
   startDate?: Date | null;
   endDate?: Date | null;
@@ -63,8 +66,9 @@ export interface IQuotation extends BaseDocument {
 
 const quotationLineSchema = new Schema<IQuotationLine>(
   {
-    siteId: { type: Schema.Types.ObjectId, ref: 'Site', required: true },
+    siteId: { type: Schema.Types.ObjectId, ref: 'Site', default: null },
     description: { type: String, trim: true },
+    size: { type: String, trim: true, default: '' },
     ratePerDay: { type: Number, required: true },
     startDate: { type: Date, required: false },
     endDate: { type: Date, required: false },

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { attendanceApi } from '../api';
-import { Attendance } from '../types';
+import { Attendance, type TeamMember } from '../types';
 
 export function useMyAttendance(filters?: Record<string, any>) {
   const [data, setData] = useState<Attendance[] | null>(null);
@@ -65,6 +65,22 @@ export function useMyAttendanceSummary(month: number, year: number) {
     error,
     mutate: fetchData,
   };
+}
+
+/** Who is on the team attendance screen — scoped by the server. */
+export function useTeamMembers() {
+  const [data, setData] = useState<TeamMember[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    attendanceApi
+      .getTeamMembers()
+      .then((res) => !cancelled && setData(res))
+      .catch(() => !cancelled && setData([]));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return { data };
 }
 
 export function useTeamAttendance(filters?: Record<string, any>) {

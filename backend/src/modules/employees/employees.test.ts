@@ -77,7 +77,7 @@ test('a valid employee passes validation', () => {
 });
 
 test('required fields are actually required', () => {
-  for (const field of ['fullName', 'workEmail', 'mobile', 'department', 'dateOfJoining']) {
+  for (const field of ['fullName', 'workEmail', 'mobile', 'dateOfJoining']) {
     const incomplete = { ...validEmployee } as Record<string, unknown>;
     delete incomplete[field];
     assert.throws(
@@ -85,6 +85,12 @@ test('required fields are actually required', () => {
       `expected "${field}" to be required`,
     );
   }
+});
+
+test('department is optional: it comes from the CRM role, not the form', () => {
+  const noDepartment = { ...validEmployee } as Record<string, unknown>;
+  delete noDepartment.department;
+  assert.doesNotThrow(() => createEmployeeSchema.parse(noDepartment));
 });
 
 test('employeeCode sent by the client is ignored, never trusted', () => {

@@ -10,9 +10,9 @@ import {
   FOLLOW_UP_TYPES,
   FOLLOW_UP_REASONS,
   type FollowUpType,
-  type FollowUpReason,
   type LogCallValues,
 } from '../types';
+import { ComboInputField } from '@/shared/ui/combo-input';
 import {
   Search,
   Phone,
@@ -67,7 +67,7 @@ export default function QuickLogActionModal({
 
   // Form State
   const [followUpType, setFollowUpType] = useState<FollowUpType>('Call');
-  const [reason, setReason] = useState<FollowUpReason>('General Follow-up');
+  const [reason, setReason] = useState<string>('General Follow-up');
   const [contactedPerson, setContactedPerson] = useState('');
   const [note, setNote] = useState('');
   const [loggedAt, setLoggedAt] = useState<string>(() => toLocalDatetimeString(new Date()));
@@ -190,6 +190,14 @@ export default function QuickLogActionModal({
       setErrorMsg('Please search and select a lead first');
       return;
     }
+    if (!followUpType.trim()) {
+      setErrorMsg('Please enter the interaction type');
+      return;
+    }
+    if (!reason.trim()) {
+      setErrorMsg('Please enter the reason / purpose');
+      return;
+    }
     if (!note.trim()) {
       setErrorMsg('Please enter discussion notes / remarks');
       return;
@@ -221,8 +229,8 @@ export default function QuickLogActionModal({
 
     try {
       const payload: LogCallValues = {
-        followUpType,
-        reason,
+        followUpType: followUpType.trim(),
+        reason: reason.trim(),
         contactedPerson: contactedPerson.trim() || selectedLead.contactPerson,
         remarks: note.trim(),
         note: note.trim(),
@@ -450,17 +458,18 @@ export default function QuickLogActionModal({
             {/* Action Entry Form */}
             <div className="space-y-3 pt-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <SelectField
+                <ComboInputField
                   label="Interaction Type *"
                   value={followUpType}
-                  onChange={(e) => setFollowUpType(e.target.value as FollowUpType)}
-                  options={FOLLOW_UP_TYPES.map((t) => ({ label: t, value: t }))}
+                  onChange={setFollowUpType}
+                  options={FOLLOW_UP_TYPES}
+                  maxLength={50}
                 />
-                <SelectField
+                <ComboInputField
                   label="Reason / Purpose *"
                   value={reason}
-                  onChange={(e) => setReason(e.target.value as FollowUpReason)}
-                  options={FOLLOW_UP_REASONS.map((r) => ({ label: r, value: r }))}
+                  onChange={setReason}
+                  options={FOLLOW_UP_REASONS}
                 />
               </div>
 

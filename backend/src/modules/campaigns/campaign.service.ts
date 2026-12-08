@@ -25,7 +25,8 @@ type RequestContext = {
 
 type CreateCampaignInput = {
   name: string;
-  leadId: string;
+  leadId?: string | null;
+  clientName?: string;
   quotationId?: string;
   quotationNo?: string;
   quotationName?: string;
@@ -405,14 +406,15 @@ export async function createCampaign(
 
       /* --------------------------- Validate Lead ------------------------ */
 
-      if (
-        !Types.ObjectId.isValid(
-          input.leadId,
-        )
-      ) {
-        throw new Error(
-          "Invalid lead id",
-        );
+      // Either a linked lead or a manual client name (saved as-is).
+      const manualClientName = input.clientName?.trim() || "";
+
+      if (input.leadId) {
+        if (!Types.ObjectId.isValid(input.leadId)) {
+          throw new Error("Invalid lead id");
+        }
+      } else if (!manualClientName) {
+        throw new Error("Client is required");
       }
 
       /* ----------------------- Validate Manager -------------------------- */
@@ -449,10 +451,11 @@ export async function createCampaign(
 
           name: input.name,
 
-          leadId:
-            new Types.ObjectId(
-              input.leadId,
-            ),
+          leadId: input.leadId
+            ? new Types.ObjectId(input.leadId)
+            : undefined,
+
+          clientName: input.leadId ? "" : manualClientName,
 
           quotationId:
             quotation?._id,
@@ -591,15 +594,17 @@ export async function createFromQuotation(
 
       /* -------------------------- Validate Sites ------------------------- */
 
-      const siteIds =
-        sites.map((site) =>
-          String(site.siteId),
-        );
+      // Sites typed in by hand on the quotation have no site record to link.
+      const linkedSiteIds = sites
+        .map((site) => site.siteId)
+        .filter((id): id is Types.ObjectId => Boolean(id));
 
-      await validateSitesExist(
-        siteIds,
-        session ?? undefined,
-      );
+      if (linkedSiteIds.length > 0) {
+        await validateSitesExist(
+          linkedSiteIds.map(String),
+          session ?? undefined,
+        );
+      }
 
       /* -------------------------- Resolve City & State ------------------- */
 
@@ -621,8 +626,8 @@ export async function createFromQuotation(
         }
       }
 
-      if ((!campaignCity || !campaignState) && sites.length > 0) {
-        const siteDoc = await Site.findById(sites[0].siteId)
+      if ((!campaignCity || !campaignState) && linkedSiteIds.length > 0) {
+        const siteDoc = await Site.findById(linkedSiteIds[0])
           .session(session ?? null)
           .lean();
         if (siteDoc) {
@@ -674,11 +679,7 @@ export async function createFromQuotation(
 
           endDate,
 
-          siteIds:
-            sites.map(
-              (site) =>
-                site.siteId,
-            ),
+          siteIds: linkedSiteIds,
 
           contractedValue:
             quotation.total,
@@ -852,6 +853,7 @@ export async function listCampaigns(
       { state: searchRegex },
       { quotationNo: searchRegex },
       { quotationName: searchRegex },
+      { clientName: searchRegex },
       { piNo: searchRegex },
     ];
 
@@ -991,11 +993,18 @@ export async function updateCampaign(
   }
 
   if (input.name !== undefined) campaign.name = input.name;
-  if (input.leadId !== undefined) {
+  if (input.leadId) {
     if (!Types.ObjectId.isValid(input.leadId)) {
       throw new Error("Invalid lead id");
     }
     campaign.leadId = new Types.ObjectId(input.leadId);
+    campaign.clientName = "";
+  } else if (input.leadId === null || input.clientName !== undefined) {
+    // Manual client: unlink any lead and store the typed name as-is.
+    if (input.clientName?.trim()) {
+      campaign.leadId = undefined;
+      campaign.clientName = input.clientName.trim();
+    }
   }
   if (input.city !== undefined) campaign.city = input.city;
   if (input.state !== undefined) campaign.state = input.state;

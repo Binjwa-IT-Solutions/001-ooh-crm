@@ -363,6 +363,8 @@ export function UserForm({
             {values.role === 'manager' && 'Sees all data across departments, grouped by department manager and their team: sales pipeline, quotations, approvals, campaigns, ATRs and reports.'}
             {values.role === 'sales_manager' && 'Everything a Sales Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
             {values.role === 'ops_manager' && 'Everything an Operations Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
+            {values.role === 'marketing_manager' && 'Runs the Marketing Hub: daily logs and tasks of the executives who report directly to them, plus the marketing overview, budget, spend and marketing leads.'}
+            {values.role === 'marketing_executive' && 'Access to the Marketing Hub: their own daily work logs and the marketing tasks / content assigned to them.'}
             {values.role === 'sales_agent' && 'Access to create and manage assigned leads, proposals, quotations, campaign tracking, and their own Sales ATRs.'}
             {values.role === 'ops' && 'Access to inventory, site operations, vendors, purchase orders, tasks, proof uploads, and their own Operations ATRs.'}
             {values.role === 'finance' && 'Access to invoices, payment collections, vendor payouts, financial reporting, and sensitive employee data.'}

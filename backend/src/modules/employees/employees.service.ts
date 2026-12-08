@@ -1,4 +1,5 @@
 import { fileService } from '../../core/files/index.js';
+import { departmentForRole } from '../../core/rbac/permissions.js';
 import { Types } from 'mongoose';
 
 import type { RequestContext } from '../../core/context.js';
@@ -207,12 +208,7 @@ function toDto(employee: IEmployee, includeSensitive: boolean): EmployeeDto {
     typeof manager === 'object' &&
     'fullName' in manager;
 
-  const isProfileComplete = Boolean(
-    employee.department &&
-    employee.designation &&
-    employee.dateOfJoining &&
-    employee.mobile
-  );
+  const isProfileComplete = hasHrFields(employee);
 
   const dto: EmployeeDto = {
     id: String(employee._id),
@@ -281,10 +277,12 @@ function stripSensitiveInput<T extends Record<string, unknown>>(input: T, ctx: R
 }
 
 /** The HR-owned fields that make a profile "complete". */
+/**
+ * HR-owned fields a complete profile needs. Department is not one of them: it
+ * follows the CRM role, and the plain Employee role has none.
+ */
 function hasHrFields(employee: IEmployee): boolean {
-  return Boolean(
-    employee.department && employee.designation && employee.dateOfJoining && employee.mobile,
-  );
+  return Boolean(employee.designation && employee.dateOfJoining && employee.mobile);
 }
 
 /**
@@ -620,6 +618,12 @@ export const employeeService = {
       if (!manager) throw new ValidationError('The selected reporting manager does not exist');
     }
 
+    // The department comes only from the CRM role (Sales Executive → Sales, ...);
+    // it is never picked by hand. No login / the Employee role → no department.
+    const roleDepartment = departmentForRole(login?.role);
+    if (roleDepartment) payload.department = roleDepartment;
+    else delete payload.department;
+
     // Atomic — two concurrent creates can never get the same code.
     let employeeCode = await formattedSequence('employee', 'MO-EMP');
     while (await Employee.exists({ employeeCode })) {
@@ -804,6 +808,12 @@ export const employeeService = {
       delete payload.reportingManagerId;
     }
 
+    // The department comes only from the (possibly new) CRM role, never by hand;
+    // without one the stored department is left as it is.
+    const roleDepartment = linkedUser ? departmentForRole(loginRole ?? linkedUser.role) : null;
+    if (roleDepartment) payload.department = roleDepartment;
+    else delete payload.department;
+
     Object.assign(employee, payload, { updatedBy: toObjectId(ctx.user.id) });
 
     // Probation is HR / admin only (both hold employees.manage; managers don't).
@@ -816,12 +826,7 @@ export const employeeService = {
       applyProbation(employee, { onProbation, probationMonths }, ctx);
     }
 
-    employee.isProfileComplete = Boolean(
-      employee.department &&
-      employee.designation &&
-      employee.dateOfJoining &&
-      employee.mobile
-    );
+    employee.isProfileComplete = hasHrFields(employee);
     await employee.save();
 
     // Keep the login account in step: name, work email, active/inactive and role.
@@ -877,6 +882,12 @@ export const employeeService = {
       reportingManagerId: employee.reportingManagerId ? String(employee.reportingManagerId) : undefined,
       notifyHr: false,
     });
+
+    // The department follows the CRM role they were just given.
+    const roleDepartment = departmentForRole(input.role);
+    if (roleDepartment && employee.department !== roleDepartment) {
+      await Employee.updateOne({ _id: employee._id }, { $set: { department: roleDepartment } });
+    }
 
     const linked = await Employee.findById(employee._id).populate('reportingManagerId', 'fullName designation');
     const [dto] = await withLogins([linked!], canSeeSensitive(ctx));
@@ -2119,6 +2130,9 @@ export const employeeService = {
       if (employee) {
         employee.userId = userId;
         if (user.name) employee.fullName = user.name;
+        // The department follows the CRM role.
+        const roleDept = departmentForRole(user.role);
+        if (roleDept) employee.department = roleDept;
         if (user.status) employee.status = user.status === 'Active' ? 'Active' : 'Inactive';
         if (targetManagerId !== undefined) {
           if (targetManagerId && String(employee._id) === String(targetManagerId)) {
@@ -2145,6 +2159,12 @@ export const employeeService = {
           employee.status = targetStatus;
           changed = true;
         }
+      }
+      // The department follows the CRM role.
+      const roleDept = departmentForRole(user.role);
+      if (roleDept && employee.department !== roleDept) {
+        employee.department = roleDept;
+        changed = true;
       }
       if (targetManagerId !== undefined) {
         if (targetManagerId && String(employee._id) === String(targetManagerId)) {
@@ -2174,7 +2194,7 @@ export const employeeService = {
       fullName: user.name,
       workEmail: email,
       mobile: user.mobile || '',
-      department: (user.department as Department) || null,
+      department: (user.department as Department) || departmentForRole(user.role) || null,
       designation: user.designation || '',
       employmentType: null,
       dateOfJoining: null,
@@ -2216,11 +2236,12 @@ export const employeeService = {
       uploadedBy: toObjectId(ctx.user.id),
     };
 
-    employee.documents = employee.documents || [];
-    employee.documents.push(newDoc as any);
-    await employee.save();
+    // Add just the document — a full save() would re-validate the whole record and
+    // fail the upload for older employees with a field that no longer validates.
+    await Employee.updateOne({ _id: employee._id }, { $push: { documents: newDoc } });
+    const updated = await Employee.findById(employee._id);
 
-    return toDto(employee, canSeeSensitive(ctx));
+    return toDto(updated ?? employee, canSeeSensitive(ctx));
   },
 
   async deleteDocument(

@@ -7,6 +7,7 @@ import {
   ActivityItem,
   LeadStatus,
   LogCallValues,
+  ContactOutcome,
 } from './types';
 
 function buildQuery(query: LeadListQuery): string {
@@ -86,6 +87,9 @@ export const leadsApi = {
   changeStatus: (id: string, data: { status: LeadStatus; lostReason?: string; qualification?: any }) =>
     api.patch<Lead>(`/api/leads/${id}/status`, data),
 
+  setContactOutcome: (id: string, data: { outcome: ContactOutcome; remark?: string }) =>
+    api.patch<Lead>(`/api/leads/${id}/contact-outcome`, data),
+
   claim: (id: string) =>
     api.post<Lead>(`/api/leads/${id}/claim`),
 
@@ -109,6 +113,10 @@ export const leadsApi = {
 
   listAgents: () =>
     api.get<{ agents: { _id: string; name: string; email: string; role: string }[] }>('/api/leads/agents'),
+
+  /** Sales Manager: the people whose leads show under "Team Leads". */
+  listTeamMembers: () =>
+    api.get<{ members: { _id: string; name: string; email: string; role: string; status: string }[] }>('/api/leads/team-members'),
 
   getCities: () =>
     api.get<{ data: string[] }>('/api/leads/cities'),
