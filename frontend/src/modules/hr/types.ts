@@ -31,6 +31,20 @@ export interface ShiftSnapshot {
   startTime?: string;
   endTime?: string;
   requiredHours?: number;
+  /** Grace minutes in force at check-in. Missing on older records. */
+  graceMinutes?: number;
+}
+
+/** Someone on the team attendance screen (no salary or personal data). */
+export interface TeamMember {
+  id: string;
+  fullName: string;
+  employeeCode: string;
+  department: string;
+  designation: string;
+  workEmail: string;
+  avatar: string | null;
+  status: string;
 }
 
 export interface Attendance {
@@ -182,6 +196,8 @@ export interface DayAttendanceDetail {
   totalBreakMinutes?: number;
   breaks?: BreakRecord[];
   shiftDetails?: ShiftSnapshot;
+  isLate?: boolean;
+  lateMinutes?: number;
   workType?: string;
   location?: string;
 }

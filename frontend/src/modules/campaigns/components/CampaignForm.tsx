@@ -2,7 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getCampaignLeadOptions, getCampaignManagers } from "../api";
-import { quotationsApi } from "@/modules/quotations/api";
+import { INDIAN_STATES, citiesOfState } from "@/shared/india-locations";
+import { SearchSelect } from "@/shared/ui/search-select";
+
+const locationInputClass =
+  "w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-gray-900 placeholder:text-gray-500 outline-none transition hover:border-[#8B2424] focus:border-[#8B2424] focus:ring-2 focus:ring-[#F9DADA]";
 
 import type {
   Campaign,
@@ -12,14 +16,15 @@ import type {
   ManagerOption,
 } from "../types";
 
+/* Sentinel value of the client dropdown for a manually typed client. */
+const MANUAL_CLIENT = "__manual__";
+
 interface CampaignFormData {
   leadId: string;
+  clientName: string;
   name: string;
   state: string;
   city: string;
-  quotationName: string;
-  quotationNo: string;
-  quotationId: string;
   piNo: string;
   startDate: string;
   endDate: string;
@@ -37,17 +42,6 @@ interface Props {
   ) => Promise<void>;
 }
 
-function getQuotationDisplayName(q: any): string {
-  const client = q.clientName?.trim();
-  const leadObj = typeof q.leadId === "object" ? q.leadId : null;
-  const leadName = leadObj?.companyName || leadObj?.name || "";
-  const desc = q.sites?.[0]?.description?.trim();
-  if (client) return client;
-  if (desc) return desc;
-  if (leadName) return `${leadName} Quotation`;
-  return `Quotation ${q.quoteNumber || ""}`;
-}
-
 function toFormData(
   campaign?: Campaign | null,
   defaultLeadId?: string,
@@ -55,12 +49,10 @@ function toFormData(
   if (!campaign) {
     return {
       leadId: defaultLeadId || "",
+      clientName: "",
       name: "",
       state: "",
       city: "",
-      quotationName: "",
-      quotationNo: "",
-      quotationId: "",
       piNo: "",
       startDate: "",
       endDate: "",
@@ -71,32 +63,21 @@ function toFormData(
   }
 
   return {
-    leadId:
-      typeof campaign.leadId === "string"
+    leadId: !campaign.leadId
+      ? campaign.clientName
+        ? MANUAL_CLIENT
+        : ""
+      : typeof campaign.leadId === "string"
         ? campaign.leadId
-        : campaign.leadId?._id ?? "",
+        : campaign.leadId._id ?? "",
+
+    clientName: campaign.leadId ? "" : campaign.clientName || "",
 
     name: campaign.name,
 
     state: campaign.state || "",
 
     city: campaign.city,
-
-    quotationName: campaign.quotationName || "",
-
-    quotationNo:
-      campaign.quotationNo ||
-      (typeof campaign.quotationId === "object"
-        ? campaign.quotationId?.quoteNumber
-        : "") ||
-      "",
-
-    quotationId:
-      !campaign.quotationId
-        ? ""
-        : typeof campaign.quotationId === "string"
-          ? campaign.quotationId
-          : campaign.quotationId._id,
 
     piNo: campaign.piNo || "",
 
@@ -138,17 +119,7 @@ export default function CampaignForm({
   const [error, setError] = useState("");
   const [leads, setLeads] = useState<LeadOption[]>([]);
   const [managers, setManagers] = useState<ManagerOption[]>([]);
-  const [quotations, setQuotations] = useState<Array<{
-    _id?: string;
-    id?: string;
-    quoteNumber: string;
-    clientName?: string;
-    leadId?: any;
-    total?: number;
-    sites?: any[];
-  }>>([]);
-  const [loadingQuotations, setLoadingQuotations] = useState(false);
-  const [selectedSites, setSelectedSites] = useState<string[]>(() => {
+  const [selectedSites] = useState<string[]>(() => {
     if (!campaign?.siteIds) return [];
     return campaign.siteIds.map((s) => (typeof s === "string" ? s : s._id));
   });
@@ -170,29 +141,6 @@ export default function CampaignForm({
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    setLoadingQuotations(true);
-
-    quotationsApi
-      .list({ limit: 100 })
-      .then((res) => {
-        if (active && res.quotations) {
-          setQuotations(res.quotations);
-        }
-      })
-      .catch(() => {
-        if (active) setQuotations([]);
-      })
-      .finally(() => {
-        if (active) setLoadingQuotations(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
   function updateField(
     field: keyof CampaignFormData,
     value: string,
@@ -205,53 +153,31 @@ export default function CampaignForm({
 
   function handleLeadChange(leadId: string) {
     updateField("leadId", leadId);
+    if (leadId !== MANUAL_CLIENT) updateField("clientName", "");
     const lead = leads.find((l) => l._id === leadId);
     if (lead?.city && !form.city.trim()) {
       updateField("city", lead.city);
     }
   }
 
-  function handleSelectQuotation(q: any) {
-    const dispName = getQuotationDisplayName(q);
-    updateField("quotationName", dispName);
-    updateField("quotationNo", q.quoteNumber);
-    updateField("quotationId", q._id || q.id || "");
-    if (q.sites && Array.isArray(q.sites) && q.sites.length > 0) {
-      const siteIdsFromQ = q.sites
-        .map((s: any) => (typeof s.siteId === "object" ? s.siteId?._id : s.siteId))
-        .filter(Boolean);
-      if (siteIdsFromQ.length > 0) {
-        setSelectedSites(siteIdsFromQ);
-      }
+  const isManualClient = form.leadId === MANUAL_CLIENT;
+
+  const cityOptions = useMemo(() => citiesOfState(form.state), [form.state]);
+
+  function handleStateChange(next: string) {
+    const prevState = form.state;
+    updateField("state", next);
+    // A city picked for another state no longer fits.
+    if (
+      form.city &&
+      next !== prevState &&
+      !citiesOfState(next).some(
+        (c) => c.toLowerCase() === form.city.toLowerCase(),
+      )
+    ) {
+      updateField("city", "");
     }
   }
-
-  function handleQuotationNameChange(name: string) {
-    updateField("quotationName", name);
-
-    if (!name.trim()) return;
-    const term = name.trim().toLowerCase();
-
-    const matching = quotations.filter((q) => {
-      const dispName = getQuotationDisplayName(q).toLowerCase();
-      const client = (q.clientName || "").toLowerCase();
-      const qNum = (q.quoteNumber || "").toLowerCase();
-      const leadObj = typeof q.leadId === "object" ? q.leadId : null;
-      const leadName = (leadObj?.companyName || "").toLowerCase();
-      return (
-        dispName.includes(term) ||
-        client.includes(term) ||
-        qNum.includes(term) ||
-        leadName.includes(term)
-      );
-    });
-
-    if (matching.length === 1) {
-      // Exactly one matching quotation -> automatically fill quotation no!
-      handleSelectQuotation(matching[0]);
-    }
-  }
-
 
 
   async function handleSubmit(
@@ -264,6 +190,7 @@ export default function CampaignForm({
     if (
       !form.name.trim() ||
       !form.leadId.trim() ||
+      (isManualClient && !form.clientName.trim()) ||
       !form.city.trim() ||
       !form.startDate ||
       !form.endDate ||
@@ -286,10 +213,7 @@ export default function CampaignForm({
     }
 
     const invalidField = [
-      ["Client / Lead", form.leadId],
-      ...(form.quotationId.trim() && isObjectId(form.quotationId.trim())
-        ? [["Quotation ID", form.quotationId.trim()]]
-        : []),
+      ...(isManualClient ? [] : [["Client / Lead", form.leadId]]),
       ...(form.assignedManager.trim()
         ? [["Assigned Manager", form.assignedManager.trim()]]
         : []),
@@ -305,14 +229,11 @@ export default function CampaignForm({
     try {
       await onSuccess({
         name: form.name.trim(),
-        leadId: form.leadId.trim(),
+        ...(isManualClient
+          ? { leadId: null, clientName: form.clientName.trim() }
+          : { leadId: form.leadId.trim() }),
         state: form.state.trim() || undefined,
         city: form.city.trim(),
-        quotationName: form.quotationName.trim() || undefined,
-        quotationNo: form.quotationNo.trim() || undefined,
-        ...(form.quotationId.trim() && isObjectId(form.quotationId.trim())
-          ? { quotationId: form.quotationId.trim() }
-          : {}),
         piNo: form.piNo.trim() || undefined,
         startDate: form.startDate,
         endDate: form.endDate,
@@ -397,6 +318,19 @@ export default function CampaignForm({
                 onChange={handleLeadChange}
               />
 
+              {/* 1b. Manual client name (only when "Manual" is selected) */}
+              {isManualClient && (
+                <Input
+                  label="Client Name"
+                  value={form.clientName}
+                  required
+                  placeholder="Type client name"
+                  onChange={(value) =>
+                    updateField("clientName", value)
+                  }
+                />
+              )}
+
               {/* 2. Campaign Name */}
               <Input
                 label="Campaign Name"
@@ -408,55 +342,54 @@ export default function CampaignForm({
                 }
               />
 
-              {/* 3. State */}
-              <Input
-                label="State"
-                value={form.state}
-                placeholder="Enter state"
-                onChange={(value) =>
-                  updateField("state", value)
-                }
-              />
+              {/* 3. State — searchable list of all states / UTs */}
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-900">
+                  State
+                </label>
+                <SearchSelect
+                  value={form.state}
+                  options={INDIAN_STATES}
+                  placeholder="Search state"
+                  className={locationInputClass}
+                  onChange={handleStateChange}
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  Type to search, then pick from the list
+                </p>
+              </div>
 
-              {/* 4. City */}
-              <Input
-                label="City"
-                value={form.city}
-                required
-                placeholder="Enter city"
-                onChange={(value) =>
-                  updateField("city", value)
-                }
-              />
-
-              {/* 5. Quotation Name */}
-              <QuotationNameSelector
-                value={form.quotationName}
-                quotations={quotations}
-                loading={loadingQuotations}
-                onChange={handleQuotationNameChange}
-                onSelectQuotation={handleSelectQuotation}
-              />
-
-              {/* 6. Quotation No */}
-              <QuotationNoInput
-                value={form.quotationNo}
-                quotations={quotations}
-                onChange={(value) => {
-                  updateField("quotationNo", value);
-                  const matched = quotations.find(
-                    (q) => (q.quoteNumber || "").toLowerCase() === value.trim().toLowerCase(),
-                  );
-                  if (matched) {
-                    handleSelectQuotation(matched);
-                  } else {
-                    updateField("quotationId", "");
+              {/* 4. City — cities of the chosen state, or type your own */}
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-900">
+                  City
+                  <span className="ml-1 text-[#8B2424]">*</span>
+                </label>
+                <SearchSelect
+                  value={form.city}
+                  options={cityOptions}
+                  allowCustom
+                  placeholder={
+                    form.state
+                      ? `Search cities in ${form.state}`
+                      : "Type a city"
                   }
-                }}
-                onSelectQuotation={handleSelectQuotation}
-              />
+                  emptyText={
+                    form.state
+                      ? "Not listed — type the city name to use it"
+                      : "Choose a state first, or type a city"
+                  }
+                  className={locationInputClass}
+                  onChange={(value) => updateField("city", value)}
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  {form.state
+                    ? "Pick from the list, or type a city not in it"
+                    : "Choose a state first to see its cities"}
+                </p>
+              </div>
 
-              {/* 7. PI No */}
+              {/* 5. PI No */}
               <Input
                 label="PI No"
                 value={form.piNo}
@@ -960,342 +893,6 @@ function Input({
 }
 
 /* =========================
-   Quotation Name Selector Dropdown (with Search & Filter)
-========================= */
-
-function QuotationNameSelector({
-  value,
-  quotations,
-  loading,
-  onChange,
-  onSelectQuotation,
-}: {
-  value: string;
-  quotations: any[];
-  loading?: boolean;
-  onChange: (value: string) => void;
-  onSelectQuotation: (quotation: any) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleOutsideClick = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, []);
-
-  const filtered = quotations.filter((q) => {
-    if (!search.trim()) return true;
-    const term = search.toLowerCase().trim();
-    const dispName = getQuotationDisplayName(q).toLowerCase();
-    const client = (q.clientName || "").toLowerCase();
-    const qNum = (q.quoteNumber || "").toLowerCase();
-    const leadObj = typeof q.leadId === "object" ? q.leadId : null;
-    const leadName = (leadObj?.companyName || "").toLowerCase();
-    return (
-      dispName.includes(term) ||
-      client.includes(term) ||
-      qNum.includes(term) ||
-      leadName.includes(term)
-    );
-  });
-
-  return (
-    <div ref={dropdownRef} className="relative">
-      <div className="mb-1.5 flex items-center justify-between">
-        <label className="block text-sm font-medium text-gray-900">
-          Quotation Name
-        </label>
-        {quotations.length > 0 && (
-          <span className="text-xs text-gray-500">
-            {quotations.length} available
-          </span>
-        )}
-      </div>
-
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-left text-gray-900 outline-none transition hover:border-[#8B2424] focus:border-[#8B2424] focus:ring-2 focus:ring-[#F9DADA]"
-      >
-        <div className="truncate">
-          {value ? (
-            <span className="font-medium text-gray-900">{value}</span>
-          ) : (
-            <span className="text-gray-400">Select or search quotation name</span>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5 text-gray-400">
-          {value && (
-            <span
-              role="button"
-              tabIndex={0}
-              onClick={(e) => {
-                e.stopPropagation();
-                onChange("");
-              }}
-              className="hover:text-red-600 text-sm p-0.5 cursor-pointer font-bold leading-none"
-              title="Clear quotation name"
-            >
-              ×
-            </span>
-          )}
-          <span>▾</span>
-        </div>
-      </button>
-
-      {open && (
-        <div className="absolute left-0 right-0 z-50 mt-1 max-h-60 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl">
-          <div className="border-b border-gray-100 p-2">
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search quotation by name, quote #, client..."
-              className="w-full rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-900 placeholder:text-gray-400 outline-none focus:border-[#8B2424]"
-              autoFocus
-            />
-          </div>
-
-          <div className="max-h-48 overflow-y-auto divide-y divide-gray-50">
-            {search.trim() && (
-              <div className="p-2 bg-gray-50 border-b border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChange(search.trim());
-                    setOpen(false);
-                    setSearch("");
-                  }}
-                  className="w-full rounded-md border border-dashed border-[#8B2424] bg-white px-2.5 py-1.5 text-left text-xs font-medium text-[#8B2424] hover:bg-[#FFF5F5] cursor-pointer"
-                >
-                  + Use custom name: &ldquo;{search.trim()}&rdquo;
-                </button>
-              </div>
-            )}
-
-            {filtered.map((q) => {
-              const dispName = getQuotationDisplayName(q);
-              const isSelected = value.trim().toLowerCase() === dispName.trim().toLowerCase();
-              const formattedVal = q.total
-                ? `₹${(q.total / 100).toLocaleString("en-IN")}`
-                : "";
-              const siteCount = q.sites?.length
-                ? `${q.sites.length} ${q.sites.length === 1 ? "site" : "sites"}`
-                : "";
-
-              return (
-                <button
-                  key={q._id || q.id || q.quoteNumber}
-                  type="button"
-                  onClick={() => {
-                    onSelectQuotation(q);
-                    setOpen(false);
-                    setSearch("");
-                  }}
-                  className={`block w-full cursor-pointer px-4 py-2.5 text-left transition ${
-                    isSelected
-                      ? "bg-[#FFF5F5] text-[#8B2424]"
-                      : "hover:bg-[#F9DADA] hover:text-[#8B2424] text-gray-900"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold">{dispName}</span>
-                    {formattedVal && (
-                      <span className="text-xs font-semibold text-emerald-700">
-                        {formattedVal}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-gray-500">
-                    Quote #{q.quoteNumber} {siteCount ? `• ${siteCount}` : ""}
-                  </div>
-                </button>
-              );
-            })}
-
-            {filtered.length === 0 && (
-              <div className="px-4 py-3 text-center text-xs text-gray-500">
-                {search.trim()
-                  ? `No matching quotations. Click "+ Use custom name" above.`
-                  : "No quotations available."}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* =========================
-   Quotation No Input & Suggestions
-========================= */
-
-function QuotationNoInput({
-  value,
-  quotations,
-  onChange,
-  onSelectQuotation,
-}: {
-  value: string;
-  quotations: Array<{
-    id?: string;
-    _id?: string;
-    quoteNumber: string;
-    total?: number;
-    sites?: any[];
-  }>;
-  onChange: (value: string) => void;
-  onSelectQuotation: (quotation: any) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleOutsideClick(event: MouseEvent) {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
-      ) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-    };
-  }, []);
-
-  const filtered = quotations.filter((q) => {
-    if (!value.trim()) return true;
-    return (q.quoteNumber || "")
-      .toLowerCase()
-      .includes(value.toLowerCase().trim());
-  });
-
-  return (
-    <div ref={containerRef} className="relative">
-      <div className="mb-1.5 flex items-center justify-between">
-        <label className="block text-sm font-medium text-gray-900">
-          Quotation No
-        </label>
-        {value && (
-          <span className="text-xs font-medium text-emerald-600">
-            Selected
-          </span>
-        )}
-      </div>
-
-      <div className="relative">
-        <input
-          type="text"
-          value={value}
-          placeholder="Enter or select quotation no"
-          onChange={(e) => {
-            onChange(e.target.value);
-            if (quotations.length > 0) {
-              setOpen(true);
-            }
-          }}
-          onFocus={() => {
-            if (quotations.length > 0) {
-              setOpen(true);
-            }
-          }}
-          className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 pr-14 text-gray-900 placeholder:text-gray-400 outline-none transition hover:border-[#8B2424] focus:border-[#8B2424] focus:ring-2 focus:ring-[#F9DADA]"
-        />
-
-        <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1 text-gray-400">
-          {value && (
-            <button
-              type="button"
-              onClick={() => onChange("")}
-              className="p-0.5 text-gray-400 hover:text-red-600 transition text-sm font-bold cursor-pointer leading-none"
-              title="Clear quotation no"
-            >
-              ×
-            </button>
-          )}
-
-          {quotations.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setOpen((prev) => !prev)}
-              className="p-1 text-gray-400 transition hover:text-[#8B2424] cursor-pointer"
-              title="Toggle quotation list"
-            >
-              ▾
-            </button>
-          )}
-        </div>
-      </div>
-
-      {open && quotations.length > 0 && (
-        <div className="absolute left-0 right-0 z-50 mt-1 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-xl">
-          <div className="border-b border-gray-100 bg-gray-50 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-            Available Quotations ({quotations.length})
-          </div>
-          {filtered.length === 0 ? (
-            <div className="px-4 py-3 text-xs text-gray-500">
-              No matching quotation found. You can keep typing custom number.
-            </div>
-          ) : (
-            filtered.map((q) => {
-              const qId = q._id || q.id || q.quoteNumber;
-              const formattedVal = q.total
-                ? `₹${(q.total / 100).toLocaleString("en-IN")}`
-                : "";
-              const siteCount = q.sites?.length
-                ? `${q.sites.length} ${q.sites.length === 1 ? "site" : "sites"}`
-                : "";
-              const isSelected = value === q.quoteNumber;
-
-              return (
-                <button
-                  key={qId}
-                  type="button"
-                  onClick={() => {
-                    onChange(q.quoteNumber);
-                    onSelectQuotation(q);
-                    setOpen(false);
-                  }}
-                  className={`flex w-full cursor-pointer items-center justify-between px-4 py-2.5 text-left text-sm transition ${
-                    isSelected
-                      ? "bg-[#FFF5F5] text-[#8B2424]"
-                      : "hover:bg-[#F9DADA] hover:text-[#8B2424] text-gray-900"
-                  }`}
-                >
-                  <div>
-                    <span className="font-semibold">{q.quoteNumber}</span>
-                    {siteCount && (
-                      <span className="ml-2 text-xs text-gray-500">
-                        ({siteCount})
-                      </span>
-                    )}
-                  </div>
-                  {formattedVal && (
-                    <span className="text-xs font-semibold text-emerald-700">
-                      {formattedVal}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* =========================
    Lead Selector Dropdown
 ========================= */
 
@@ -1355,6 +952,8 @@ function LeadSelector({
                 <span className="ml-2 text-xs text-gray-500">({selectedLead.contactPerson})</span>
               )}
             </div>
+          ) : value === MANUAL_CLIENT ? (
+            <span className="font-medium text-gray-900">Manual</span>
           ) : value ? (
             <span className="text-gray-700">ID: #{value.slice(-6)}</span>
           ) : (
@@ -1393,6 +992,23 @@ function LeadSelector({
           </div>
 
           <div className="max-h-48 overflow-y-auto divide-y divide-gray-50">
+            <button
+              type="button"
+              onClick={() => {
+                onChange(MANUAL_CLIENT);
+                setOpen(false);
+                setSearch("");
+              }}
+              className={`block w-full cursor-pointer px-4 py-2 text-left transition ${
+                value === MANUAL_CLIENT
+                  ? "bg-[#FFF5F5] text-[#8B2424]"
+                  : "hover:bg-[#F9DADA] hover:text-[#8B2424] text-gray-900"
+              }`}
+            >
+              <div className="text-sm font-medium">Manual</div>
+              <div className="text-xs text-gray-500">Type a client name (not linked to a lead)</div>
+            </button>
+
             {filteredLeads.map((l) => {
               const isSelected = l._id === value;
               return (

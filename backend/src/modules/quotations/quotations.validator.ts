@@ -3,8 +3,13 @@ import { z } from 'zod';
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid id');
 
 export const quotationLineSchema = z.object({
-  siteId: objectId,
-  description: z.string().trim().optional(),
+  // Optional: a site typed in by hand has no id, only its name in `description`.
+  siteId: z.preprocess(
+    (val) => (val === '' || val === null ? undefined : val),
+    objectId.optional(),
+  ),
+  description: z.string().trim().max(300).optional(),
+  size: z.string().trim().max(60).optional(),
   ratePerDay: z.coerce.number().min(0, 'Rate per day is required'), // rupees from client; server converts to paise
   days: z.coerce.number().min(1, 'Days must be at least 1').optional().default(30),
   startDate: z.preprocess(
@@ -17,6 +22,9 @@ export const quotationLineSchema = z.object({
   ),
   discountPercent: z.coerce.number().min(0).max(100).optional().default(0),
   taxPercent: z.coerce.number().min(0).max(100).optional().default(18),
+}).refine((line) => Boolean(line.siteId || line.description), {
+  message: 'Choose a media site or type its name',
+  path: ['siteId'],
 });
 
 export const createQuotationSchema = z.object({
@@ -59,6 +67,8 @@ export const listQuotationsSchema = z.object({
   leadId: objectId.optional(),
   createdBy: objectId.optional(),
   agentId: objectId.optional(),
+  /** Sales Manager: quotations created by their team (direct reports). */
+  team: z.coerce.boolean().optional(),
 });
 
 export const sendQuotationSchema = z.object({

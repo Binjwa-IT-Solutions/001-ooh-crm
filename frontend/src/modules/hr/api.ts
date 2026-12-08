@@ -1,6 +1,7 @@
 import { api } from '@/shared/api/client';
 import {
   Attendance,
+  type TeamMember,
   BreakRecord,
   LeaveType,
   EmployeeLeaveSummary,
@@ -57,6 +58,9 @@ export const attendanceApi = {
   /** HR / admin: change a check-out time, today or up to 2 days back (hours, overtime, half-day recalculated). */
   hrEditCheckOutTime: (employeeId: string, data: { date?: string; time: string; reason?: string }) =>
     api.patch<Attendance>(`/api/attendance/employees/${employeeId}/check-out-time`, data),
+  /** People on the team attendance screen (department managers: their department only). */
+  getTeamMembers: () =>
+    api.get<TeamMember[]>('/api/attendance/team/members'),
   getTeamAttendance: async (params?: Record<string, string | number | boolean>) => {
     const qs = params ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : '';
     const res = await api.get<Attendance[]>(`/api/attendance/team${qs ? `?${qs}` : ''}`, { skipAuth: false });

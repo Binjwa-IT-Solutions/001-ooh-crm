@@ -230,7 +230,7 @@ export const getProofImage = async (
     }
 
     const proof = await Proof.findById(proofId);
-    if (!proof) {
+    if (!proof || proof.deletedAt) {
       return res.status(404).send("Proof not found");
     }
 
@@ -343,6 +343,44 @@ export const syncCampaignPow = async (
     return res.status(400).json({
       message: error?.message || "Failed to sync campaign POW",
     });
+  }
+};
+
+// Delete (soft) a proof photo
+export const deleteProof = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const userId =
+      req.ctx?.user?.id || (req as any).user?._id || (req as any).user?.id;
+    const result = await proofService.deleteProof(
+      String(req.params.id),
+      userId ? String(userId) : undefined
+    );
+    return res.status(200).json({ success: true, data: result });
+  } catch (error: any) {
+    const message = error?.message || "Failed to delete proof";
+    return res.status(message.includes("not found") ? 404 : 400).json({ message });
+  }
+};
+
+// Delete (soft) a Campaign POW record
+export const deleteCampaignPow = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const userId =
+      req.ctx?.user?.id || (req as any).user?._id || (req as any).user?.id;
+    const result = await proofService.deleteCampaignPow(
+      String(req.params.id),
+      userId ? String(userId) : undefined
+    );
+    return res.status(200).json({ success: true, data: result });
+  } catch (error: any) {
+    const message = error?.message || "Failed to delete Campaign POW";
+    return res.status(message.includes("not found") ? 404 : 400).json({ message });
   }
 };
 

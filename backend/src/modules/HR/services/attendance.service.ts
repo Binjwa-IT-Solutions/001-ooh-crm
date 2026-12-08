@@ -3,7 +3,7 @@ import ShiftConfig from '../models/shift-config.model.js';
 import type { RequestContext } from '../../../core/context.js';
 import { Types } from 'mongoose';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../../core/errors/index.js';
-import { ROLE_LABELS } from '../../../core/rbac/permissions.js';
+import { DEPARTMENT_MANAGER_ROLES, ROLE_LABELS, departmentForRole } from '../../../core/rbac/permissions.js';
 import { Employee } from '../../employees/employees.model.js';
 import { employeeService } from '../../employees/employees.service.js';
 
@@ -58,6 +58,8 @@ async function resolveShift(department: string | null | undefined, checkInAt: Da
       startTime,
       endTime: shiftConfig?.endTime || DEFAULT_SHIFT.endTime,
       requiredHours: REQUIRED_HOURS,
+      // Saved with the record so screens show lateness by the rule that applied that day
+      graceMinutes,
     },
   };
 }
@@ -281,7 +283,90 @@ export async function getMyAttendance(ctx: RequestContext, filters: Record<strin
     .populate('employeeId', 'fullName name');
 }
 
+// ---------------------------------------------------------------------------
+// Department managers (Sales / Operations / Marketing Manager) see the attendance
+// of their own department only — never another department's. Times, breaks and
+// statuses only: no salary, no deductions, no HR reports.
+// ---------------------------------------------------------------------------
+
+export function isDepartmentManager(ctx: RequestContext): boolean {
+  return DEPARTMENT_MANAGER_ROLES.includes(ctx.user.role);
+}
+
+/** Employees a department manager may see: everyone in their department, themselves included. */
+async function departmentTeam(ctx: RequestContext) {
+  const department = departmentForRole(ctx.user.role);
+  if (!department) return [];
+  return Employee.find({
+    deletedAt: null,
+    $or: [{ department }, { userId: ctx.user.id }],
+  })
+    .select('fullName employeeCode department designation workEmail avatar status userId')
+    .sort({ fullName: 1 })
+    .lean();
+}
+
+/**
+ * The people on the team attendance screen. Department managers get their department;
+ * everyone else with team access gets the whole active staff list.
+ */
+export async function getTeamMembers(ctx: RequestContext) {
+  const members = isDepartmentManager(ctx)
+    ? await departmentTeam(ctx)
+    : await Employee.find({ deletedAt: null })
+        .select('fullName employeeCode department designation workEmail avatar status userId')
+        .sort({ fullName: 1 })
+        .lean();
+  return members.map((m) => ({
+      id: String(m._id),
+      fullName: m.fullName,
+      employeeCode: m.employeeCode,
+      department: m.department ?? '',
+      designation: m.designation ?? '',
+      workEmail: m.workEmail,
+      avatar: (m as { avatar?: string }).avatar ?? null,
+      status: m.status,
+  }));
+}
+
+/** Date filter from ?date= or ?fromDate=&toDate= (local days). */
+function teamDateFilter(filters: Record<string, any>) {
+  if (filters.fromDate && filters.toDate) {
+    const start = new Date(String(filters.fromDate));
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(String(filters.toDate));
+    end.setHours(23, 59, 59, 999);
+    return { $gte: start, $lte: end };
+  }
+  if (filters.date && typeof filters.date === 'string') {
+    const day = new Date(filters.date);
+    day.setHours(0, 0, 0, 0);
+    const next = new Date(day);
+    next.setDate(day.getDate() + 1);
+    return { $gte: day, $lt: next };
+  }
+  return undefined;
+}
+
+async function getDepartmentAttendance(ctx: RequestContext, filters: Record<string, any>) {
+  const team = await departmentTeam(ctx);
+  let allowedIds = team.map((m) => m._id);
+  if (filters.employeeId) {
+    const target = String(filters.employeeId);
+    allowedIds = allowedIds.filter((id) => String(id) === target);
+    if (!allowedIds.length) return [];
+  }
+  const query: Record<string, any> = { deletedAt: null, employeeId: { $in: allowedIds } };
+  const date = teamDateFilter(filters);
+  if (date) query.date = date;
+  return Attendance.find(query)
+    .sort({ date: -1 })
+    .populate('employeeId', 'fullName name department employeeCode workEmail email avatar');
+}
+
 export async function getTeamAttendance(ctx: RequestContext, filters: Record<string, any> = {}) {
+  if (isDepartmentManager(ctx)) return getDepartmentAttendance(ctx, filters);
+
   const queryFilters: Record<string, any> = { ...filters };
   if (queryFilters.fromDate && queryFilters.toDate) {
     const start = new Date(queryFilters.fromDate);

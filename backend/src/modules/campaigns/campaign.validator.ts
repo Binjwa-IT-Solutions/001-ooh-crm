@@ -5,14 +5,16 @@ const objectId = z
   .string()
   .regex(/^[0-9a-fA-F]{24}$/, "Invalid ObjectId");
 
-export const createCampaignSchema = z.object({
+const campaignBaseSchema = z.object({
   name: z
     .string()
     .trim()
     .min(1, "Campaign name is required")
     .max(200),
 
-  leadId: objectId,
+  // Either an existing lead, or a manually typed client name (null leadId clears the link).
+  leadId: objectId.nullable().optional(),
+  clientName: z.string().trim().max(200).optional(),
 
   quotationId: objectId.optional(),
   quotationNo: z.string().trim().optional(),
@@ -45,6 +47,11 @@ export const createCampaignSchema = z.object({
 
   assignedManager: objectId.optional(),
 });
+
+export const createCampaignSchema = campaignBaseSchema.refine(
+  (data) => Boolean(data.leadId) || Boolean(data.clientName?.trim()),
+  { message: "Client is required", path: ["leadId"] },
+);
 
 export const updateCampaignStatusSchema = z.object({
   status: z.nativeEnum(CampaignStatus),
@@ -100,4 +107,4 @@ export const campaignListQuerySchema = z.object({
     .default(20),
 });
 
-export const updateCampaignSchema = createCampaignSchema.partial();
+export const updateCampaignSchema = campaignBaseSchema.partial();

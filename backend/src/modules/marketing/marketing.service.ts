@@ -16,6 +16,16 @@ import {
 } from './marketing.model.js';
 import { Lead, type LeadSource } from '../leads/leads.model.js';
 import { Invoice } from '../finance/models/invoice.model.js';
+import { ForbiddenError } from '../../core/errors/index.js';
+import { marketingVisibleUserIds } from './marketing.access.js';
+
+/** Throws unless this user may see / change work assigned to `assigneeId`. */
+async function assertCanActOn(assigneeId: unknown, ctx: RequestContext): Promise<void> {
+  const visible = await marketingVisibleUserIds(ctx);
+  if (visible && !visible.includes(String(assigneeId))) {
+    throw new ForbiddenError('This task belongs to someone outside your team');
+  }
+}
 
 export class MarketingService {
   // ─── 1. DAILY LOGS ────────────────────────────────────────────────────────
@@ -60,14 +70,15 @@ export class MarketingService {
   ): Promise<any[]> {
     const query: Record<string, any> = { deletedAt: null };
 
-    // Team members can only see their own logs.
-    // In "My Daily Logs", managers/admins also see their own logs by default unless another userId is specified.
-    const isManagerOrAdmin = ['admin', 'manager'].includes(ctx.user.role.toLowerCase());
-    if (!isManagerOrAdmin) {
-      query.userId = new Types.ObjectId(ctx.user.id);
-    } else if (filters.userId && filters.userId !== 'all') {
+    // Executives see only their own logs. Admin / General Manager see anyone's; a
+    // Marketing Manager sees their own + their direct reports'. With no userId
+    // filter everyone starts on their own logs.
+    const visible = await marketingVisibleUserIds(ctx);
+    if (filters.userId === 'all') {
+      if (visible) query.userId = { $in: visible.map((id) => new Types.ObjectId(id)) };
+    } else if (filters.userId && Types.ObjectId.isValid(filters.userId) && (!visible || visible.includes(filters.userId))) {
       query.userId = new Types.ObjectId(filters.userId);
-    } else if (!filters.userId) {
+    } else {
       query.userId = new Types.ObjectId(ctx.user.id);
     }
 
@@ -88,14 +99,17 @@ export class MarketingService {
       .lean();
   }
 
-  static async getManagerDailySummary(dateStr: string): Promise<any> {
+  static async getManagerDailySummary(dateStr: string, ctx: RequestContext): Promise<any> {
     const d = dateStr ? new Date(dateStr) : new Date();
     const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0);
     const endOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59);
 
+    // A Marketing Manager's summary covers their own team only.
+    const visible = await marketingVisibleUserIds(ctx);
     const logs = await MarketingDailyLog.find({
       date: { $gte: startOfDay, $lte: endOfDay },
       deletedAt: null,
+      ...(visible ? { userId: { $in: visible.map((id) => new Types.ObjectId(id)) } } : {}),
     })
       .populate('userId', 'name email role')
       .lean();
@@ -134,6 +148,10 @@ export class MarketingService {
     },
     ctx: RequestContext
   ): Promise<IMarketingTask> {
+    // Executives create tasks for themselves; a Marketing Manager for their team.
+    if (input.assignedTo && Types.ObjectId.isValid(input.assignedTo)) {
+      await assertCanActOn(input.assignedTo, ctx);
+    }
     const task = await MarketingTask.create({
       title: input.title,
       description: input.description,
@@ -164,14 +182,15 @@ export class MarketingService {
     if (filters.status) query.status = filters.status;
     if (filters.isContent !== undefined) query.isContent = filters.isContent;
 
-    // Normal marketing employees can ONLY see tasks assigned to them!
-    const isManagerOrAdmin = ['admin', 'superadmin', 'managing_director', 'manager'].includes(
-      ctx.user.role.toLowerCase()
-    );
-    if (!isManagerOrAdmin) {
-      query.assignedTo = new Types.ObjectId(ctx.user.id);
-    } else if (filters.assignedTo) {
+    // Executives see only tasks assigned to them; a Marketing Manager sees their
+    // team's; admin / General Manager see all.
+    const visible = await marketingVisibleUserIds(ctx);
+    if (filters.assignedTo && Types.ObjectId.isValid(filters.assignedTo) && (!visible || visible.includes(filters.assignedTo))) {
       query.assignedTo = new Types.ObjectId(filters.assignedTo);
+    } else if (visible) {
+      query.assignedTo = visible.length === 1
+        ? new Types.ObjectId(visible[0])
+        : { $in: visible.map((id) => new Types.ObjectId(id)) };
     }
 
     const tasks = await MarketingTask.find(query)
@@ -196,10 +215,12 @@ export class MarketingService {
   static async updateTaskStatus(
     taskId: string,
     newStatus: string,
-    _ctx: RequestContext
+    ctx: RequestContext
   ): Promise<IMarketingTask> {
+    if (!Types.ObjectId.isValid(taskId)) throw new NotFoundError('Task not found');
     const task = await MarketingTask.findOne({ _id: new Types.ObjectId(taskId), deletedAt: null });
     if (!task) throw new NotFoundError('Task not found');
+    await assertCanActOn(task.assignedTo, ctx);
 
     // WIP Limit Rule: Max 3 tasks can be 'In Progress' for any assignee
     if (newStatus === 'In Progress' && task.status !== 'In Progress') {
@@ -226,9 +247,11 @@ export class MarketingService {
     return task;
   }
 
-  static async updateTask(taskId: string, input: any): Promise<IMarketingTask> {
+  static async updateTask(taskId: string, input: any, ctx: RequestContext): Promise<IMarketingTask> {
+    if (!Types.ObjectId.isValid(taskId)) throw new NotFoundError('Task not found');
     const task = await MarketingTask.findOne({ _id: new Types.ObjectId(taskId), deletedAt: null });
     if (!task) throw new NotFoundError('Task not found');
+    await assertCanActOn(task.assignedTo, ctx);
 
     if (input.title) task.title = input.title;
     if (input.description !== undefined) task.description = input.description;
@@ -244,14 +267,18 @@ export class MarketingService {
     return task;
   }
 
-  static async getTeamMembers(): Promise<any[]> {
-    // Strictly exclude non-marketing roles: Sales Agent, Operations, Finance, and HR
+  static async getTeamMembers(ctx: RequestContext): Promise<any[]> {
+    // People tasks can be assigned to: the Marketing roles, plus admin / General
+    // Manager and legacy "employee" marketing staff. Never Sales, Ops, Finance or HR.
     const excludedRoles = ['sales_agent', 'sales_manager', 'ops', 'ops_manager', 'finance', 'hr'];
+    // A Marketing Manager assigns within their own team; an executive only to self.
+    const visible = await marketingVisibleUserIds(ctx);
 
     return await AuthUser.find({
       deletedAt: null,
       status: 'Active',
       role: { $nin: excludedRoles as any },
+      ...(visible ? { _id: { $in: visible.map((id) => new Types.ObjectId(id)) } } : {}),
     })
       .select('name email role designation')
       .sort({ name: 1 })
@@ -279,8 +306,11 @@ export class MarketingService {
     return budget;
   }
 
+  /** This month's budget, with who set it. Null when none has been set. */
   static async getBudget(month: string): Promise<IMarketingBudget | null> {
-    return await MarketingBudget.findOne({ month, deletedAt: null }).lean();
+    return await MarketingBudget.findOne({ month, deletedAt: null })
+      .populate('approvedBy', 'name role')
+      .lean();
   }
 
   static async recordSpend(input: {
@@ -632,11 +662,14 @@ export class MarketingService {
       ...mappedCrmLeads,
     ];
 
-    const plannedBudget = budgetDoc?.plannedAmount || 150000; // Default ₹1.5L if not set
+    // No made-up default: a month without a budget is shown as "not set".
+    const isBudgetSet = Boolean(budgetDoc);
+    const plannedBudget = budgetDoc?.plannedAmount ?? 0;
     const totalSpend = spends.reduce((sum, s) => sum + s.amount, 0);
 
-    const budgetUtilizationPct = plannedBudget > 0 ? Math.round((totalSpend / plannedBudget) * 100) : 0;
-    const isBudgetAlert = budgetUtilizationPct >= 90;
+    const budgetUtilizationPct =
+      isBudgetSet && plannedBudget > 0 ? Math.round((totalSpend / plannedBudget) * 100) : null;
+    const isBudgetAlert = budgetUtilizationPct !== null && budgetUtilizationPct >= 90;
 
     const totalLeads = leads.length;
     const wonLeads = leads.filter((l) => l.stage === 'Won');
@@ -722,9 +755,10 @@ export class MarketingService {
     return {
       month: targetMonth,
       budget: {
-        planned: plannedBudget,
+        isSet: isBudgetSet,
+        planned: isBudgetSet ? plannedBudget : null,
         spent: totalSpend,
-        remaining: Math.max(0, plannedBudget - totalSpend),
+        remaining: isBudgetSet ? plannedBudget - totalSpend : null,
         utilizationPct: budgetUtilizationPct,
         isAlert: isBudgetAlert,
       },

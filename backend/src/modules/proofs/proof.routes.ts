@@ -110,4 +110,20 @@ router.post(
   proofController.syncCampaignPow,
 );
 
+// Delete a Campaign POW record (soft delete)
+router.delete(
+  "/campaign-pow/:id",
+  requireAuth,
+  requirePermission("proofs.approve"),
+  proofController.deleteCampaignPow,
+);
+
+// Delete a proof photo (soft delete)
+router.delete(
+  "/:id",
+  requireAuth,
+  requirePermission("proofs.approve"),
+  proofController.deleteProof,
+);
+
 export default router;

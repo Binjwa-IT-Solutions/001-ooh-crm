@@ -227,7 +227,7 @@ export default function CampaignTable({
 
           <tbody className="divide-y divide-gray-100 bg-white">
             {visibleCampaigns.map((campaign) => {
-              const leadInfo = getLeadDisplayName(campaign.leadId);
+              const leadInfo = getLeadDisplayName(campaign.leadId, campaign.clientName);
               const managerName = getManagerDisplayName(campaign.assignedManager);
               const durationCount = getDurationCount(campaign.startDate, campaign.endDate);
 
@@ -909,11 +909,14 @@ function formatValue(value: number) {
   }).format(value);
 }
 
-function getLeadDisplayName(lead: Campaign["leadId"]): {
+function getLeadDisplayName(
+  lead: Campaign["leadId"],
+  clientName?: string,
+): {
   primary: string;
   secondary?: string;
 } {
-  if (!lead) return { primary: "—" };
+  if (!lead) return { primary: clientName?.trim() || "—" };
   if (typeof lead === "string") return { primary: `#${lead.slice(-6)}` };
   const company = lead.companyName || lead.company;
   const person = lead.contactPerson || lead.name;

@@ -19,7 +19,6 @@ function toBody(node: ReactNode) {
 }
 
 /** Minutes after shift start that still count as on time (backend default shift grace). */
-const GRACE_MINUTES = 15;
 
 /** "10:00" → "10:15" */
 function addMinutesHHMM(hhmm: string, add: number) {
@@ -281,7 +280,9 @@ export function AttendanceNavButton() {
           : '';
         const startHHMM = lateNotice.shiftDetails?.startTime;
         const shiftStart = shiftClock(startHHMM);
-        const lateFrom = startHHMM ? shiftClock(addMinutesHHMM(startHHMM, GRACE_MINUTES)) : '';
+        // The grace HR set for this department, as saved with the check-in.
+        const grace = lateNotice.shiftDetails?.graceMinutes;
+        const lateFrom = startHHMM && grace != null ? shiftClock(addMinutesHHMM(startHHMM, grace)) : '';
         return toBody(
           <div
             className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
@@ -316,9 +317,15 @@ export function AttendanceNavButton() {
                   You checked in at <span className="font-semibold text-slate-900">{inAt}</span>
                   {shiftStart ? (
                     <>
-                      {' '}— your shift starts at <span className="font-semibold text-slate-900">{shiftStart}</span>, and
-                      late time is counted from <span className="font-semibold text-slate-900">{lateFrom}</span> (after the{' '}
-                      {GRACE_MINUTES}-minute grace period).
+                      {' '}— your shift starts at <span className="font-semibold text-slate-900">{shiftStart}</span>
+                      {lateFrom ? (
+                        <>
+                          , and late time is counted from <span className="font-semibold text-slate-900">{lateFrom}</span>{' '}
+                          (after the {grace}-minute grace period).
+                        </>
+                      ) : (
+                        '.'
+                      )}
                     </>
                   ) : (
                     '.'

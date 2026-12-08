@@ -3,6 +3,7 @@ import { Request, Response } from "express";
 import {
   campaignListQuerySchema,
   createCampaignSchema,
+  updateCampaignSchema,
   updateCampaignStatusSchema,
 } from "./campaign.validator.js";
 
@@ -235,7 +236,7 @@ export async function updateCampaignController(
   res: Response,
 ) {
   try {
-    const input = createCampaignSchema.partial().parse(req.body);
+    const input = updateCampaignSchema.parse(req.body);
 
     const campaign = await updateCampaign(
       req.params.id as string,

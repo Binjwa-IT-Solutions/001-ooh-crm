@@ -54,6 +54,14 @@ export async function getTeam(req: Request, res: Response, next: NextFunction) {
     next(err);
   }
 }
+export async function getTeamMembers(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await service.getTeamMembers(req.ctx!));
+  } catch (err) {
+    next(err);
+  }
+}
+
 function hrAction(
   action: (employeeId: string, input: ReturnType<typeof hrPunchSchema.parse>, ctx: NonNullable<Request['ctx']>) => Promise<unknown>,
 ) {

@@ -11,10 +11,9 @@ import { Alert, Button, Card, Field, SelectField, TextAreaField, DatePicker } fr
 
 import { employeesApi } from '../api';
 import { useManagerOptions } from '../hooks/use-employees';
-import { USER_ASSIGNABLE_ROLES, ROLE_LABELS } from '@/modules/users/types';
+import { USER_ASSIGNABLE_ROLES, ROLE_LABELS, departmentForRole } from '@/modules/users/types';
 
 import {
-  DEPARTMENTS,
   EMPLOYEE_STATUSES,
   EMPLOYMENT_TYPES,
   MIN_PROBATION_MONTHS,
@@ -145,6 +144,23 @@ export interface EmployeeFormProps {
   submitLabel?: string;
 }
 
+const MAX_DOC_BYTES = 10 * 1024 * 1024;
+const ALLOWED_DOC_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/jpg'];
+
+/** Why this file can't be uploaded, or null when it's fine. */
+function docFileProblem(file: File): string | null {
+  if (file.size > MAX_DOC_BYTES) return `"${file.name}" is over the 10 MB limit.`;
+  if (!ALLOWED_DOC_TYPES.includes(file.type)) return `"${file.name}" is not a PDF or image (JPG, PNG, WEBP).`;
+  return null;
+}
+
+/** A document picked on the create form, uploaded right after the employee is saved. */
+interface PendingDocument {
+  key: string;
+  title: string;
+  file: File;
+}
+
 function formatFileSize(bytes?: number): string {
   if (!bytes) return '—';
   if (bytes < 1024) return `${bytes} B`;
@@ -187,6 +203,21 @@ export function EmployeeForm({
     }
   }, [employee]);
 
+  // The CRM role this person will have — and with it their department
+  // (Sales Executive → Sales, Marketing Manager → Marketing, ...). It is never picked
+  // by hand: without a login, or with the plain Employee role, there is none.
+  const effectiveRole = existingLogin
+    ? values.loginRole
+    : canCreateLogin && values.createLogin
+      ? values.loginRole
+      : null;
+  const roleDepartment = departmentForRole(effectiveRole);
+  useEffect(() => {
+    if (roleDepartment && values.department !== roleDepartment) {
+      setValues((current) => ({ ...current, department: roleDepartment }));
+    }
+  }, [roleDepartment, values.department]);
+
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -201,6 +232,29 @@ export function EmployeeForm({
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Create form: documents queued now, uploaded once the employee exists.
+  const [pendingDocs, setPendingDocs] = useState<PendingDocument[]>([]);
+  const canQueueDocs = !isEdit && !isSelfCompletion && hasPermission('employees.manage');
+
+  function handleQueueDocument() {
+    if (!docFile) {
+      setDocError('Please select a file to add');
+      return;
+    }
+    const problem = docFileProblem(docFile);
+    if (problem) {
+      setDocError(problem);
+      return;
+    }
+    setDocError(null);
+    setPendingDocs((list) => [
+      ...list,
+      { key: `${Date.now()}-${docFile.name}`, title: docTitle.trim(), file: docFile },
+    ]);
+    setDocFile(null);
+    setDocTitle('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
 
   useEffect(() => {
     if (employee?.documents) {
@@ -216,21 +270,9 @@ export function EmployeeForm({
       return;
     }
 
-    const MAX_10MB = 10 * 1024 * 1024;
-    if (docFile.size > MAX_10MB) {
-      setDocError('File size exceeds the 10 MB limit. Please select a smaller file.');
-      return;
-    }
-
-    const allowedTypes = [
-      'application/pdf',
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-      'image/jpg',
-    ];
-    if (!allowedTypes.includes(docFile.type)) {
-      setDocError('Only PDF and image files (JPG, PNG, WEBP) are allowed.');
+    const problem = docFileProblem(docFile);
+    if (problem) {
+      setDocError(problem);
       return;
     }
 
@@ -325,6 +367,22 @@ export function EmployeeForm({
         saved = await employeesApi.update(employee.id, toSend, roleChanged);
       } else {
         saved = await employeesApi.create(toSend);
+
+        // Now that the employee exists, upload the documents picked on this form.
+        const failed: string[] = [];
+        for (const doc of pendingDocs) {
+          try {
+            await employeesApi.uploadDocument(saved.id, doc.file, doc.title || undefined);
+          } catch (err) {
+            failed.push(`${doc.title || doc.file.name}: ${toErrorMessage(err)}`);
+          }
+        }
+        if (failed.length > 0) {
+          window.alert(
+            `${saved.fullName} was created, but ${failed.length} document(s) could not be uploaded:\n\n` +
+              `${failed.join('\n')}\n\nYou can upload them again from their profile.`,
+          );
+        }
       }
 
       if (onSuccess) {
@@ -414,18 +472,118 @@ export function EmployeeForm({
         />
       </Section>
 
+      {existingLogin && (
+        <Section
+          title="Login access"
+          description="Their CRM login uses the name and work email above. Status Active / On Notice keeps login on; Inactive / Resigned switches it off and signs them out."
+        >
+          {canChangeRole ? (
+            <SelectField
+              label="CRM role"
+              options={roleOptions.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+              value={values.loginRole}
+              error={fieldErrors.loginRole}
+              hint={
+                values.loginRole !== existingLogin.role
+                  ? 'Changing the role signs them out so the new permissions apply.'
+                  : undefined
+              }
+              onChange={(e) => set('loginRole', e.target.value)}
+            />
+          ) : (
+            <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <span className="text-slate-500">CRM role</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {ROLE_LABELS[existingLogin.role as keyof typeof ROLE_LABELS] ?? existingLogin.role}
+              </span>
+              {isOwnLogin && <span className="text-slate-500">You cannot change your own role.</span>}
+            </div>
+          )}
+          <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+            <span className="text-slate-500">Login email</span>
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{values.workEmail}</span>
+          </div>
+        </Section>
+      )}
+
+      {canCreateLogin && (
+        <Section
+          title="Login access"
+          description="Creates their CRM login with the work email above. You can change the role later from this person's profile."
+        >
+          <div className="sm:col-span-2">
+            <label className="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={values.createLogin}
+                onChange={(e) => set('createLogin', e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#6E1D1D] cursor-pointer"
+              />
+              <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                Give this person a login to the CRM
+              </span>
+            </label>
+          </div>
+          {values.createLogin && (
+            <>
+              <SelectField
+                label="Role"
+                options={USER_ASSIGNABLE_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+                value={values.loginRole}
+                error={fieldErrors['login.role']}
+                onChange={(e) => set('loginRole', e.target.value)}
+                required
+              />
+              <div className="hidden sm:block" />
+              <Field
+                label="Password"
+                type="password"
+                autoComplete="new-password"
+                value={values.loginPassword}
+                error={fieldErrors['login.password']}
+                hint="At least 8 characters. Share it with them securely."
+                onChange={(e) => set('loginPassword', e.target.value)}
+                required
+              />
+              <Field
+                label="Confirm password"
+                type="password"
+                autoComplete="new-password"
+                value={values.loginConfirmPassword}
+                error={fieldErrors.loginConfirmPassword}
+                onChange={(e) => set('loginConfirmPassword', e.target.value)}
+                required
+              />
+            </>
+          )}
+        </Section>
+      )}
+
       <Section
         title="Employment"
         description="Reporting manager drives leave approval and task escalation."
       >
-        <SelectField
-          label="Department"
-          placeholder="Select a department"
-          options={DEPARTMENTS.map((d) => ({ value: d, label: d }))}
-          value={values.department}
-          error={fieldErrors.department}
-          onChange={(e) => set('department', e.target.value as EmployeeFormValues['department'])}
-        />
+        {/* Department is never picked by hand: it comes from the CRM role. */}
+        <div className="space-y-1.5">
+          <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">Department</span>
+          <div className="flex h-11 items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-800 dark:bg-slate-900">
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {roleDepartment || values.department || '—'}
+            </span>
+            {effectiveRole && (
+              <span className="text-xs text-slate-500">
+                from role: {ROLE_LABELS[effectiveRole as keyof typeof ROLE_LABELS] ?? effectiveRole}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {roleDepartment
+              ? 'The department follows the CRM role chosen above.'
+              : effectiveRole
+                ? 'The Employee role has no department — pick a department role above to set one.'
+                : 'Set automatically from the CRM role once a login is given.'}
+          </p>
+        </div>
         <Field
           label="Designation"
           placeholder="Account Executive"
@@ -532,93 +690,6 @@ export function EmployeeForm({
               </div>
             )}
           </div>
-        </Section>
-      )}
-
-      {existingLogin && (
-        <Section
-          title="Login access"
-          description="Their CRM login uses the name and work email above. Status Active / On Notice keeps login on; Inactive / Resigned switches it off and signs them out."
-        >
-          {canChangeRole ? (
-            <SelectField
-              label="CRM role"
-              options={roleOptions.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
-              value={values.loginRole}
-              error={fieldErrors.loginRole}
-              hint={
-                values.loginRole !== existingLogin.role
-                  ? 'Changing the role signs them out so the new permissions apply.'
-                  : undefined
-              }
-              onChange={(e) => set('loginRole', e.target.value)}
-            />
-          ) : (
-            <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
-              <span className="text-slate-500">CRM role</span>
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {ROLE_LABELS[existingLogin.role as keyof typeof ROLE_LABELS] ?? existingLogin.role}
-              </span>
-              {isOwnLogin && <span className="text-slate-500">You cannot change your own role.</span>}
-            </div>
-          )}
-          <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
-            <span className="text-slate-500">Login email</span>
-            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{values.workEmail}</span>
-          </div>
-        </Section>
-      )}
-
-      {canCreateLogin && (
-        <Section
-          title="Login access"
-          description="Creates their CRM login with the work email above. You can change the role later from this person's profile."
-        >
-          <div className="sm:col-span-2">
-            <label className="flex items-start gap-3 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={values.createLogin}
-                onChange={(e) => set('createLogin', e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#6E1D1D] cursor-pointer"
-              />
-              <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                Give this person a login to the CRM
-              </span>
-            </label>
-          </div>
-          {values.createLogin && (
-            <>
-              <SelectField
-                label="Role"
-                options={USER_ASSIGNABLE_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
-                value={values.loginRole}
-                error={fieldErrors['login.role']}
-                onChange={(e) => set('loginRole', e.target.value)}
-                required
-              />
-              <div className="hidden sm:block" />
-              <Field
-                label="Password"
-                type="password"
-                autoComplete="new-password"
-                value={values.loginPassword}
-                error={fieldErrors['login.password']}
-                hint="At least 8 characters. Share it with them securely."
-                onChange={(e) => set('loginPassword', e.target.value)}
-                required
-              />
-              <Field
-                label="Confirm password"
-                type="password"
-                autoComplete="new-password"
-                value={values.loginConfirmPassword}
-                error={fieldErrors.loginConfirmPassword}
-                onChange={(e) => set('loginConfirmPassword', e.target.value)}
-                required
-              />
-            </>
-          )}
         </Section>
       )}
 
@@ -820,11 +891,82 @@ export function EmployeeForm({
                 </Button>
               </div>
             </div>
-          ) : (
-            <p className="text-xs text-slate-500">
-              Please save the employee record first. Once created, you will be able to upload documents here.
-            </p>
-          )}
+          ) : canQueueDocs ? (
+            <div className="space-y-3">
+              {pendingDocs.length > 0 && (
+                <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white text-xs dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+                  {pendingDocs.map((doc) => (
+                    <li key={doc.key} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FileText className="h-4 w-4 shrink-0 text-[#6E1D1D]" />
+                        <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                          {doc.title || doc.file.name}
+                        </span>
+                        {doc.title && <span className="truncate text-slate-400">{doc.file.name}</span>}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span className="text-slate-500">{formatFileSize(doc.file.size)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDocs((list) => list.filter((d) => d.key !== doc.key))}
+                          className="p-1 text-rose-600 hover:text-rose-800"
+                          title="Remove"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="rounded-lg border border-dashed border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-950">
+                <h3 className="mb-2 text-xs font-semibold text-slate-800 dark:text-slate-200">Add a document</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Document Title / Description (optional)"
+                    placeholder="e.g. Aadhaar Card, Offer Letter, Degree"
+                    value={docTitle}
+                    onChange={(e) => setDocTitle(e.target.value)}
+                  />
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Select File (PDF or Image &lt; 10 MB) <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pdf,image/png,image/jpeg,image/webp,image/jpg"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        const problem = file ? docFileProblem(file) : null;
+                        setDocError(problem);
+                        setDocFile(problem ? null : file);
+                        if (problem && fileInputRef.current) fileInputRef.current.value = '';
+                      }}
+                      className="block w-full cursor-pointer text-xs text-slate-500 file:mr-3 file:rounded-md file:border-0 file:bg-[#6E1D1D]/10 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#6E1D1D] hover:file:bg-[#6E1D1D]/20"
+                    />
+                  </div>
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <p className="text-xs text-slate-500">
+                    Added documents upload when you click <strong>Create employee</strong>.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!docFile}
+                    onClick={handleQueueDocument}
+                    className="flex items-center gap-1.5 text-xs"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Add document
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : !isEdit ? (
+            <p className="text-xs text-slate-500">Documents can be uploaded from the employee&apos;s profile once it is saved.</p>
+          ) : null}
         </div>
       </Section>
 

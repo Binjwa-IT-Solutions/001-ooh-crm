@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useState, useMemo, type ComponentType, type ReactNode } from 'react';
 import {
   Search,
   Download,
@@ -18,11 +18,10 @@ import {
 } from 'lucide-react';
 import { Card, Spinner, DatePicker, Dropdown, Alert, cx } from '@/shared/ui';
 import { useAuth } from '@/shared/auth/auth-context';
-import { attendanceApi } from '@/modules/hr/api';
+import { attendanceApi, shiftConfigsApi } from '@/modules/hr/api';
 import { LateCalendarModal } from './late-calendar-modal';
-import { AttendanceBreakdown, computeBreakdown, fmtMins } from './attendance-breakdown';
-import { useTeamAttendance } from '@/modules/hr/hooks/use-attendance';
-import { useEmployeeList } from '@/modules/employees/hooks/use-employees';
+import { AttendanceBreakdown, DEFAULT_GRACE_MINUTES, computeBreakdown, fmtMins, lateVerdict } from './attendance-breakdown';
+import { useTeamAttendance, useTeamMembers } from '@/modules/hr/hooks/use-attendance';
 import { DEPARTMENTS } from '@/modules/employees/types';
 import { formatHoursToHM } from '@/shared/utils/formatters';
 
@@ -102,21 +101,6 @@ function formatMinutes(mins: number): string {
   return m ? `${h}h ${String(m).padStart(2, '0')}m` : `${h}h`;
 }
 
-/** Minutes past the shift start time. Null when we can't tell. */
-function getMinutesPastStart(record: any): number | null {
-  if (!record.checkInTime || !record.shiftStart) return null;
-  const [h, m] = String(record.shiftStart).split(':').map(Number);
-  if (Number.isNaN(h)) return null;
-  const checkIn = new Date(record.checkInTime);
-  const expected = new Date(checkIn);
-  expected.setHours(h, m || 0, 0, 0);
-  const diff = Math.round((checkIn.getTime() - expected.getTime()) / 60000);
-  return diff > 0 ? diff : 0;
-}
-
-/** Minutes after shift start that still count as on time (matches the backend default shift grace). */
-const GRACE_MINUTES = 15;
-
 /** Check-ins after this clock time are a half day (matches backend HALF_DAY_CHECK_IN_AFTER). */
 const HALF_DAY_CHECK_IN_AFTER_MINS = 11 * 60 + 59;
 
@@ -193,13 +177,37 @@ export function TeamAttendanceView() {
     return toLocalIso(d);
   }, []);
 
+  // Grace minutes HR has set per department (Shift settings). Used only for older
+  // punches that were saved before the server recorded its own late verdict.
+  const [graceByDept, setGraceByDept] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let active = true;
+    shiftConfigsApi
+      .list()
+      .then((configs) => {
+        if (!active) return;
+        const map: Record<string, number> = {};
+        (configs || []).forEach((c: any) => {
+          if (c?.department && typeof c.graceMinutes === 'number') map[c.department] = c.graceMinutes;
+        });
+        setGraceByDept(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const isSingle = dateMode === 'single';
   const isToday = isSingle && singleDate === todayIso;
 
   // ---- Data -------------------------------------------------------------
-  // The API caps pageSize at 100 — asking for more fails validation and returns nothing.
-  const { data: employeeData } = useEmployeeList({ pageSize: 100 });
-  const allEmployees: any[] = useMemo(() => employeeData?.employees || [], [employeeData]);
+  // The server decides who is on this screen: a Sales / Operations / Marketing Manager
+  // gets their own department only; HR, admin and the GM get everyone.
+  const { data: teamMembers } = useTeamMembers();
+  const allEmployees: any[] = useMemo(() => teamMembers || [], [teamMembers]);
+  // A department manager only ever has one department, so the filter would be noise.
+  const isDepartmentManager = ['sales_manager', 'ops_manager', 'marketing_manager'].includes(user?.role ?? '');
 
   const attendanceQuery = useMemo(
     () => (isSingle ? { date: singleDate } : { fromDate, toDate }),
@@ -250,11 +258,19 @@ export function TeamAttendanceView() {
       // Lateness comes from the check-in time, not the status: the backend overwrites
       // 'Late' with 'Half-Day' at check-out when hours are short, which used to hide it.
       // Newer records carry isLate / lateMinutes from the server; older ones fall back to the times.
-      // Late minutes count from the end of the grace period (shift start + 15 min).
-      const pastStart = getMinutesPastStart(row);
-      const pastGrace = pastStart != null ? Math.max(0, pastStart - GRACE_MINUTES) : null;
-      row.lateMinutes = r.isLate && r.lateMinutes ? r.lateMinutes : pastGrace;
-      row.isLate = !!r.isLate || row.status === 'Late' || (pastGrace != null && pastGrace > 0);
+      // Late minutes count from the end of the grace period HR set for the department:
+      // the grace saved with the punch, else the department's current setting.
+      row.graceMinutes = r.shiftDetails?.graceMinutes ?? graceByDept[emp?.department] ?? DEFAULT_GRACE_MINUTES;
+      const verdict = lateVerdict({
+        checkInTime: row.checkInTime,
+        shiftStart: row.shiftStart,
+        graceMinutes: row.graceMinutes,
+        isLate: r.isLate,
+        lateMinutes: r.lateMinutes,
+        status: row.status,
+      });
+      row.lateMinutes = verdict.lateMinutes;
+      row.isLate = verdict.isLate;
       row.secondHalf = row.isLate && isHalfDayCheckIn(row);
       // Live-aware numbers: net worked, break minutes, overtime, on-break-now
       row.breakdown = computeBreakdown(row);
@@ -270,7 +286,12 @@ export function TeamAttendanceView() {
       });
 
       const isSunday = parseIso(singleDate).getDay() === 0;
-      return allEmployees.map((emp: any) => {
+      const rosterKeys = new Set(allEmployees.map((emp: any) => employeeKey(emp)));
+      // Punches from someone no longer on the roster still show
+      const extra = (attendanceRecords || [])
+        .filter((r: any) => r.employeeId && !rosterKeys.has(employeeKey(r.employeeId)))
+        .map((r: any) => toRow(r, r.employeeId));
+      return [...allEmployees.map((emp: any) => {
         const punch = punchMap.get(employeeKey(emp));
         if (punch) return toRow(punch, emp);
         return {
@@ -286,11 +307,11 @@ export function TeamAttendanceView() {
           workType: '—',
           notes: 'No punch recorded',
         };
-      });
+      }), ...extra];
     }
 
     return (attendanceRecords || []).map((r: any) => toRow(r, r.employeeId || {}));
-  }, [attendanceRecords, allEmployees, isSingle, singleDate, isLoading]);
+  }, [attendanceRecords, allEmployees, isSingle, singleDate, isLoading, graceByDept]);
 
   // Department + search apply to everything (summary included)
   const scopedRecords = useMemo(() => {
@@ -658,6 +679,7 @@ export function TeamAttendanceView() {
           </div>
         )}
 
+        {!isDepartmentManager && (
         <div className="w-52">
           <Dropdown
             value={department}
@@ -672,6 +694,7 @@ export function TeamAttendanceView() {
             triggerClassName="h-9 px-3 text-xs font-medium w-full"
           />
         </div>
+        )}
 
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />

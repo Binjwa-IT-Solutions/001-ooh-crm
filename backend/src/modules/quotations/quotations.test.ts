@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { QuotationsService } from './quotations.service.js';
 import { Quotation } from './quotations.model.js';
 import { Lead } from '../leads/leads.model.js';
+import { createQuotationSchema } from './quotations.validator.js';
 
 const FAKE_CTX = { user: { id: '64b7f9a1c2d3e4f5a6b7c8d9' } } as any;
 
@@ -44,6 +45,52 @@ test('days inclusive and paise and tax calculation', async () => {
     assert.equal(created.total, 354000);
     assert.equal(created.status, 'Draft');
     assert.equal(created.taxPercent, 18);
+  } finally {
+    (Lead as any).findOne = origLeadFindOne;
+    (Quotation as any).create = origCreate;
+    if (CounterModel && origFindByIdAndUpdate) {
+      CounterModel.findByIdAndUpdate = origFindByIdAndUpdate;
+    }
+  }
+});
+
+test('per-line GST rate, typed-in site and size are kept', async () => {
+  const origLeadFindOne = (Lead as any).findOne;
+  const origCreate = (Quotation as any).create;
+  const CounterModel = mongoose.models.Counter as any;
+  const origFindByIdAndUpdate = CounterModel?.findByIdAndUpdate;
+
+  try {
+    if (CounterModel) {
+      CounterModel.findByIdAndUpdate = async () => ({ seq: 2 });
+    }
+    (Lead as any).findOne = async () => ({ _id: '64b7f9a1c2d3e4f5a6b7c8d0', companyName: 'ACME Corp' });
+    (Quotation as any).create = async (payload: any) => ({ ...payload, populate: async () => {} });
+
+    const input = createQuotationSchema.parse({
+      leadId: '64b7f9a1c2d3e4f5a6b7c8d0',
+      sites: [
+        { siteId: '', description: 'Vijay Nagar Square Hoarding', size: '20 x 10 ft', ratePerDay: 1000, days: 10, taxPercent: 5 },
+      ],
+    });
+    const created = await QuotationsService.create(input, FAKE_CTX);
+
+    assert.equal(created.sites[0].siteId, null);
+    assert.equal(created.sites[0].description, 'Vijay Nagar Square Hoarding');
+    assert.equal(created.sites[0].size, '20 x 10 ft');
+    // 10 days x ₹1000 = ₹10,000 → 5% GST = ₹500
+    assert.equal(created.subtotal, 1000000);
+    assert.equal(created.taxAmount, 50000);
+    assert.equal(created.taxPercent, 5);
+    assert.equal(created.total, 1050000);
+
+    // Neither a site nor a name: rejected.
+    assert.throws(() =>
+      createQuotationSchema.parse({
+        leadId: '64b7f9a1c2d3e4f5a6b7c8d0',
+        sites: [{ siteId: '', description: '', ratePerDay: 1000 }],
+      }),
+    );
   } finally {
     (Lead as any).findOne = origLeadFindOne;
     (Quotation as any).create = origCreate;

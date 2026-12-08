@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { marketingApi } from '../api';
 import type { MarketingSpendItem, MarketingLeadItem } from '../types';
+import SetBudgetModal, { BudgetGuide, formatRupees, monthLabel, toMonthBudget, type MonthBudget } from './SetBudgetModal';
 
 function formatSpendTableDate(dateStr?: string) {
   if (!dateStr) return '-';
@@ -26,7 +27,7 @@ function formatSpendTableDate(dateStr?: string) {
 
 export default function BudgetLeadsTab() {
   const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
-  const [budget, setBudget] = useState<{ plannedAmount: number; month: string } | null>(null);
+  const [budget, setBudget] = useState<MonthBudget | null>(null);
   const [spends, setSpends] = useState<MarketingSpendItem[]>([]);
   const [leads, setLeads] = useState<MarketingLeadItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,8 +47,6 @@ export default function BudgetLeadsTab() {
 
   // Budget Set modal
   const [showBudgetModal, setShowBudgetModal] = useState(false);
-  const [budgetSubmitting, setBudgetSubmitting] = useState(false);
-  const [plannedBudgetInput, setPlannedBudgetInput] = useState<number>(150000);
 
   // Lead modal
   const [showLeadModal, setShowLeadModal] = useState(false);
@@ -98,14 +97,8 @@ export default function BudgetLeadsTab() {
         }).catch(() => ({ data: [], counts: undefined, pagination: undefined })),
       ]);
 
-      const bData = (budgetRes as any)?.data || budgetRes;
-      if (bData && (bData.plannedAmount !== undefined || bData.month)) {
-        setBudget(bData);
-        setPlannedBudgetInput(bData.plannedAmount || 150000);
-      } else {
-        setBudget({ plannedAmount: 150000, month: selectedMonth });
-        setPlannedBudgetInput(150000);
-      }
+      // No budget saved for the month = "not set" (never a made-up amount)
+      setBudget(toMonthBudget(budgetRes));
 
       setSpends(spendsRes?.data || []);
       setLeads(leadsRes?.data || []);
@@ -149,25 +142,6 @@ export default function BudgetLeadsTab() {
   useEffect(() => {
     loadFilteredLeads(claimFilter, platformFilter, leadPage);
   }, [claimFilter, platformFilter, leadPage]);
-
-  const handleSaveBudget = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      setBudgetSubmitting(true);
-      await marketingApi.setBudget({
-        month: selectedMonth,
-        period: 'Monthly',
-        plannedAmount: plannedBudgetInput,
-      });
-      setShowBudgetModal(false);
-      await loadData();
-    } catch (err: any) {
-      const msg = err.response?.data?.message || (err.response?.data?.errors ? Object.values(err.response.data.errors).join(', ') : err.message);
-      alert(msg || 'Failed to update planned budget');
-    } finally {
-      setBudgetSubmitting(false);
-    }
-  };
 
   const handleRecordSpend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -256,12 +230,13 @@ export default function BudgetLeadsTab() {
     }
   };
 
-  // Accurate budget & spend calculations
-  const planned = budget?.plannedAmount ?? 150000;
+  // Budget & spend. Without a budget for the month, Remaining / Utilization are not shown.
+  const isBudgetSet = Boolean(budget?.isSet && budget.plannedAmount != null);
+  const planned = isBudgetSet ? (budget!.plannedAmount as number) : 0;
   const actualSpent = spends.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
   const remaining = planned - actualSpent;
-  const utilizationPct = planned > 0 ? Math.min(Math.round((actualSpent / planned) * 100), 100) : 0;
-  const isOverBudget = actualSpent > planned && planned > 0;
+  const utilizationPct = isBudgetSet && planned > 0 ? Math.round((actualSpent / planned) * 100) : 0;
+  const isOverBudget = isBudgetSet && actualSpent > planned;
 
   return (
     <div className="space-y-6">
@@ -289,7 +264,7 @@ export default function BudgetLeadsTab() {
               onClick={() => setShowBudgetModal(true)}
               className="px-3 py-1.5 text-xs font-semibold border border-[#8B2424]/30 bg-[#F8E6E6] text-[#8B2424] hover:bg-[#F8E6E6]/80 rounded-lg transition cursor-pointer"
             >
-              Set Budget
+              {isBudgetSet ? 'Change Budget' : 'Set Budget'}
             </button>
             <button
               onClick={loadData}
@@ -302,40 +277,86 @@ export default function BudgetLeadsTab() {
           </div>
         </div>
 
+        {/* No budget for this month yet: say so, explain how, and offer to set it */}
+        {!loading && !isBudgetSet && (
+          <div className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50/70 p-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="space-y-2 lg:max-w-2xl">
+              <p className="text-sm font-semibold text-amber-900">
+                No budget set for {monthLabel(selectedMonth)}
+              </p>
+              <p className="text-xs text-amber-800">
+                Spends are still recorded, but Remaining and Utilization need a planned budget to
+                compare against.
+              </p>
+              <BudgetGuide compact />
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBudgetModal(true)}
+              className="shrink-0 rounded-lg bg-[#8B2424] px-4 py-2 text-xs font-semibold text-white hover:bg-[#721c1c] cursor-pointer"
+            >
+              Set budget for {monthLabel(selectedMonth)}
+            </button>
+          </div>
+        )}
+
         {/* Budget Progress Indicator */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-3 border-t border-slate-100">
           <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
             <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               Planned Budget
             </p>
-            <p className="text-lg font-bold text-slate-900 mt-1">₹{planned.toLocaleString()}</p>
+            {isBudgetSet ? (
+              <>
+                <p className="text-lg font-bold text-slate-900 mt-1">{formatRupees(planned)}</p>
+                {(budget?.setByName || budget?.notes) && (
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500" title={budget?.notes || undefined}>
+                    {budget?.setByName ? `Set by ${budget.setByName}` : ''}
+                    {budget?.setByName && budget?.notes ? ' · ' : ''}
+                    {budget?.notes || ''}
+                  </p>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowBudgetModal(true)}
+                className="mt-1 text-sm font-semibold text-[#8B2424] hover:underline cursor-pointer"
+              >
+                Not set — set it
+              </button>
+            )}
           </div>
 
           <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
             <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               Actual Spent
             </p>
-            <p className="text-lg font-bold text-[#8B2424] mt-1">₹{actualSpent.toLocaleString()}</p>
+            <p className="text-lg font-bold text-[#8B2424] mt-1">{formatRupees(actualSpent)}</p>
           </div>
 
           <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
             <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               Remaining Balance
             </p>
-            <p
-              className={`text-lg font-bold mt-1 ${
-                remaining < 0 ? 'text-rose-600' : 'text-emerald-700'
-              }`}
-            >
-              ₹{remaining.toLocaleString()}
-            </p>
+            {isBudgetSet ? (
+              <p
+                className={`text-lg font-bold mt-1 ${
+                  remaining < 0 ? 'text-rose-600' : 'text-emerald-700'
+                }`}
+              >
+                {remaining < 0 ? `Over by ${formatRupees(-remaining)}` : formatRupees(remaining)}
+              </p>
+            ) : (
+              <p className="text-lg font-bold mt-1 text-slate-400">—</p>
+            )}
           </div>
 
           <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 flex flex-col justify-center">
             <div className="flex justify-between text-xs font-semibold mb-1">
               <span className="text-slate-600">Utilization</span>
               <span className={isOverBudget ? 'text-rose-600' : 'text-slate-900 font-bold'}>
-                {utilizationPct}%
+                {isBudgetSet ? `${utilizationPct}%` : '—'}
               </span>
             </div>
             <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
@@ -785,51 +806,13 @@ export default function BudgetLeadsTab() {
 
       {/* Set Budget Modal */}
       {showBudgetModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl border border-slate-200">
-            <h3 className="font-bold text-base text-slate-900 mb-3">Set Monthly Budget</h3>
-            <form onSubmit={handleSaveBudget} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Month</label>
-                <input
-                  type="month"
-                  value={selectedMonth}
-                  disabled
-                  className="w-full px-3 py-2 text-sm bg-slate-100 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Planned Amount (₹) *
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  required
-                  value={plannedBudgetInput}
-                  onChange={(e) => setPlannedBudgetInput(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#8B2424] font-bold"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setShowBudgetModal(false)}
-                  className="px-3 py-1.5 text-xs text-slate-600 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={budgetSubmitting}
-                  className="px-3 py-1.5 text-xs bg-[#8B2424] hover:bg-[#721c1c] text-white rounded-lg font-semibold cursor-pointer"
-                >
-                  {budgetSubmitting ? 'Saving...' : 'Save Budget'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <SetBudgetModal
+          month={selectedMonth}
+          current={budget}
+          spentSoFar={actualSpent}
+          onClose={() => setShowBudgetModal(false)}
+          onSaved={loadData}
+        />
       )}
 
       {/* Record Spend Modal */}

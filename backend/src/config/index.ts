@@ -176,6 +176,12 @@ export const config = {
   mfa: {
     encryptionKey: mfaEncryptionKey,
     issuer: 'Media Octus CRM',
+    /**
+     * DEVELOPMENT ONLY. MFA_DISABLED=true signs users in with just email + password:
+     * no email OTP, no authenticator, no authenticator setup. Force-off in production —
+     * deliberately not overridable by env.
+     */
+    disabledForDev: !isProduction && bool('MFA_DISABLED', false),
   },
 
   otp: {
@@ -247,5 +253,12 @@ export const config = {
     timeoutMs: num('PYTHON_CHATBOT_TIMEOUT_MS', 60000),
   },
 } as const;
+
+if (config.mfa.disabledForDev && !config.isTest) {
+  console.warn(
+    '\n[auth] ⚠  MFA_DISABLED=true — DEVELOPMENT ONLY. Users sign in with email + password alone ' +
+      '(no OTP, no authenticator). Never set this on a shared or deployed server.\n',
+  );
+}
 
 export type AppConfig = typeof config;

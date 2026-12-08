@@ -102,10 +102,12 @@ export interface MarketingPagination {
 export interface MarketingDashboardData {
   month: string;
   budget: {
-    planned: number;
+    /** False when nobody has set this month's budget — planned / remaining / utilization are then null. */
+    isSet: boolean;
+    planned: number | null;
     spent: number;
-    remaining: number;
-    utilizationPct: number;
+    remaining: number | null;
+    utilizationPct: number | null;
     isAlert: boolean;
   };
   metrics: {

@@ -64,6 +64,8 @@ export interface VendorDocument {
 }
 
 export interface Vendor {
+  /** Who added the vendor (populated on the list; null for vendors from before this was recorded). */
+  createdBy?: { _id: string; name: string; role?: string } | string | null;
   _id: string;
   id?: string;
 

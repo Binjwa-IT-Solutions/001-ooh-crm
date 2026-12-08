@@ -28,7 +28,7 @@ export class MarketingController {
 
   static async getManagerDailySummary(req: Request, res: Response) {
     const dateStr = (req.query.date as string) || '';
-    const summary = await MarketingService.getManagerDailySummary(dateStr);
+    const summary = await MarketingService.getManagerDailySummary(dateStr, req.ctx!);
     res.status(200).json({ data: summary });
   }
 
@@ -56,12 +56,12 @@ export class MarketingController {
 
   static async updateTask(req: Request, res: Response) {
     const input = updateMarketingTaskSchema.parse(req.body);
-    const task = await MarketingService.updateTask(req.params.id as string, input);
+    const task = await MarketingService.updateTask(req.params.id as string, input, req.ctx!);
     res.status(200).json(task);
   }
 
-  static async getTeamMembers(_req: Request, res: Response) {
-    const members = await MarketingService.getTeamMembers();
+  static async getTeamMembers(req: Request, res: Response) {
+    const members = await MarketingService.getTeamMembers(req.ctx!);
     res.status(200).json({ data: members });
   }
 
@@ -75,7 +75,8 @@ export class MarketingController {
   static async getBudget(req: Request, res: Response) {
     const month = (req.params.month as string) || new Date().toISOString().slice(0, 7);
     const budget = await MarketingService.getBudget(month);
-    res.status(200).json(budget || { month, plannedAmount: 150000, period: 'Monthly' });
+    // isSet:false when nobody has set this month's budget yet (no made-up default)
+    res.status(200).json(budget ? { ...budget, isSet: true } : { month, plannedAmount: null, period: 'Monthly', isSet: false });
   }
 
   static async recordSpend(req: Request, res: Response) {

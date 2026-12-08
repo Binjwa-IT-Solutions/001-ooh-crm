@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Camera, Check, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
+import { Camera, Check, CheckCircle2, XCircle, AlertCircle, Trash2 } from "lucide-react";
 
 import ProofReviewModal from "./ProofReviewModal";
 import ProofStatusBadge from "./ProofStatusBadge";
@@ -92,12 +92,43 @@ function ProofImageThumbnail({
   );
 }
 
+function DeleteButton({
+  label,
+  busy,
+  onClick,
+}: {
+  label: string;
+  busy: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+    >
+      {busy ? (
+        <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-200 border-t-rose-600" />
+      ) : (
+        <Trash2 className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+}
+
 function CampaignPowMessageCard({
   savedPow,
   campaign,
+  onDelete,
+  deleting = false,
 }: {
   savedPow?: SavedCampaignPow | null;
   campaign?: Campaign | null;
+  onDelete?: () => void;
+  deleting?: boolean;
 }) {
   const status =
     savedPow?.status ||
@@ -174,6 +205,14 @@ function CampaignPowMessageCard({
             {message}
           </p>
         </div>
+
+        {onDelete && (
+          <DeleteButton
+            label="Delete Campaign POW record"
+            busy={deleting}
+            onClick={onDelete}
+          />
+        )}
       </div>
     </div>
   );
@@ -200,6 +239,10 @@ interface Props {
     id: string,
     reason: string
   ) => Promise<void>;
+
+  /** Omit to hide the delete buttons (no permission). */
+  onDelete?: (id: string) => Promise<void>;
+  onDeleteCampaignPow?: (id: string) => Promise<void>;
 }
 
 export default function ProofTable({
@@ -214,11 +257,37 @@ export default function ProofTable({
   onApprove,
   onComplete,
   onReject,
+  onDelete,
+  onDeleteCampaignPow,
 }: Props) {
   const [selected, setSelected] =
     useState<Proof | null>(null);
   const [actionId, setActionId] =
     useState<string | null>(null);
+  const [deletingId, setDeletingId] =
+    useState<string | null>(null);
+
+  async function confirmAndDelete(
+    id: string,
+    what: string,
+    run: (id: string) => Promise<void>
+  ) {
+    if (
+      !window.confirm(
+        `Delete this ${what}? It will be removed from the list.`
+      )
+    ) {
+      return;
+    }
+    try {
+      setDeletingId(id);
+      await run(id);
+    } catch (err: any) {
+      window.alert(err?.message || `Failed to delete ${what}.`);
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   if (loading) {
     return (
@@ -254,7 +323,21 @@ export default function ProofTable({
       <div className="space-y-3">
         {allPows.length > 0
           ? allPows.map((item) => (
-              <CampaignPowMessageCard key={item._id} savedPow={item} />
+              <CampaignPowMessageCard
+                key={item._id}
+                savedPow={item}
+                deleting={deletingId === item._id}
+                onDelete={
+                  onDeleteCampaignPow
+                    ? () =>
+                        confirmAndDelete(
+                          item._id,
+                          "Campaign POW record",
+                          onDeleteCampaignPow
+                        )
+                    : undefined
+                }
+              />
             ))
           : activeCampaign && (
               <CampaignPowMessageCard campaign={activeCampaign} />
@@ -299,9 +382,20 @@ export default function ProofTable({
                   Proof
                 </span>
 
-                <ProofStatusBadge
-                  status={proof.status}
-                />
+                <div className="flex items-center gap-1.5">
+                  <ProofStatusBadge
+                    status={proof.status}
+                  />
+                  {onDelete && (
+                    <DeleteButton
+                      label="Delete proof"
+                      busy={deletingId === proof._id}
+                      onClick={() =>
+                        confirmAndDelete(proof._id, "proof", onDelete)
+                      }
+                    />
+                  )}
+                </div>
               </div>
 
               <div className="space-y-1.5 text-[11px]">

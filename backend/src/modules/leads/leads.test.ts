@@ -4,6 +4,7 @@ import test from 'node:test';
 import { Lead } from './leads.model.js';
 import { LeadsService } from './leads.service.js';
 import { LeadsController } from './leads.controller.js';
+import { employeeService } from '../employees/employees.service.js';
 import { leadQualificationSchema, listLeadsSchema, uploadLeadDocumentSchema } from './leads.validator.js';
 
 const FAKE_USER_CTX = { user: { id: '64b7f9a1c2d3e4f5a6b7c8d9', role: 'sales' } } as any;
@@ -923,8 +924,87 @@ test('releaseBreachedClaimedLeads auto-releases leads claimed > 24h ago with no 
     assert.equal(mockBreachedLead.status, 'New');
     assert.equal(mockBreachedLead.statusHistory.length, 1);
     assert.match(mockBreachedLead.statusHistory[0].reason, /Auto-released to Unclaimed pool/);
+    // Marked so the Unclaimed pool can filter it, status unchanged.
+    assert.ok(mockBreachedLead.slaReleasedAt instanceof Date);
+    assert.equal(mockBreachedLead.slaReleasedFrom, '64b7f9a1c2d3e4f5a6b7c801');
+    assert.equal(mockBreachedLead.slaReleaseCount, 1);
   } finally {
     Lead.find = origFind;
+  }
+});
+
+test('Unclaimed pool slaPool filter: breached / fresh', async () => {
+  const origFind = Lead.find;
+  const origCount = Lead.countDocuments;
+  const origScoped = employeeService.getScopedUserIds;
+  const queries: any[] = [];
+
+  (Lead as any).find = (q: any) => {
+    queries.push(q);
+    const chain: any = {
+      sort: () => chain, skip: () => chain, limit: () => chain, populate: () => chain,
+      exec: async () => [],
+    };
+    return chain;
+  };
+  (Lead as any).countDocuments = () => ({ exec: async () => 0 });
+  (employeeService as any).getScopedUserIds = async () => null;
+
+  try {
+    await LeadsService.listLeads({ unassigned: true, slaPool: 'breached' }, { user: { id: '64b7f9a1c2d3e4f5a6b7c801' } } as any);
+    const breached = queries[queries.length - 1];
+    assert.equal(breached.status, 'New');
+    assert.equal(breached.claimedBy, null);
+    assert.deepEqual(breached.$and[0].$or[0], { slaReleasedAt: { $ne: null } });
+
+    await LeadsService.listLeads({ unassigned: true, slaPool: 'fresh' }, { user: { id: '64b7f9a1c2d3e4f5a6b7c801' } } as any);
+    const fresh = queries[queries.length - 1];
+    assert.ok(Array.isArray(fresh.$and[0].$nor));
+  } finally {
+    Lead.find = origFind;
+    Lead.countDocuments = origCount;
+    (employeeService as any).getScopedUserIds = origScoped;
+  }
+});
+
+test('Team Leads: a Sales Manager sees only leads held by their direct reports', async () => {
+  const origFind = Lead.find;
+  const origCount = Lead.countDocuments;
+  const origScoped = employeeService.getScopedUserIds;
+  const origReports = employeeService.getDirectReportUserIds;
+  const queries: any[] = [];
+  const REPORT_A = '64b7f9a1c2d3e4f5a6b7c802';
+  const REPORT_B = '64b7f9a1c2d3e4f5a6b7c803';
+  const OUTSIDER = '64b7f9a1c2d3e4f5a6b7c804';
+
+  (Lead as any).find = (q: any) => {
+    queries.push(q);
+    const chain: any = { sort: () => chain, skip: () => chain, limit: () => chain, populate: () => chain, exec: async () => [] };
+    return chain;
+  };
+  (Lead as any).countDocuments = () => ({ exec: async () => 0 });
+  (employeeService as any).getScopedUserIds = async () => [];
+  (employeeService as any).getDirectReportUserIds = async () => [REPORT_A, REPORT_B];
+  const salesManager = { user: { id: '64b7f9a1c2d3e4f5a6b7c801', role: 'sales_manager' } } as any;
+
+  try {
+    await LeadsService.listLeads({ team: true }, salesManager);
+    assert.deepEqual(queries.at(-1).assignedTo.$in.map(String), [REPORT_A, REPORT_B]);
+
+    await LeadsService.listLeads({ team: true, assignedTo: REPORT_B }, salesManager);
+    assert.deepEqual(queries.at(-1).assignedTo.$in.map(String), [REPORT_B]);
+
+    // Someone outside the team, or a role without a team: nothing
+    assert.deepEqual(await LeadsService.listLeads({ team: true, assignedTo: OUTSIDER }, salesManager), { leads: [], total: 0 });
+    assert.deepEqual(
+      await LeadsService.listLeads({ team: true }, { user: { id: OUTSIDER, role: 'sales_agent' } } as any),
+      { leads: [], total: 0 },
+    );
+  } finally {
+    Lead.find = origFind;
+    Lead.countDocuments = origCount;
+    (employeeService as any).getScopedUserIds = origScoped;
+    (employeeService as any).getDirectReportUserIds = origReports;
   }
 });
 

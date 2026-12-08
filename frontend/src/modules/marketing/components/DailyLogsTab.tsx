@@ -16,9 +16,9 @@ import { marketingApi } from '../api';
 import type { DailyLogItem } from '../types';
 
 export default function DailyLogsTab() {
-  const { user } = useAuth();
-  const userRole = (user?.role || '').toLowerCase();
-  const isManagerOrAdmin = ['admin', 'superadmin', 'managing_director', 'manager'].includes(userRole);
+  const { user, hasPermission } = useAuth();
+  // Team view: Marketing Manager (their direct reports), General Manager, Admin.
+  const isManagerOrAdmin = hasPermission('marketing.manage');
 
   const [logs, setLogs] = useState<DailyLogItem[]>([]);
   const [managerSummary, setManagerSummary] = useState<any[]>([]);

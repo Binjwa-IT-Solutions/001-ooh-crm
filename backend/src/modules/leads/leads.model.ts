@@ -28,11 +28,16 @@ export const LEAD_STATUSES = [
 ] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
+/** Outcome of contacting a lead (sub-status shown under "Contacted"). */
+export const CONTACT_OUTCOMES = ['Rejected', 'Call Back', 'Not Connected', 'Fulfilled'] as const;
+export type ContactOutcome = (typeof CONTACT_OUTCOMES)[number];
+
 export const LOCATION_PREFERENCES = ['Airport', 'Highway', 'Mall', 'Metro', 'Other'] as const;
 export type LocationPreference = (typeof LOCATION_PREFERENCES)[number];
 
 export const FOLLOW_UP_TYPES = ['Call', 'Meeting', 'WhatsApp', 'Email', 'Visit', 'Other'] as const;
-export type FollowUpType = (typeof FOLLOW_UP_TYPES)[number];
+/** One of FOLLOW_UP_TYPES (suggested in the UI), or a custom type typed in manually. */
+export type FollowUpType = string;
 
 export const FOLLOW_UP_REASONS = [
   'Requirement Gathering',
@@ -139,10 +144,20 @@ export interface ILead extends BaseDocument {
   notifiedAt?: Date | null;
   qualifiedAt?: Date | null;
   slaTimerEnd?: Date | null;
+  /** Last time the 24h claim SLA was breached and the lead went back to the pool. */
+  slaReleasedAt?: Date | null;
+  /** Who had claimed it when it was released. */
+  slaReleasedFrom?: Types.ObjectId | null;
+  /** How many times the lead has been released for an SLA breach. */
+  slaReleaseCount?: number;
   nextActionDate?: Date | null;
   receivedAt?: Date | null;
   firstCallAt?: Date | null;
   firstResponseAt?: Date | null;
+  /** Latest result of contacting this lead, with an optional remark. */
+  contactOutcome?: ContactOutcome | null;
+  contactRemark?: string;
+  contactOutcomeAt?: Date | null;
   callLogs?: IFollowUpLog[];
   qualification?: ILeadQualification;
   managerApproval?: IManagerApproval;
@@ -167,7 +182,7 @@ const followUpLogSchema = new Schema<IFollowUpLog>(
   {
     user: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     campaignId: { type: Schema.Types.ObjectId, ref: 'Campaign', default: null },
-    followUpType: { type: String, enum: FOLLOW_UP_TYPES, default: 'Call' },
+    followUpType: { type: String, trim: true, maxlength: 50, default: 'Call' },
     contactedPerson: { type: String, trim: true },
     reason: { type: String, trim: true },
     remarks: { type: String, trim: true },
@@ -253,12 +268,18 @@ const leadSchema = new Schema<ILead>({
   notifiedAt: { type: Date, default: null },
   qualifiedAt: { type: Date, default: null },
   slaTimerEnd: { type: Date, default: null },
+  slaReleasedAt: { type: Date, default: null },
+  slaReleasedFrom: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  slaReleaseCount: { type: Number, default: 0 },
   nextActionDate: { type: Date, default: null, index: true },
   qualification: { type: qualificationSchema, default: {} },
   managerApproval: { type: managerApprovalSchema, default: null },
   receivedAt: { type: Date, default: Date.now },
   firstCallAt: { type: Date, default: null },
   firstResponseAt: { type: Date, default: null },
+  contactOutcome: { type: String, enum: [...CONTACT_OUTCOMES, null], default: null, index: true },
+  contactRemark: { type: String, trim: true, default: '' },
+  contactOutcomeAt: { type: Date, default: null },
   statusHistory: { type: [statusHistorySchema], default: [] },
   callLogs: { type: [followUpLogSchema], default: [] },
   documents: { type: [leadDocumentSchema], default: [] },

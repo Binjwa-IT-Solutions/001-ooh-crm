@@ -1,16 +1,22 @@
 import { Router } from 'express';
 import { asyncHandler } from '../../core/http/asyncHandler.js';
 import { requireAuth } from '../../core/auth/auth-middleware.js';
+import { requirePermission } from '../../core/rbac/index.js';
 import { MarketingController } from './marketing.controller.js';
+import { requireMarketingAccess } from './marketing.access.js';
 
 export const marketingRoutes = Router();
 
-marketingRoutes.use(requireAuth);
+// Everyone here is on the Marketing team (or admin / General Manager).
+marketingRoutes.use(requireAuth, requireMarketingAccess);
+
+// Team-wide and money views: Marketing Manager, General Manager, Admin.
+const manage = requirePermission('marketing.manage');
 
 // 1. Daily Logs
 marketingRoutes.post('/daily-logs', asyncHandler(MarketingController.submitDailyLog));
 marketingRoutes.get('/daily-logs', asyncHandler(MarketingController.listDailyLogs));
-marketingRoutes.get('/daily-logs/summary', asyncHandler(MarketingController.getManagerDailySummary));
+marketingRoutes.get('/daily-logs/summary', manage, asyncHandler(MarketingController.getManagerDailySummary));
 
 // 2. Tasks & Content
 marketingRoutes.get('/team-members', asyncHandler(MarketingController.getTeamMembers));
@@ -20,17 +26,17 @@ marketingRoutes.patch('/tasks/:id/status', asyncHandler(MarketingController.upda
 marketingRoutes.patch('/tasks/:id', asyncHandler(MarketingController.updateTask));
 
 // 3. Budget & Spend
-marketingRoutes.post('/budget', asyncHandler(MarketingController.setBudget));
-marketingRoutes.get('/budget/:month', asyncHandler(MarketingController.getBudget));
-marketingRoutes.post('/spend', asyncHandler(MarketingController.recordSpend));
-marketingRoutes.get('/spend', asyncHandler(MarketingController.listSpends));
+marketingRoutes.post('/budget', manage, asyncHandler(MarketingController.setBudget));
+marketingRoutes.get('/budget/:month', manage, asyncHandler(MarketingController.getBudget));
+marketingRoutes.post('/spend', manage, asyncHandler(MarketingController.recordSpend));
+marketingRoutes.get('/spend', manage, asyncHandler(MarketingController.listSpends));
 
 // 4. Leads & Attribution
-marketingRoutes.post('/leads', asyncHandler(MarketingController.createLead));
-marketingRoutes.get('/leads', asyncHandler(MarketingController.listLeads));
-marketingRoutes.patch('/leads/:id/stage', asyncHandler(MarketingController.updateLeadStage));
+marketingRoutes.post('/leads', manage, asyncHandler(MarketingController.createLead));
+marketingRoutes.get('/leads', manage, asyncHandler(MarketingController.listLeads));
+marketingRoutes.patch('/leads/:id/stage', manage, asyncHandler(MarketingController.updateLeadStage));
 
 // 5. Dashboard Overview
-marketingRoutes.get('/overview', asyncHandler(MarketingController.getOverview));
+marketingRoutes.get('/overview', manage, asyncHandler(MarketingController.getOverview));
 
 export default marketingRoutes;

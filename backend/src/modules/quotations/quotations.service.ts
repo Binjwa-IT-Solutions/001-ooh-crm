@@ -61,6 +61,15 @@ function generate32CharToken(): string {
   return crypto.randomBytes(16).toString('hex');
 }
 
+/**
+ * A Sales Manager's team: logins of the people whose Reporting Manager is them.
+ * Null for every other role (no "Team Quotations" view).
+ */
+async function salesTeamUserIds(ctx: RequestContext): Promise<string[] | null> {
+  if (ctx.user.role !== 'sales_manager') return null;
+  return employeeService.getDirectReportUserIds(ctx.user.id);
+}
+
 export class QuotationsService {
   static async list(
     query: ListQuotationsQuery,
@@ -75,10 +84,21 @@ export class QuotationsService {
       filter.leadId = toObjectId(query.leadId);
     }
 
+    // Team Quotations (Sales Manager): everything created by someone who reports to them.
+    let teamIds: string[] | null = null;
+    if (query.team) {
+      teamIds = (await salesTeamUserIds(ctx)) ?? [];
+      const agent = query.createdBy || query.agentId;
+      if (agent) teamIds = teamIds.filter((id) => id === String(agent));
+      if (!teamIds.length) return { quotations: [], total: 0 };
+    }
+
     // Role-based Scoping: Manager and sales agents only see quotations for their team/leads
-    const scopedUserIds = await employeeService.getScopedUserIds(ctx);
+    const scopedUserIds = teamIds ? null : await employeeService.getScopedUserIds(ctx);
     let scopeConditions: any = null;
-    if (scopedUserIds) {
+    if (teamIds) {
+      scopeConditions = [{ createdBy: { $in: teamIds.map((id) => toObjectId(id)) } }];
+    } else if (scopedUserIds) {
       const myLeads = await Lead.find({
         $or: [
           { assignedTo: { $in: scopedUserIds } },
@@ -127,7 +147,7 @@ export class QuotationsService {
     }
 
     const targetAgentId = query.createdBy || query.agentId;
-    if (targetAgentId) {
+    if (targetAgentId && !teamIds) {
       filter.createdBy = toObjectId(targetAgentId);
     }
 
@@ -182,9 +202,22 @@ export class QuotationsService {
       }
     }
 
+    // A Sales Manager may also open (view) a quotation created by their team.
+    if (!quotation) {
+      const teamIds = await salesTeamUserIds(ctx);
+      if (teamIds?.length) {
+        quotation = await Quotation.findOne({
+          _id: toObjectId(id),
+          createdBy: { $in: teamIds.map((uid) => toObjectId(uid)) },
+          deletedAt: null,
+        });
+      }
+    }
+
     if (!quotation) throw new NotFoundError('Quotation not found');
 
     await quotation.populate('leadId', 'companyName contactPerson mobile email');
+    await quotation.populate('createdBy', 'name email role');
     await quotation.populate('sites.siteId', 'code siteCode city baseCostPerDay type address');
 
     return quotation;
@@ -211,8 +244,9 @@ export class QuotationsService {
     const validUntil = data.validUntil ? new Date(data.validUntil) : defaultValidUntil;
 
     const lines: Array<{
-      siteId: Types.ObjectId;
+      siteId: Types.ObjectId | null;
       description?: string;
+      size?: string;
       ratePerDay: number;
       startDate?: Date | null;
       endDate?: Date | null;
@@ -252,8 +286,9 @@ export class QuotationsService {
       const lineTaxPaise = Math.round(amount * (lineTaxPercent / 100));
 
       lines.push({
-        siteId: toObjectId(item.siteId),
+        siteId: item.siteId ? toObjectId(item.siteId) : null,
         description: item.description,
+        size: item.size || '',
         ratePerDay: ratePaise,
         startDate: start,
         endDate: end,
@@ -359,8 +394,9 @@ export class QuotationsService {
         const lineTaxPaise = Math.round(amount * (lineTaxPercent / 100));
 
         lines.push({
-          siteId: toObjectId(item.siteId),
+          siteId: item.siteId ? toObjectId(item.siteId) : null,
           description: item.description,
+          size: item.size || '',
           ratePerDay: ratePaise,
           startDate: start,
           endDate: end,
@@ -386,7 +422,8 @@ export class QuotationsService {
       : (data.sites || data.taxPercent !== undefined ? calculatedTaxPaise : quotation.taxAmount);
     const total = subtotal + taxAmount;
 
-    if (data.taxPercent !== undefined) quotation.taxPercent = taxPercent;
+    // Keep the headline rate in step with the lines whenever they change.
+    if (data.taxPercent !== undefined || data.sites) quotation.taxPercent = taxPercent;
     if (data.clientName !== undefined) quotation.clientName = data.clientName;
     if (data.clientContactPerson !== undefined) quotation.clientContactPerson = data.clientContactPerson;
     if (data.clientEmail !== undefined) quotation.clientEmail = data.clientEmail;
@@ -452,9 +489,12 @@ export class QuotationsService {
       const siteCode = site?.code || site?.siteCode || `SITE-${index + 1}`;
       const location = site?.address || site?.city ? `${site.address || ''} ${site.city ? `(${site.city})` : ''}`.trim() : (line.description || 'Outdoor Display Site');
       const mediaType = site?.type || 'Hoarding';
-      const dimensions = (site?.sizeWidth && site?.sizeHeight)
-        ? `${site.sizeWidth}ft x ${site.sizeHeight}ft (${site.sizeWidth * site.sizeHeight} sq.ft)`
-        : (line.description || 'Standard Display');
+      // The size typed on the quotation wins over the site master's size.
+      const dimensions = line.size
+        ? line.size
+        : (site?.sizeWidth && site?.sizeHeight)
+          ? `${site.sizeWidth}ft x ${site.sizeHeight}ft (${site.sizeWidth * site.sizeHeight} sq.ft)`
+          : (line.description || 'Standard Display');
       const startStr = line.startDate
         ? new Date(line.startDate).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
         : '';
@@ -509,7 +549,7 @@ export class QuotationsService {
           grossTotal: grossTotalPaise,
           discountTotal: totalDiscountPaise,
           subtotal: quotation.subtotal,
-          taxRate: quotation.taxPercent ? quotation.taxPercent / 100 : 0.18,
+          taxRate: (quotation.taxPercent ?? 18) / 100,
           taxAmount: quotation.taxAmount,
           grandTotal: quotation.total,
           isInterState: quotation.isInterState ?? false,
@@ -555,7 +595,7 @@ export class QuotationsService {
             rows,
             totals: [
               ['Subtotal', quotation.subtotal],
-              ['GST (18%)', quotation.taxAmount],
+              [`GST (${quotation.taxPercent ?? 18}%)`, quotation.taxAmount],
               ['Total Amount', quotation.total],
             ],
           });
@@ -785,6 +825,7 @@ export class QuotationsService {
         return {
           siteCode: s?.siteCode || s?.atrNo || s?.code || 'Media Site',
           description: siteLabel,
+          size: line.size || '',
           city: s?.city || quotation.clientCity || 'Indore',
           type: s?.mediaType || s?.type || 'Hoarding',
           startDate: line.startDate,

@@ -395,6 +395,11 @@ export default function LeadDetailPage() {
     'Rejected',
   ];
 
+  // A Sales Manager opening a lead held by someone on their team: view only.
+  const holderId = String(lead.assignedTo?._id || lead.assignedTo?.id || lead.assignedTo || '');
+  const isTeamMemberLead =
+    user?.role?.toLowerCase() === 'sales_manager' && Boolean(holderId) && holderId !== String(user?.id);
+
   const availableNextStatuses: LeadStatus[] = isManagerOrAdmin
     ? ALL_STATUSES.filter((s) => s !== lead.status)
     : STATUS_TRANSITIONS[lead.status] || [];
@@ -570,6 +575,12 @@ export default function LeadDetailPage() {
 
   return (
     <div className="space-y-6 py-6 max-w-6xl mx-auto">
+      {isTeamMemberLead && (
+        <Alert tone="info" title="Your team member's lead — view only">
+          This lead is handled by {lead.assignedTo?.name || 'a member of your team'}. You can see all of
+          its details and history; changes are made by them.
+        </Alert>
+      )}
       {/* Header */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0 flex-1">

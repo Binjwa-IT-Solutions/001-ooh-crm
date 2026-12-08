@@ -168,6 +168,10 @@ function LoginForm() {
         setApprovalRequestId(response.approvalRequestId);
         setApprovalPollToken(response.pollToken);
         setStep('approval');
+      } else if ('accessToken' in response) {
+        // Backend running with MFA_DISABLED (development only): signed in already.
+        completeSignIn(response);
+        setStep('success');
       } else {
         applyChallenge(response);
         setStep('otp');

@@ -6,6 +6,8 @@ import { Campaign, CampaignStatus } from '../campaigns/campaign.model.js';
 import { CandidateModel, CANDIDATE_STATUSES } from '../candidates/candidates.model.js';
 import { Employee } from '../employees/employees.model.js';
 import Attendance from '../HR/models/attendance.model.js';
+import ShiftConfig from '../HR/models/shift-config.model.js';
+import { DEFAULT_SHIFT } from '../HR/services/attendance.service.js';
 import Holiday from '../HR/models/holiday.model.js';
 import { LeaveRequest, LeaveType } from '../HR/models/leave.model.js';
 import { getBalanceForEmployee } from '../HR/services/leave.service.js';
@@ -44,17 +46,21 @@ function startOfMonth(d = new Date()): Date {
 function minutesOfDay(d: Date): number {
   return d.getHours() * 60 + d.getMinutes();
 }
-/** Minutes after shift start that still count as on time (default shift grace). */
-const LATE_GRACE_MINUTES = 15;
-/** Minutes past the end of the grace period (shift start + 15 min). */
-function lateMinutes(checkIn?: Date | null, shiftStart?: string): number | null {
+/** Minutes past the end of the grace period (shift start + grace). */
+function lateMinutes(checkIn: Date | null | undefined, shiftStart: string | undefined, graceMinutes: number): number | null {
   if (!checkIn || !shiftStart) return null;
   const [h, m] = shiftStart.split(':').map(Number);
   if (Number.isNaN(h)) return null;
   const expected = new Date(checkIn);
   expected.setHours(h, m || 0, 0, 0);
   const pastStart = Math.round((checkIn.getTime() - expected.getTime()) / 60000);
-  return Math.max(0, pastStart - LATE_GRACE_MINUTES);
+  return Math.max(0, pastStart - graceMinutes);
+}
+
+/** HR's current grace minutes per department (used only for records saved without their own). */
+async function graceByDepartment(): Promise<Map<string, number>> {
+  const configs = await ShiftConfig.find({}).select('department graceMinutes').lean();
+  return new Map(configs.map((c) => [c.department, c.graceMinutes ?? DEFAULT_SHIFT.graceMinutes]));
 }
 
 /**
@@ -62,10 +68,20 @@ function lateMinutes(checkIn?: Date | null, shiftStart?: string): number | null 
  * lateMinutes when present; older records have neither (and a late check-in may have been
  * overwritten to 'Half-Day'), so fall back to the check-in time vs. the shift start.
  */
-function lateBy(r: { isLate?: boolean; lateMinutes?: number; status?: string; checkInTime?: Date | null; shiftDetails?: { startTime?: string } | null }): number | null {
+function lateBy(
+  r: { isLate?: boolean; lateMinutes?: number; status?: string; checkInTime?: Date | null; shiftDetails?: { startTime?: string; graceMinutes?: number } | null },
+  departmentGrace?: number,
+): number | null {
   if (!r.checkInTime) return null;
-  const computed = lateMinutes(r.checkInTime, r.shiftDetails?.startTime);
-  if (r.isLate) return r.lateMinutes || computed || 0;
+  // The grace saved with the record wins; then HR's current setting; then the server default.
+  const grace = r.shiftDetails?.graceMinutes ?? departmentGrace ?? DEFAULT_SHIFT.graceMinutes;
+  const computed = lateMinutes(r.checkInTime, r.shiftDetails?.startTime, grace);
+  // The server decided at check-in (isLate saved): trust it, never re-judge with another grace.
+  if (typeof r.isLate === 'boolean') {
+    if (r.isLate) return r.lateMinutes ?? computed ?? 0;
+    return r.status === 'Late' ? 0 : null;
+  }
+  // Older records: no verdict saved
   if (r.status === 'Late') return computed ?? 0;
   return computed != null && computed > 0 ? computed : null;
 }
@@ -91,11 +107,13 @@ export async function getMyDashboard(ctx: RequestContext) {
   const today = startOfDay();
   const monthStart = startOfMonth();
 
-  const [todayRecord, monthRecords, holidaysThisMonth] = await Promise.all([
+  const [todayRecord, monthRecords, holidaysThisMonth, graces] = await Promise.all([
     Attendance.findOne({ employeeId: employee._id, date: today, deletedAt: null }),
     Attendance.find({ employeeId: employee._id, date: { $gte: monthStart, $lte: today }, deletedAt: null }),
     Holiday.find({ date: { $gte: monthStart, $lte: today }, deletedAt: null }),
+    graceByDepartment(),
   ]);
+  const deptGrace = employee.department ? graces.get(employee.department) : undefined;
 
   // This month so far
   let present = 0;
@@ -112,7 +130,7 @@ export async function getMyDashboard(ctx: RequestContext) {
     if (r.status === 'Leave') leave++;
     else if (r.status === 'Half-Day') halfDay++;
     else if (r.checkInTime || r.status === 'Present' || r.status === 'Late') present++;
-    const lm = lateBy(r);
+    const lm = lateBy(r, deptGrace);
     if (lm != null) {
       late++;
       lateMins.push(lm);
@@ -162,7 +180,7 @@ export async function getMyDashboard(ctx: RequestContext) {
       status: todayRecord?.status ?? null,
       checkInTime: iso(todayRecord?.checkInTime),
       checkOutTime: iso(todayRecord?.checkOutTime),
-      lateMinutes: todayRecord ? lateBy(todayRecord) : null,
+      lateMinutes: todayRecord ? lateBy(todayRecord, deptGrace) : null,
       isSunday: today.getDay() === 0,
     },
     month: {
@@ -419,8 +437,8 @@ export async function getOpsDashboard() {
   ]);
 
   const [pendingProofs, rejectedProofs, sitesTotal, sitesAvailable] = await Promise.all([
-    Proof.countDocuments({ status: 'Pending' }),
-    Proof.countDocuments({ status: 'Rejected', updatedAt: { $gte: addDays(today, -7) } }),
+    Proof.countDocuments({ status: 'Pending', deletedAt: null }),
+    Proof.countDocuments({ status: 'Rejected', deletedAt: null, updatedAt: { $gte: addDays(today, -7) } }),
     Site.countDocuments({ deletedAt: null }),
     Site.countDocuments({ deletedAt: null, availability: AvailabilityStatus.AVAILABLE }),
   ]);

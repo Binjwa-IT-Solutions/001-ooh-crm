@@ -3,12 +3,14 @@ import { APP_TIMEZONE } from './core/timezone.js';
 import { config } from './config/index.js';
 import app from './app.js';
 import { connectDatabase, disconnectDatabase } from './core/db/connect.js';
+import { dropStaleIndexes } from './core/db/stale-indexes.js';
 import { startJobs, stopJobs } from './jobs/index.js';
 import { initializeHRDefaults } from './modules/HR/services/hr-init.service.js';
 
 async function startServer() {
   try {
     await connectDatabase();
+    await dropStaleIndexes();
     await initializeHRDefaults();
     startJobs();
 

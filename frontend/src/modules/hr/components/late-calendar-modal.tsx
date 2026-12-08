@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
+import { lateVerdict } from './attendance-breakdown';
 import { attendanceApi } from '@/modules/hr/api';
 import type { Attendance } from '@/modules/hr/types';
 import { Spinner, cx } from '@/shared/ui';
@@ -31,18 +32,16 @@ function formatMinutes(mins: number) {
   const m = mins % 60;
   return m ? `${h}h ${pad(m)}m` : `${h}h`;
 }
-/** Minutes after shift start that still count as on time (backend default shift grace). */
-const LATE_GRACE_MINUTES = 15;
-function lateMinutes(r: Attendance): number | null {
-  const start = r.shiftDetails?.startTime;
-  if (!r.checkInTime || !start) return null;
-  const [h, m] = start.split(':').map(Number);
-  if (Number.isNaN(h)) return null;
-  const checkIn = new Date(r.checkInTime);
-  const expected = new Date(checkIn);
-  expected.setHours(h, m || 0, 0, 0);
-  // Late is counted from the end of the 15-min grace period, not the shift start
-  return Math.max(0, Math.round((checkIn.getTime() - expected.getTime()) / 60000) - LATE_GRACE_MINUTES);
+/** Minutes late: the server's saved verdict, else worked out with the record's grace. */
+function lateMinutes(r: Attendance, departmentGrace?: number): number | null {
+  return lateVerdict({
+    checkInTime: r.checkInTime,
+    shiftStart: r.shiftDetails?.startTime,
+    graceMinutes: r.shiftDetails?.graceMinutes ?? departmentGrace,
+    isLate: r.isLate,
+    lateMinutes: r.lateMinutes,
+    status: r.status,
+  }).lateMinutes;
 }
 
 type DayKind = 'late' | 'ontime' | 'halfday' | 'leave' | 'absent' | 'off' | 'future';

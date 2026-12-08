@@ -10,6 +10,7 @@ import {
   type LeadSource,
   type FollowUpType,
   type LeadDocumentType,
+  type ContactOutcome,
 } from './leads.model.js';
 import { STATUS_TRANSITIONS } from './leads.validator.js';
 import { toObjectId } from '../../core/db/basePlugin.js';
@@ -19,9 +20,166 @@ import { notify, notifyMany } from '../../core/notifications/index.js';
 import { extractLeadWithGemini } from './leads.ai.js';
 import { Quotation } from '../quotations/quotations.model.js';
 import { Campaign } from '../campaigns/campaign.model.js';
+import { LEAD_SEARCH_FIELDS, buildLeadSearchCondition, fuzzyLeadScore } from './leads.search.js';
+
+/** Most leads scanned in memory for the fuzzy (typo-tolerant) search pass. */
+const FUZZY_CANDIDATE_LIMIT = 5000;
+
+function withSearchCondition(query: Record<string, any>, condition: Record<string, any>) {
+  return { ...query, $and: [...(query.$and ?? []), condition] };
+}
+
+/**
+ * Ids of leads matching `search` with typos allowed, best match first (ties keep
+ * `sort`). Only used when the exact pass found nothing.
+ */
+async function fuzzySearchLeadIds(
+  query: Record<string, any>,
+  search: string,
+  sort: Record<string, any>,
+): Promise<Types.ObjectId[]> {
+  const candidates = await Lead.find(query)
+    .sort(sort)
+    .select(LEAD_SEARCH_FIELDS.join(' '))
+    .limit(FUZZY_CANDIDATE_LIMIT)
+    .lean()
+    .exec();
+
+  return candidates
+    .map((c: any) => ({ id: c._id as Types.ObjectId, score: fuzzyLeadScore(c, search) }))
+    .filter((c) => c.score > 0)
+    // Array sort is stable, so equal scores keep the list's own order.
+    .sort((a, b) => b.score - a.score)
+    .map((c) => c.id);
+}
+
+/**
+ * One page of leads for `query`, narrowed by the search text when there is one:
+ * exact (word / space / phone tolerant) matches first; if there are none, typo-
+ * tolerant matches ranked by relevance.
+ */
+async function findLeadsPage(opts: {
+  query: Record<string, any>;
+  search?: string;
+  sort: Record<string, any>;
+  skip: number;
+  limit: number;
+  populate: string;
+}): Promise<{ leads: ILead[]; total: number }> {
+  const { query, search, sort, skip, limit, populate } = opts;
+  const condition = search ? buildLeadSearchCondition(search) : null;
+  const strictQuery = condition ? withSearchCondition(query, condition) : query;
+
+  const total = await Lead.countDocuments(strictQuery);
+  if (total > 0 || !condition) {
+    const leads = await Lead.find(strictQuery)
+      .sort(sort)
+      .skip(skip)
+      .limit(limit)
+      .populate(populate, 'name email role')
+      .exec();
+    return { leads, total };
+  }
+
+  const ids = await fuzzySearchLeadIds(query, search!, sort);
+  const pageIds = ids.slice(skip, skip + limit);
+  if (pageIds.length === 0) return { leads: [], total: ids.length };
+
+  const docs = await Lead.find({ _id: { $in: pageIds } })
+    .populate(populate, 'name email role')
+    .exec();
+  const byId = new Map(docs.map((d) => [String(d._id), d]));
+  const leads = pageIds.map((id) => byId.get(String(id))).filter((d): d is NonNullable<typeof d> => Boolean(d));
+  return { leads, total: ids.length };
+}
+
+/**
+ * Mongo condition on nextActionDate for the follow-up filter, by IST calendar day
+ * (process TZ is pinned to Asia/Kolkata, so local midnight is IST midnight).
+ * Missed = follow-up date before today; Today = today; Upcoming = after today.
+ */
+function followUpDateCondition(followUp: 'today' | 'upcoming' | 'missed'): Record<string, Date> {
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const tomorrowStart = new Date(todayStart);
+  tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+
+  if (followUp === 'today') return { $gte: todayStart, $lt: tomorrowStart };
+  if (followUp === 'upcoming') return { $gte: tomorrowStart };
+  return { $lt: todayStart };
+}
+
+/** Applies the follow-up filter: open leads only (unless a status is chosen). */
+function applyFollowUpFilter(query: Record<string, any>, filters: any) {
+  if (!filters.followUp) return;
+  query.nextActionDate = followUpDateCondition(filters.followUp);
+  if (!filters.status && !filters.contactOutcome) {
+    query.status = { $nin: ['Won', 'Lost', 'Rejected', 'Duplicate', 'duplicate'] };
+  }
+}
 
 function escapeRegex(text: string): string {
   return text.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+}
+
+const SLA_RELEASE_REASON = 'Auto-released to Unclaimed pool: 24h SLA breached without any action/response taken.';
+
+/**
+ * Leads that came back to the pool after a breached claim. Leads released before
+ * the slaReleasedAt marker existed are found through their status history.
+ */
+const SLA_BREACHED_CONDITION = {
+  $or: [
+    { slaReleasedAt: { $ne: null } },
+    { 'statusHistory.reason': { $regex: '^Auto-released to Unclaimed pool' } },
+  ],
+};
+
+/** Unclaimed-pool filter: breached (came back after an SLA breach) or fresh. */
+function slaPoolCondition(slaPool?: 'breached' | 'fresh'): Record<string, any> | null {
+  if (slaPool === 'breached') return SLA_BREACHED_CONDITION;
+  if (slaPool === 'fresh') return { $nor: [SLA_BREACHED_CONDITION] };
+  return null;
+}
+
+/**
+ * Releases a breached claim back to the Unclaimed pool. The status stays New; the
+ * lead is marked (slaReleasedAt) so the pool can be filtered, and the previous
+ * claimer is told.
+ */
+async function releaseBreachedLead(lead: ILead, now: Date): Promise<void> {
+  const prevClaimedBy = lead.claimedBy;
+  const prevClaimedById = prevClaimedBy ? prevClaimedBy.toString() : null;
+
+  lead.claimedBy = null as any;
+  lead.assignedTo = null as any;
+  lead.claimedAt = null as any;
+  lead.slaTimerEnd = null as any;
+  lead.status = 'New';
+  lead.slaReleasedAt = now;
+  lead.slaReleasedFrom = (prevClaimedBy as any) ?? null;
+  lead.slaReleaseCount = (lead.slaReleaseCount ?? 0) + 1;
+
+  lead.statusHistory = lead.statusHistory || [];
+  lead.statusHistory.push({
+    from: 'New',
+    to: 'New',
+    changedBy: prevClaimedBy,
+    reason: SLA_RELEASE_REASON,
+    changedAt: now,
+  });
+
+  await lead.save();
+
+  if (prevClaimedById && mongoose.connection.readyState === 1) {
+    void notify({
+      userId: prevClaimedById,
+      type: 'leads.sla_breached_unclaimed',
+      title: 'Lead SLA Breached - Claim Released',
+      body: `Lead "${lead.companyName}" was returned to the Unclaimed pool because no action was logged within 24 hours of claiming.`,
+      link: `/leads/${lead._id}`,
+    });
+  }
 }
 
 export class LeadsService {
@@ -58,36 +216,8 @@ export class LeadsService {
         continue;
       }
 
-      const prevClaimedBy = lead.claimedBy;
-      const prevClaimedById = prevClaimedBy ? prevClaimedBy.toString() : null;
-
-      lead.claimedBy = null as any;
-      lead.assignedTo = null as any;
-      lead.claimedAt = null as any;
-      lead.slaTimerEnd = null as any;
-      lead.status = 'New';
-
-      lead.statusHistory = lead.statusHistory || [];
-      lead.statusHistory.push({
-        from: 'New',
-        to: 'New',
-        changedBy: prevClaimedBy,
-        reason: 'Auto-released to Unclaimed pool: 24h SLA breached without any action/response taken.',
-        changedAt: now,
-      });
-
-      await lead.save();
+      await releaseBreachedLead(lead, now);
       releasedCount++;
-
-      if (prevClaimedById && mongoose.connection.readyState === 1) {
-        void notify({
-          userId: prevClaimedById,
-          type: 'leads.sla_breached_unclaimed',
-          title: 'Lead SLA Breached - Claim Released',
-          body: `Lead "${lead.companyName}" was returned to the Unclaimed pool because no action was logged within 24 hours of claiming.`,
-          link: `/leads/${lead._id}`,
-        });
-      }
     }
 
     return releasedCount;
@@ -109,20 +239,8 @@ export class LeadsService {
     const query: Record<string, any> = {};
     const andConditions: Record<string, any>[] = [];
 
-    if (filters.search) {
-      const cleanSearch = escapeRegex(filters.search.trim());
-      const searchRegex = { $regex: cleanSearch, $options: 'i' };
-      // In $and (not query.$or) so the team-scoping $or below can't silently replace it.
-      andConditions.push({
-        $or: [
-          { companyName: searchRegex },
-          { contactPerson: searchRegex },
-          { mobile: searchRegex },
-          { email: searchRegex },
-          { city: searchRegex },
-        ],
-      });
-    }
+    // The search text is applied in findLeadsPage (exact pass, then typo-tolerant).
+    const search: string | undefined = filters.search?.trim() || undefined;
 
     // Contacted = a follow-up was logged (firstResponseAt) or the lead already moved past New.
     if (filters.contacted === 'yes') {
@@ -132,6 +250,11 @@ export class LeadsService {
     }
 
     if (filters.status) query.status = filters.status;
+    // Contact outcome is a sub-status of Contacted.
+    if (filters.contactOutcome) {
+      query.status = 'Contacted';
+      query.contactOutcome = filters.contactOutcome;
+    }
     if (filters.city) query.city = new RegExp(escapeRegex(filters.city.trim()), 'i');
     if (filters.source) query.source = filters.source;
 
@@ -147,6 +270,8 @@ export class LeadsService {
         query.status = { $nin: ['Won', 'Lost', 'Rejected'] };
       }
     }
+
+    applyFollowUpFilter(query, filters);
 
     // Always exclude soft-deleted
     query.deletedAt = null;
@@ -167,7 +292,7 @@ export class LeadsService {
     } else if (filters.sortBy === 'claimedAt') {
       const dir = filters.sortDir === 'asc' ? 1 : -1;
       sortObj = { claimedAt: dir, createdAt: -1 };
-    } else if (filters.overdueOnly) {
+    } else if (filters.overdueOnly || filters.followUp) {
       sortObj = { nextActionDate: 1, createdAt: -1 };
     } else if (filters.assignedToMe) {
       // My Leads: the lead you claimed most recently comes first (assigned-but-unclaimed after, newest first)
@@ -186,17 +311,35 @@ export class LeadsService {
       query.status = 'New';
       query.assignedTo = null;
       query.claimedBy = null;
+      const slaCondition = slaPoolCondition(filters.slaPool);
+      if (slaCondition) query.$and = [...(query.$and ?? []), slaCondition];
 
-      const [leads, total] = await Promise.all([
-        Lead.find(query)
-          .sort(sortObj)
-          .skip(skip)
-          .limit(limit)
-          .populate('assignedTo claimedBy', 'name email role')
-          .exec(),
-        Lead.countDocuments(query).exec(),
-      ]);
-      return { leads, total };
+      // The Unclaimed pool is always newest first.
+      return findLeadsPage({
+        query,
+        search,
+        sort: { createdAt: -1, _id: -1 },
+        skip,
+        limit,
+        populate: 'assignedTo claimedBy',
+      });
+    }
+
+    // Team Leads (Sales Manager): every lead held by someone who reports to them.
+    if (filters.team) {
+      const teamIds = (await LeadsService.salesTeamUserIds(ctx)) ?? [];
+      let holders = teamIds;
+      if (filters.assignedTo) holders = teamIds.filter((id) => id === String(filters.assignedTo));
+      if (!holders.length) return { leads: [], total: 0 };
+      query.assignedTo = { $in: holders.map(toObjectId) };
+      return findLeadsPage({
+        query,
+        search,
+        sort: sortObj,
+        skip,
+        limit,
+        populate: 'assignedTo claimedBy',
+      });
     }
 
     if (filters.status === 'Rejected') {
@@ -204,16 +347,14 @@ export class LeadsService {
       if (scopedUserIds) {
         query.rejectedBy = { $in: scopedUserIds };
       }
-      const [leads, total] = await Promise.all([
-        Lead.find(query)
-          .sort({ updatedAt: -1, createdAt: -1 })
-          .skip(skip)
-          .limit(limit)
-          .populate('assignedTo claimedBy rejectedBy', 'name email role')
-          .exec(),
-        Lead.countDocuments(query),
-      ]);
-      return { leads, total };
+      return findLeadsPage({
+        query,
+        search,
+        sort: { updatedAt: -1, createdAt: -1 },
+        skip,
+        limit,
+        populate: 'assignedTo claimedBy rejectedBy',
+      });
     }
 
     // Scoped retrieval for sales agents and managers
@@ -233,35 +374,44 @@ export class LeadsService {
       ];
     }
 
-    const [leads, total] = await Promise.all([
-      Lead.find(query)
-        .sort(sortObj)
-        .skip(skip)
-        .limit(limit)
-        .populate('assignedTo claimedBy', 'name email role')
-        .exec(),
-      Lead.countDocuments(query),
-    ]);
+    return findLeadsPage({
+      query,
+      search,
+      sort: sortObj,
+      skip,
+      limit,
+      populate: 'assignedTo claimedBy',
+    });
+  }
 
-    return { leads, total };
+  /**
+   * A Sales Manager's team: the logins of their direct reports (Reporting Manager = them).
+   * Null for every other role — they have no "Team Leads" view.
+   */
+  static async salesTeamUserIds(ctx: RequestContext): Promise<string[] | null> {
+    if (ctx.user.role !== 'sales_manager') return null;
+    return employeeService.getDirectReportUserIds(ctx.user.id);
+  }
+
+  /** The people in a Sales Manager's "Team Leads" filter. */
+  static async listTeamMembers(ctx: RequestContext) {
+    const ids = await LeadsService.salesTeamUserIds(ctx);
+    if (!ids?.length) return [];
+    return AuthUser.find({ _id: { $in: ids.map(toObjectId) }, deletedAt: null }, '_id name email role status')
+      .sort({ name: 1 })
+      .lean();
   }
 
   static async exportLeads(filters: any, ctx: RequestContext): Promise<string> {
-    const query: Record<string, any> = { deletedAt: null };
-
-    if (filters.search) {
-      const searchRegex = new RegExp(filters.search, 'i');
-      query.$or = [
-        { companyName: searchRegex },
-        { contactPerson: searchRegex },
-        { mobile: searchRegex },
-        { email: searchRegex },
-        { city: searchRegex },
-      ];
-    }
+    let query: Record<string, any> = { deletedAt: null };
 
     if (filters.status) {
       query.status = filters.status;
+    }
+
+    if (filters.contactOutcome) {
+      query.status = 'Contacted';
+      query.contactOutcome = filters.contactOutcome;
     }
 
     if (filters.city) {
@@ -277,6 +427,8 @@ export class LeadsService {
       query.status = 'New';
       query.assignedTo = null;
       query.claimedBy = null;
+      const slaCondition = slaPoolCondition(filters.slaPool);
+      if (slaCondition) query.$and = [...(query.$and ?? []), slaCondition];
     } else if (filters.assignedTo) {
       const targetUserId = toObjectId(filters.assignedTo);
       if (scopedUserIds && !scopedUserIds.some((id) => id.equals(targetUserId))) {
@@ -300,6 +452,21 @@ export class LeadsService {
       }
     }
 
+    applyFollowUpFilter(query, filters);
+
+    // Same search as the list: exact pass, else typo-tolerant. Kept in $and so the
+    // team-scoping $or above can't replace it.
+    const searchCondition = filters.search ? buildLeadSearchCondition(filters.search) : null;
+    if (searchCondition) {
+      const strictQuery = withSearchCondition(query, searchCondition);
+      if ((await Lead.countDocuments(strictQuery)) > 0) {
+        query = strictQuery;
+      } else {
+        const ids = await fuzzySearchLeadIds(query, filters.search, { createdAt: -1 });
+        query = { ...query, _id: { $in: ids } };
+      }
+    }
+
     const leads = await scopedFind(Lead, query, ctx, { ownerField: 'assignedTo' })
       .sort({ createdAt: -1 })
       .populate('assignedTo claimedBy', 'name email role')
@@ -319,6 +486,8 @@ export class LeadsService {
       'City',
       'Source',
       'Status',
+      'Contact Outcome',
+      'Contact Remark',
       'Assigned To',
       'Claimed By',
       'Next Action Date',
@@ -359,6 +528,8 @@ export class LeadsService {
         escapeCsv(l.city || ''),
         escapeCsv(l.source),
         escapeCsv(l.status),
+        escapeCsv(l.status === 'Contacted' ? l.contactOutcome || '' : ''),
+        escapeCsv(l.status === 'Contacted' ? l.contactRemark || '' : ''),
         escapeCsv(assignedToName),
         escapeCsv(claimedByName),
         escapeCsv(nextAction),
@@ -373,7 +544,11 @@ export class LeadsService {
     return '\uFEFFsep=,\r\n' + [headers.join(','), ...rows].join('\r\n');
   }
 
-  static async getLead(id: string, ctx: RequestContext): Promise<ILead> {
+  /**
+   * `teamRead`: a Sales Manager may also open (view only) a lead held by their team.
+   * Only the read endpoints pass it, so every change still needs the lead to be theirs.
+   */
+  static async getLead(id: string, ctx: RequestContext, opts: { teamRead?: boolean } = {}): Promise<ILead> {
     if (!Types.ObjectId.isValid(id)) throw new NotFoundError('Lead not found');
 
     const now = new Date();
@@ -393,32 +568,7 @@ export class LeadsService {
         (existing.claimedAt && existing.claimedAt.getTime() < cutoff24h.getTime());
 
       if (isBreached) {
-        const prevClaimedBy = existing.claimedBy;
-        const prevClaimedById = prevClaimedBy ? prevClaimedBy.toString() : null;
-
-        existing.claimedBy = null as any;
-        existing.assignedTo = null as any;
-        existing.claimedAt = null as any;
-        existing.slaTimerEnd = null as any;
-        existing.statusHistory = existing.statusHistory || [];
-        existing.statusHistory.push({
-          from: 'New',
-          to: 'New',
-          changedBy: prevClaimedBy,
-          reason: 'Auto-released to Unclaimed pool: 24h SLA breached without any action/response taken.',
-          changedAt: now,
-        });
-        await existing.save();
-
-        if (prevClaimedById && mongoose.connection.readyState === 1) {
-          void notify({
-            userId: prevClaimedById,
-            type: 'leads.sla_breached_unclaimed',
-            title: 'Lead SLA Breached - Claim Released',
-            body: `Lead "${existing.companyName}" was returned to the Unclaimed pool because no action was logged within 24 hours of claiming.`,
-            link: `/leads/${existing._id}`,
-          });
-        }
+        await releaseBreachedLead(existing, now);
       }
     }
 
@@ -434,7 +584,12 @@ export class LeadsService {
       const isRejectedBy = lead.rejectedBy && scopedUserIds.some((uid) => uid.equals(lead.rejectedBy as any));
       const isUnassignedNew = !lead.assignedTo && lead.status === 'New';
 
-      if (!isAssigned && !isClaimed && !isCreator && !isRejectedBy && !isUnassignedNew) {
+      const teamIds = opts.teamRead ? await LeadsService.salesTeamUserIds(ctx) : null;
+      const isTeamLead =
+        !!teamIds?.length &&
+        [lead.assignedTo, lead.claimedBy].some((holder) => holder && teamIds.includes(String(holder)));
+
+      if (!isAssigned && !isClaimed && !isCreator && !isRejectedBy && !isUnassignedNew && !isTeamLead) {
         throw new ForbiddenError('You do not have permission to view this lead');
       }
     }
@@ -802,32 +957,7 @@ export class LeadsService {
         (targetLead.claimedAt && targetLead.claimedAt.getTime() < cutoff24h.getTime());
 
       if (isBreached) {
-        const prevClaimedBy = targetLead.claimedBy;
-        const prevClaimedById = prevClaimedBy ? prevClaimedBy.toString() : null;
-
-        targetLead.claimedBy = null as any;
-        targetLead.assignedTo = null as any;
-        targetLead.claimedAt = null as any;
-        targetLead.slaTimerEnd = null as any;
-        targetLead.statusHistory = targetLead.statusHistory || [];
-        targetLead.statusHistory.push({
-          from: 'New',
-          to: 'New',
-          changedBy: prevClaimedBy,
-          reason: 'Auto-released to Unclaimed pool: 24h SLA breached without any action/response taken.',
-          changedAt: now,
-        });
-        await targetLead.save();
-
-        if (prevClaimedById && mongoose.connection.readyState === 1) {
-          void notify({
-            userId: prevClaimedById,
-            type: 'leads.sla_breached_unclaimed',
-            title: 'Lead SLA Breached - Claim Released',
-            body: `Lead "${targetLead.companyName}" was returned to the Unclaimed pool because no action was logged within 24 hours of claiming.`,
-            link: `/leads/${targetLead._id}`,
-          });
-        }
+        await releaseBreachedLead(targetLead, now);
       }
     }
 
@@ -1208,6 +1338,53 @@ export class LeadsService {
   }
 
   /**
+   * Mark a lead as Contacted with an outcome (Rejected / Call Back / Not Connected /
+   * Fulfilled) and an optional remark. A New lead moves to Contacted; a lead already
+   * Contacted just gets its outcome updated.
+   */
+  static async setContactOutcome(
+    id: string,
+    payload: { outcome: ContactOutcome; remark?: string },
+    ctx: RequestContext,
+  ): Promise<ILead> {
+    const lead = await LeadsService.getLead(id, ctx);
+    const fromStatus = lead.status;
+
+    if (fromStatus !== 'New' && fromStatus !== 'Contacted') {
+      throw new ValidationError(
+        `Contact outcome can only be set on New or Contacted leads (this lead is ${fromStatus}).`,
+      );
+    }
+
+    const now = new Date();
+    const remark = payload.remark?.trim() || '';
+
+    lead.status = 'Contacted';
+    lead.contactOutcome = payload.outcome;
+    lead.contactRemark = remark;
+    lead.contactOutcomeAt = now;
+    if (!lead.firstResponseAt) {
+      lead.firstResponseAt = now;
+      if (!lead.firstCallAt) lead.firstCallAt = now;
+    }
+    lead.updatedBy = toObjectId(ctx.user.id);
+
+    lead.statusHistory = lead.statusHistory || [];
+    lead.statusHistory.push({
+      from: fromStatus,
+      to: 'Contacted',
+      changedBy: toObjectId(ctx.user.id),
+      reason: `Contacted — ${payload.outcome}${remark ? `: ${remark}` : ''}`,
+      cycle: lead.cycle || 1,
+      changedAt: now,
+    });
+
+    await lead.save();
+    await lead.populate('assignedTo claimedBy', 'name email role');
+    return lead;
+  }
+
+  /**
    * List active users/agents for assignment (sales_agent, manager, admin only).
    */
   static async listAgents(): Promise<any[]> {
@@ -1290,7 +1467,7 @@ export class LeadsService {
    * Activity timeline combining status changes, follow-ups, quotations, and campaigns chronologically.
    */
   static async getActivity(id: string, ctx: RequestContext): Promise<{ activities: any[] }> {
-    const lead = await LeadsService.getLead(id, ctx);
+    const lead = await LeadsService.getLead(id, ctx, { teamRead: true });
     if (lead.populate) {
       await lead.populate('callLogs.user statusHistory.changedBy managerApproval.approvedBy', 'name email role');
     }

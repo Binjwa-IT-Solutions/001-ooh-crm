@@ -181,6 +181,8 @@ export async function getMonthlyRegister(
         totalBreakMinutes: r.totalBreakMinutes ?? 0,
         breaks: r.breaks ?? [],
         shiftDetails: r.shiftDetails,
+        isLate: r.isLate,
+        lateMinutes: r.lateMinutes,
         workType: r.workType,
         location: r.checkInGps ? `${r.checkInGps.lat.toFixed(4)}, ${r.checkInGps.lng.toFixed(4)}` : r.workType || 'Office',
         autoClosed: r.autoClosed,

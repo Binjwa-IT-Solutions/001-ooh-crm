@@ -1,8 +1,11 @@
 export type QuotationStatus = 'Draft' | 'Sent' | 'Accepted' | 'Rejected' | 'Expired';
 
 export interface QuotationLineItem {
-  siteId: string | { _id?: string; code?: string; siteCode?: string; city?: string; type?: string; address?: string };
+  /** null for a site typed in by hand — `description` then holds its name. */
+  siteId?: string | { _id?: string; code?: string; siteCode?: string; city?: string; type?: string; address?: string } | null;
   description?: string;
+  /** Free-text size, e.g. "20 x 10 ft" (height x length). */
+  size?: string;
   ratePerDay: number; // paise
   startDate?: string | null;
   endDate?: string | null;
@@ -92,11 +95,15 @@ export interface QuotationFilters {
   leadId?: string;
   agentId?: string;
   createdBy?: string;
+  /** Sales Manager: quotations created by their team (direct reports). */
+  team?: boolean;
 }
 
 export interface CreateQuotationLineInput {
-  siteId: string;
+  /** Omit for a site typed in by hand; `description` then carries its name. */
+  siteId?: string;
   description?: string;
+  size?: string;
   ratePerDay: number; // in rupees from UI
   days?: number;
   discountPercent?: number;
@@ -135,6 +142,7 @@ export interface CreateQuotationFormValues {
 export interface PublicProposalSite {
   siteCode: string;
   description?: string;
+  size?: string;
   city: string;
   type: string;
   startDate?: string | null;

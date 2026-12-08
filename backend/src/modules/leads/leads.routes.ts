@@ -54,6 +54,13 @@ leadRoutes.get(
   asyncHandler(LeadsController.listAgents),
 );
 
+// Sales Manager: the people whose leads show under "Team Leads"
+leadRoutes.get(
+  '/team-members',
+  requirePermission('leads.view'),
+  asyncHandler(LeadsController.listTeamMembers),
+);
+
 leadRoutes.get(
   '/export',
   requirePermission('leads.view'),
@@ -123,6 +130,12 @@ leadRoutes.patch(
   '/:id/status',
   requirePermission('leads.update'),
   asyncHandler(LeadsController.changeStatus),
+);
+
+leadRoutes.patch(
+  '/:id/contact-outcome',
+  requirePermission('leads.update'),
+  asyncHandler(LeadsController.setContactOutcome),
 );
 
 leadRoutes.patch(

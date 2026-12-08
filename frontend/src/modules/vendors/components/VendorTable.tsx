@@ -91,6 +91,7 @@ export default function VendorTable({
                 "PAN",
                 "Rating",
                 "Status",
+                "Created By",
                 "Actions",
               ].map((heading) => (
                 <th
@@ -107,7 +108,7 @@ export default function VendorTable({
             {loading ? (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="px-4 py-12 text-center text-sm text-[#667085]"
                 >
                   Loading vendors...
@@ -191,6 +192,11 @@ export default function VendorTable({
                     />
                   </td>
 
+                  {/* Created By */}
+                  <td className="px-4 py-4">
+                    <CreatedBy vendor={vendor} />
+                  </td>
+
                   {/* Actions */}
                   <td className="px-4 py-4">
                     <div className="flex gap-2">
@@ -235,7 +241,7 @@ export default function VendorTable({
             {!loading && !vendors.length && (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="px-4 py-12 text-center text-sm text-[#667085]"
                 >
                   No vendors found
@@ -333,6 +339,33 @@ export default function VendorTable({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/* =========================
+   CREATED BY
+========================= */
+
+function CreatedBy({ vendor }: { vendor: Vendor }) {
+  const creator =
+    vendor.createdBy && typeof vendor.createdBy === "object"
+      ? vendor.createdBy
+      : null;
+  const created = vendor.createdAt
+    ? new Date(vendor.createdAt).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : null;
+
+  return (
+    <div className="whitespace-nowrap">
+      <p className="text-sm font-semibold text-[#344054]">
+        {creator?.name || "—"}
+      </p>
+      {created && <p className="text-xs text-[#667085]">{created}</p>}
     </div>
   );
 }

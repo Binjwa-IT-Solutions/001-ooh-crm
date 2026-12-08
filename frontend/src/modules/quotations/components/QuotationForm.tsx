@@ -20,10 +20,16 @@ import type { Quotation } from "../types";
 import LeadCombobox from "./LeadCombobox";
 import SiteCombobox, { SiteOption } from "./SiteCombobox";
 import { readImageFile, useCompanySignature } from "@/shared/document-signature";
+import { GST_RATES, gstTotalLabel } from "../tax";
 
 interface QuotationLineForm {
+  /** "" when the site name was typed by hand. */
   siteId: string;
+  /** Site name shown on the quotation — picked label or typed text. */
   description: string;
+  /** Display size, typed by hand (feet). */
+  sizeHeight: string;
+  sizeLength: string;
   ratePerDay: number;
   days: number;
   hasCustomDates: boolean;
@@ -38,6 +44,38 @@ interface Props {
   initialQuote?: Quotation | null;
   onBack: () => void;
   onSuccess: (quotation: Quotation) => void;
+}
+
+/** "20 x 10 ft" (height x length); "" when neither is filled. */
+function composeSize(height: string, length: string): string {
+  const h = height.trim();
+  const l = length.trim();
+  if (!h && !l) return "";
+  return `${h || "?"} x ${l || "?"} ft`;
+}
+
+/** Splits a saved "20 x 10 ft" back into height and length. */
+function parseSize(size?: string): { sizeHeight: string; sizeLength: string } {
+  const m = (size || "").match(/^\s*(.*?)\s*[x×]\s*(.*?)\s*(?:ft)?\s*$/i);
+  if (!m) return { sizeHeight: size?.trim() || "", sizeLength: "" };
+  const clean = (v: string) => (v === "?" ? "" : v);
+  return { sizeHeight: clean(m[1]), sizeLength: clean(m[2]) };
+}
+
+function emptyLine(discountPercent = 0, taxPercent = 18): QuotationLineForm {
+  return {
+    siteId: "",
+    description: "",
+    sizeHeight: "",
+    sizeLength: "",
+    ratePerDay: 0,
+    days: 30,
+    hasCustomDates: false,
+    startDate: "",
+    endDate: "",
+    discountPercent,
+    taxPercent,
+  };
 }
 
 export default function QuotationForm({ initialLeadId, initialQuote, onBack, onSuccess }: Props) {
@@ -55,8 +93,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
   const [clientCity, setClientCity] = useState<string>("");
   const [clientState, setClientState] = useState<string>("");
   const [isInterState, setIsInterState] = useState<boolean>(false);
-  const [overallDiscount, setOverallDiscount] = useState<number>(0);
-  const [overallTaxRate, setOverallTaxRate] = useState<number>(18);
+  const [overallDiscount] = useState<number>(0);
   const [notes, setNotes] = useState<string>("");
   const [validUntil, setValidUntil] = useState<string>(
     new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
@@ -100,19 +137,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
     setTermsList((prev) => prev.filter((_, i) => i !== index));
   }
 
-  const [lineItems, setLineItems] = useState<QuotationLineForm[]>([
-    {
-      siteId: "",
-      description: "",
-      ratePerDay: 0,
-      days: 30,
-      hasCustomDates: false,
-      startDate: "",
-      endDate: "",
-      discountPercent: 0,
-      taxPercent: 18,
-    },
-  ]);
+  const [lineItems, setLineItems] = useState<QuotationLineForm[]>([emptyLine()]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +176,6 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
       if (q.clientCity) setClientCity(q.clientCity);
       if (q.clientState) setClientState(q.clientState);
       if (q.isInterState !== undefined) setIsInterState(Boolean(q.isInterState));
-      if (q.taxPercent !== undefined) setOverallTaxRate(q.taxPercent);
       if (q.notes) setNotes(q.notes);
       if (q.validUntil) {
         setValidUntil(new Date(q.validUntil).toISOString().slice(0, 10));
@@ -176,10 +200,11 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
       if (q.sites && q.sites.length > 0) {
         setLineItems(
           q.sites.map((item) => {
-            const siteObj: any = typeof item.siteId === "object" ? item.siteId : null;
+            const siteObj: any = item.siteId && typeof item.siteId === "object" ? item.siteId : null;
             return {
-              siteId: siteObj?._id || String(item.siteId),
+              siteId: siteObj?._id || (typeof item.siteId === "string" ? item.siteId : ""),
               description: item.description || siteObj?.location || siteObj?.name || "",
+              ...parseSize(item.size),
               ratePerDay: Number(item.ratePerDay ? item.ratePerDay / 100 : 1000),
               days: item.days || 30,
               hasCustomDates: Boolean(item.startDate && item.endDate),
@@ -216,20 +241,44 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
   }
 
   function handleAddLineItem() {
+    // A new site starts with the GST rate of the last one.
     setLineItems((prev) => [
       ...prev,
-      {
-        siteId: "",
-        description: "",
-        ratePerDay: 0,
-        days: 30,
-        hasCustomDates: false,
-        startDate: "",
-        endDate: "",
-        discountPercent: overallDiscount,
-        taxPercent: overallTaxRate,
-      },
+      emptyLine(overallDiscount, prev[prev.length - 1]?.taxPercent ?? 18),
     ]);
+  }
+
+  /** Typed into the site box: the text is the site name and no site is linked. */
+  function handleSiteTyped(index: number, text: string) {
+    setLineItems((prev) =>
+      prev.map((line, i) => (i === index ? { ...line, siteId: "", description: text } : line))
+    );
+  }
+
+  /** Picked a site from the inventory: link it and pre-fill name, size and rate. */
+  function handleSitePicked(index: number, found: SiteOption) {
+    setLineItems((prev) =>
+      prev.map((line, i) => {
+        if (i !== index) return line;
+        const code = found.atrNo || found.siteCode || found.code || "SITE";
+        const loc = found.location || found.name || "Media Site";
+        const city = found.city || "Indore";
+        const type = found.mediaType || found.type || "Hoarding";
+        const height = found.sizeHeight ?? found.height;
+        const width = found.sizeWidth ?? found.width;
+        const next: QuotationLineForm = {
+          ...line,
+          siteId: found._id,
+          description: `${code} - ${loc} (${type}, ${city})`,
+          // Keep a size already typed; otherwise take the site's own.
+          sizeHeight: line.sizeHeight || (height ? String(height) : ""),
+          sizeLength: line.sizeLength || (width ? String(width) : ""),
+        };
+        if (found.ratePerDay) next.ratePerDay = found.ratePerDay;
+        else if (found.baseCostPerDay) next.ratePerDay = found.baseCostPerDay / 100;
+        return next;
+      })
+    );
   }
 
   function handleRemoveLineItem(index: number) {
@@ -240,22 +289,6 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
     setLineItems((prev) => {
       const copy = [...prev];
       copy[index] = { ...copy[index], [field]: val };
-
-      if (field === "siteId") {
-        const found = sites.find((s) => s._id === val);
-        if (found) {
-          const code = found.atrNo || found.siteCode || found.code || "SITE";
-          const loc = found.location || found.name || "Media Site";
-          const city = found.city || "Indore";
-          const type = found.mediaType || found.type || "Hoarding";
-          copy[index].description = `${code} - ${loc} (${type}, ${city})`;
-          if (found.ratePerDay) {
-            copy[index].ratePerDay = found.ratePerDay;
-          } else if (found.baseCostPerDay) {
-            copy[index].ratePerDay = found.baseCostPerDay / 100;
-          }
-        }
-      }
 
       // Auto update days when custom dates change
       if ((field === "startDate" || field === "endDate") && copy[index].hasCustomDates) {
@@ -283,14 +316,17 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
     const baseAmt = days * (item.ratePerDay || 0);
     const disc = baseAmt * ((item.discountPercent || 0) / 100);
     const taxableAmt = baseAmt - disc;
-    return { days, baseAmt, disc, taxableAmt };
+    // GST is per line, at the rate chosen on that line (as the server computes it).
+    const taxAmt = taxableAmt * ((item.taxPercent ?? 18) / 100);
+    return { days, baseAmt, disc, taxableAmt, taxAmt };
   });
 
   const grossTotal = computedLines.reduce((acc, curr) => acc + curr.baseAmt, 0);
   const totalDiscount = computedLines.reduce((acc, curr) => acc + curr.disc, 0);
   const subtotal = computedLines.reduce((acc, curr) => acc + curr.taxableAmt, 0);
-  const taxAmount = subtotal * (overallTaxRate / 100);
+  const taxAmount = computedLines.reduce((acc, curr) => acc + curr.taxAmt, 0);
   const total = subtotal + taxAmount;
+  const gstLabel = gstTotalLabel(lineItems.map((l) => l.taxPercent));
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -301,8 +337,8 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
       return;
     }
 
-    if (lineItems.length === 0 || lineItems.some((l) => !l.siteId)) {
-      setError("Please select at least one Media Site for the quotation.");
+    if (lineItems.length === 0 || lineItems.some((l) => !l.siteId && !l.description.trim())) {
+      setError("Each site line needs a Media Site — pick one from the list or type its name.");
       return;
     }
 
@@ -339,12 +375,14 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
         sites: lineItems.map((item, idx) => {
           const computed = computedLines[idx] || { days: 30 };
           return {
-            siteId: item.siteId,
-            description: item.description,
+            // No siteId = a site typed in by hand; its name travels in description.
+            siteId: item.siteId || undefined,
+            description: item.description.trim(),
+            size: composeSize(item.sizeHeight, item.sizeLength),
             ratePerDay: Number(item.ratePerDay || 0),
             days: computed.days,
             discountPercent: Number(item.discountPercent || 0),
-            taxPercent: Number(overallTaxRate || 18),
+            taxPercent: Number(item.taxPercent ?? 18),
             // Start and End dates are optional (sent only if specifically specified)
             startDate: item.hasCustomDates && item.startDate ? new Date(item.startDate).toISOString() : undefined,
             endDate: item.hasCustomDates && item.endDate ? new Date(item.endDate).toISOString() : undefined,
@@ -517,7 +555,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
 
         <div className="space-y-4">
           {lineItems.map((item, index) => {
-            const lineComputed = computedLines[index] || { days: 30, taxableAmt: 0 };
+            const lineComputed = computedLines[index];
 
             return (
               <div
@@ -530,9 +568,14 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                     <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-[#8B2424] dark:bg-rose-950/40 dark:text-rose-300 shrink-0">
                       Site #{index + 1}
                     </span>
-                    {item.siteId && item.description && (
+                    {item.description.trim() && (
                       <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 truncate max-w-xs sm:max-w-md">
                         {item.description}
+                      </span>
+                    )}
+                    {item.description.trim() && !item.siteId && (
+                      <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                        Typed
                       </span>
                     )}
                   </div>
@@ -561,22 +604,58 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                   </div>
                 </div>
 
-                {/* 5-Column Compact Grid */}
+                {/* Row 1: site + size */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 text-xs">
-                  {/* Site Picker with Searchable Combobox */}
-                  <div className="lg:col-span-4">
+                  {/* Site: type a name or pick from the inventory */}
+                  <div className="sm:col-span-2 lg:col-span-8">
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
                       Choose Hoarding / Media Site *
                     </label>
                     <SiteCombobox
                       sites={sites}
+                      value={item.description}
                       selectedSiteId={item.siteId}
-                      onSelect={(val) => handleLineItemChange(index, "siteId", val)}
+                      onType={(text) => handleSiteTyped(index, text)}
+                      onPick={(site) => handleSitePicked(index, site)}
                     />
                   </div>
 
+                  {/* Size (height x length), typed by hand */}
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
+                      Size (Height × Length, ft)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={item.sizeHeight}
+                        onChange={(e) => handleLineItemChange(index, "sizeHeight", e.target.value)}
+                        placeholder="Height"
+                        maxLength={20}
+                        aria-label="Height (ft)"
+                        className="h-9 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-bold text-gray-900 outline-none placeholder:font-normal placeholder:text-gray-400 focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+                      />
+                      <span className="shrink-0 text-gray-400">×</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={item.sizeLength}
+                        onChange={(e) => handleLineItemChange(index, "sizeLength", e.target.value)}
+                        placeholder="Length"
+                        maxLength={20}
+                        aria-label="Length (ft)"
+                        className="h-9 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-bold text-gray-900 outline-none placeholder:font-normal placeholder:text-gray-400 focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+                      />
+                      <span className="shrink-0 text-[10px] font-semibold text-gray-400">ft</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Row 2: duration, rate, discount, tax */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
                   {/* Duration in Days (Primary Input) */}
-                  <div className="lg:col-span-2">
+                  <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-[10px] font-bold text-gray-400 uppercase">
                         Duration *
@@ -608,7 +687,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                   </div>
 
                   {/* Rate / Day */}
-                  <div className="lg:col-span-2">
+                  <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
                       Rate / Day (₹)
                     </label>
@@ -622,7 +701,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                   </div>
 
                   {/* Discount (%) */}
-                  <div className="lg:col-span-2">
+                  <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
                       Discount (%)
                     </label>
@@ -643,19 +722,20 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                   </div>
 
                   {/* Tax (% GST) */}
-                  <div className="lg:col-span-2">
+                  <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
                       Tax (% GST)
                     </label>
                     <select
-                      value={item.taxPercent ?? 18}
+                      value={String(item.taxPercent ?? 18)}
                       onChange={(e) => handleLineItemChange(index, "taxPercent", Number(e.target.value))}
-                      className="h-9 w-full rounded-lg border border-gray-200 bg-white px-2 text-xs font-bold text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+                      className="h-9 w-full rounded-lg border border-gray-200 bg-white pl-2.5 pr-8 py-0 text-xs leading-9 font-bold text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
                     >
-                      <option value={18}>18% GST</option>
-                      <option value={12}>12% GST</option>
-                      <option value={5}>5% GST</option>
-                      <option value={0}>0% (Exempt)</option>
+                      {GST_RATES.map((rate) => (
+                        <option key={rate} value={String(rate)}>
+                          {rate === 0 ? "0% (Exempt)" : `${rate}% GST`}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
@@ -706,6 +786,11 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                         </span>
                       </>
                     )}
+                    <span>&bull;</span>
+                    <span>
+                      GST ({item.taxPercent ?? 18}%):{" "}
+                      <strong className="text-gray-800 dark:text-gray-200">₹{lineComputed.taxAmt.toLocaleString("en-IN")}</strong>
+                    </span>
                   </div>
                   <span className="font-bold text-[#8B2424] dark:text-rose-400 text-xs">
                     Line Total: ₹{lineComputed.taxableAmt.toLocaleString("en-IN")}
@@ -740,7 +825,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
               </span>
             </div>
             <div className="flex justify-between text-gray-600 dark:text-gray-400">
-              <span>GST ({overallTaxRate}%):</span>
+              <span>{gstLabel}:</span>
               <span className="font-semibold text-gray-900 dark:text-white">
                 ₹{taxAmount.toLocaleString("en-IN")}
               </span>

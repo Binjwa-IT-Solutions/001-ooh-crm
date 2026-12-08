@@ -15,6 +15,7 @@ import {
   Building2,
 } from "lucide-react";
 import type { Quotation } from "../types";
+import { gstBillingLabel } from "../tax";
 import { quotationsApi } from "../api";
 import { api } from "@/shared/api/client";
 
@@ -379,7 +380,7 @@ export default function QuotationTracking({
               <div className="flex justify-between border-b border-gray-100 pb-2 dark:border-slate-800">
                 <span className="text-gray-500">Tax Type:</span>
                 <span className="font-semibold text-gray-800 dark:text-gray-200">
-                  {quotation.isInterState ? "IGST (18%)" : "CGST+SGST (18%)"}
+                  {gstBillingLabel(quotation.isInterState, (quotation.sites || []).map((s) => s.taxPercent), quotation.taxPercent ?? 18)}
                 </span>
               </div>
 

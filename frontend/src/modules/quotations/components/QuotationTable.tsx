@@ -61,6 +61,8 @@ interface Props {
   onTrack: (quotation: Quotation) => void;
   onEdit: (quotation: Quotation) => void;
   canEdit?: boolean;
+  /** Show who created each quotation (team view). */
+  showCreator?: boolean;
 }
 
 export default function QuotationTable({
@@ -76,6 +78,7 @@ export default function QuotationTable({
   onTrack,
   onEdit,
   canEdit = true,
+  showCreator = false,
 }: Props) {
   if (quotations.length === 0) {
     return (
@@ -137,6 +140,11 @@ export default function QuotationTable({
                     <div className="text-[10px] text-gray-400">
                       {formatDate(q.createdAt)}
                     </div>
+                    {showCreator && typeof q.createdBy === "object" && q.createdBy?.name && (
+                      <div className="text-[10px] font-semibold text-gray-600 dark:text-gray-300">
+                        by {q.createdBy.name}
+                      </div>
+                    )}
                   </td>
 
                   {/* Client & Lead */}

@@ -163,8 +163,8 @@ export class AuthService {
         }
       }
 
+      // Department follows the CRM role (none for the plain Employee role).
       const hasRequiredFields = Boolean(
-        employeeDoc.department &&
         employeeDoc.designation &&
         employeeDoc.dateOfJoining &&
         employeeDoc.mobile
@@ -496,7 +496,7 @@ export class AuthService {
     email: string,
     passwordPlain: string,
     meta: LoginRequestMeta = {},
-  ): Promise<LoginChallenge | AdminApprovalRequired> {
+  ): Promise<LoginChallenge | AdminApprovalRequired | AuthSession> {
     const submittedDeviceIdHash = meta.deviceId ? sha256(meta.deviceId) : null;
     const submittedLocation = meta.location ? normalizeLoginLocation(meta.location) : null;
     const user = await AuthUser.findOne({ email: email.trim().toLowerCase() }).select(
@@ -541,6 +541,27 @@ export class AuthService {
     if (user.status !== 'Active' || user.deletedAt) {
       recordFailedLogin();
       throw new UnauthorizedError('This account is inactive. Contact your administrator.');
+    }
+
+    // DEVELOPMENT ONLY (MFA_DISABLED=true, never in production): password alone signs in —
+    // no OTP, no authenticator, no location approval.
+    if (config.mfa.disabledForDev) {
+      user.lastLoginAt = new Date();
+      await user.save();
+      void auditService.record({
+        action: 'login',
+        entity: 'Auth',
+        actorId: String(user._id),
+        actorEmail: user.email,
+        actorRole: user.role,
+        method: 'POST',
+        path: '/api/auth/login',
+        statusCode: 200,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        changes: [{ field: 'mfa', from: 'required', to: 'skipped_dev_mfa_disabled' }],
+      });
+      return AuthService.createSession(user, { ip: meta.ip, userAgent: meta.userAgent });
     }
 
     const deviceIdHash = submittedDeviceIdHash;

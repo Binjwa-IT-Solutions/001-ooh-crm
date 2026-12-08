@@ -30,7 +30,8 @@ export const getVendors = async (filters: any = {}) => {
   if (registrationStatus) query.registrationStatus = registrationStatus;
   if (vendorType) query.vendorType = vendorType;
 
-  return Vendor.find(query).sort({ createdAt: -1 });
+  // Who added each vendor, for the "Created By" column
+  return Vendor.find(query).sort({ createdAt: -1 }).populate("createdBy", "name role");
 };
 
 export const getVendorFilters = async () => {

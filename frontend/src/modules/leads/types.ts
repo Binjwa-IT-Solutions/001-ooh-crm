@@ -21,6 +21,10 @@ export type LeadStatus =
   | 'duplicate'
   | 'Rejected';
 
+/** Outcome of contacting a lead (sub-status shown under "Contacted"). */
+export const CONTACT_OUTCOMES = ['Rejected', 'Call Back', 'Not Connected', 'Fulfilled'] as const;
+export type ContactOutcome = (typeof CONTACT_OUTCOMES)[number];
+
 export const STATUS_TRANSITIONS: Record<string, LeadStatus[]> = {
   New: ['Contacted', 'Lost', 'Rejected'],
   Contacted: ['Interested', 'Lost', 'Rejected'],
@@ -38,7 +42,16 @@ export const STATUS_TRANSITIONS: Record<string, LeadStatus[]> = {
 export type LocationPreference = 'Airport' | 'Highway' | 'Mall' | 'Metro' | 'Other';
 
 export const FOLLOW_UP_TYPES = ['Call', 'Meeting', 'WhatsApp', 'Email', 'Visit', 'Other'] as const;
-export type FollowUpType = (typeof FOLLOW_UP_TYPES)[number];
+/** One of FOLLOW_UP_TYPES (suggested), or any custom type the user types in. */
+export type FollowUpType = string;
+
+/** Suggestions for "Delay Responsibility"; any typed text is also accepted. */
+export const DELAY_RESPONSIBILITIES = [
+  'Agent / Sales Rep',
+  'Client Delay',
+  'Operations / Media Site',
+  'Management Review',
+] as const;
 
 export const FOLLOW_UP_REASONS = [
   'Requirement Gathering',
@@ -162,9 +175,16 @@ export interface Lead {
   rejectedBy?: any;
   rejectedAt?: string | null;
   firstResponseAt?: string | null;
+  contactOutcome?: ContactOutcome | null;
+  contactRemark?: string;
+  contactOutcomeAt?: string | null;
   firstCallAt?: string | null;
   qualifiedAt?: string | null;
   slaTimerEnd?: string | null;
+  /** Last time a claim breached the 24h SLA and the lead went back to the pool. */
+  slaReleasedAt?: string | null;
+  slaReleasedFrom?: string | { _id?: string; name?: string } | null;
+  slaReleaseCount?: number;
   nextActionDate?: string | null;
   managerApproval?: ManagerApproval | null;
   statusHistory?: Array<{ from?: string; to: string; changedBy?: any; reason?: string; cycle?: number; changedAt: string }>;
@@ -202,6 +222,8 @@ export interface LeadListQuery {
   search?: string;
   assignedTo?: string;
   assignedToMe?: boolean;
+  /** Sales Manager: leads held by their team (direct reports). */
+  team?: boolean;
   unassigned?: boolean;
   overdueOnly?: boolean;
   fromDate?: string;
@@ -209,7 +231,20 @@ export interface LeadListQuery {
   sortBy?: 'receivedAt' | 'createdAt' | 'claimedAt' | 'companyName' | 'source' | 'nextActionDate';
   /** yes = a follow-up has been logged; no = not contacted yet */
   contacted?: 'yes' | 'no';
+  /** Contacted leads with this outcome. */
+  contactOutcome?: ContactOutcome | '';
+  /** Next follow-up: today, upcoming (after today) or missed (before today). */
+  followUp?: 'today' | 'upcoming' | 'missed' | '';
+  /** Unclaimed pool: breached = returned after a breached claim; fresh = never. */
+  slaPool?: 'breached' | 'fresh' | '';
   sortDir?: 'asc' | 'desc';
+}
+
+/** True when the lead came back to the pool because a claim breached the 24h SLA. */
+export function wasSlaReleased(lead: Pick<Lead, 'slaReleasedAt' | 'statusHistory'>): boolean {
+  if (lead.slaReleasedAt) return true;
+  // Leads released before slaReleasedAt existed only carry it in their history.
+  return (lead.statusHistory ?? []).some((h) => h.reason?.startsWith('Auto-released to Unclaimed pool'));
 }
 
 export type LeadFilters = LeadListQuery;
