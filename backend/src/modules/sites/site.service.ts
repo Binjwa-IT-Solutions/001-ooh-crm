@@ -45,7 +45,7 @@ export interface AtrViewer {
 const SEE_ALL_ATR_ROLES = ["admin", "manager", "finance"];
 
 /** ATRs from before the split can only be edited by those who could edit them before. */
-const LEGACY_ATR_EDITOR_ROLES = ["admin", "ops", "ops_manager"];
+const LEGACY_ATR_EDITOR_ROLES = ["admin", "manager", "ops", "ops_manager"];
 
 /** Login ids whose ATRs this viewer may see; null = everyone's. */
 export async function visibleCreatorIds(

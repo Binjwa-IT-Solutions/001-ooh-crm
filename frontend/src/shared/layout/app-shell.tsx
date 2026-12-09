@@ -39,6 +39,7 @@ import NotificationBell from './NotificationBell';
 import { ChatbotNavButton } from '../chatbot/ChatbotNavButton';
 import { AttendanceNavButton } from '@/modules/hr/components/attendance-nav-button';
 import ProfileMenu from './ProfileMenu';
+import { EscapeToGoBack } from './back-navigation';
 import { PageHeaderProvider } from './page-header-context';
 import { PageHeader } from './page-header';
 import { EmployeesNavIcon, InterviewsNavIcon, UserManagementNavIcon } from './nav-icons';
@@ -63,6 +64,13 @@ interface NavGroup {
  */
 const SALES_ONLY = ['sales_manager', 'sales_agent'];
 
+/**
+ * Finance likewise keeps sites.view for the quotation site picker, but the
+ * Operation ATR page is not theirs (decided 2026-12-09). Finance sees the
+ * Operations "Campaigns" page, not the Sales "My Campaigns" one.
+ */
+const NOT_FOR_SALES_OR_FINANCE = [...SALES_ONLY, 'finance'];
+
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Overview',
@@ -83,6 +91,8 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'My Campaigns',
         icon: Megaphone,
         permission: 'campaigns.view',
+        // Finance uses the Operations "Campaigns" page instead (decided 2026-12-09).
+        hideForRoles: ['finance'],
       },
     ],
   },
@@ -101,7 +111,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'OPERATIONS',
     items: [
       { href: '/vendors', label: 'Vendors', icon: Building2, permission: 'vendors.view' },
-      { href: '/sites', label: 'Operation ATR', icon: MapPin, permission: 'sites.view', hideForRoles: SALES_ONLY },
+      { href: '/sites', label: 'Operation ATR', icon: MapPin, permission: 'sites.view', hideForRoles: NOT_FOR_SALES_OR_FINANCE },
       {
         href: '/purchase-orders',
         label: 'Purchase Orders',
@@ -190,13 +200,13 @@ export const NAV_GROUPS: NavGroup[] = [
         href: '/security/approvals',
         label: 'Login approvals',
         icon: ShieldCheck,
-        roles: ['admin', 'hr'],
+        roles: ['admin', 'manager', 'hr'],
       },
       {
         href: '/settings/company',
         label: 'Company settings',
         icon: Building2,
-        roles: ['admin'],
+        roles: ['admin', 'manager'],
       },
     ],
   },
@@ -233,6 +243,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-white font-sans">
+      <EscapeToGoBack />
       {/* Mobile sidebar backdrop */}
       {sidebarOpen && (
         <div

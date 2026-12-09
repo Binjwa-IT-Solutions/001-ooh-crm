@@ -15,6 +15,7 @@ import {
   ActivityItem,
   LogCallValues,
   LEAD_DOCUMENT_TYPES,
+  CONTACT_OUTCOME_STYLES,
   type LeadDocument,
   type LeadDocumentType,
 } from '@/modules/leads/types';
@@ -23,6 +24,7 @@ import { LeadsSelect } from '@/modules/leads/components/leads-select';
 import LogCallModal from '@/modules/leads/component/log-call-modal';
 import EditLeadModal from '@/modules/leads/component/edit-lead-modal';
 import { useAuth } from '@/shared/auth/auth-context';
+import { BackButton } from '@/shared/layout/back-navigation';
 import { sessionStore } from '@/shared/auth/session-store';
 import { appConfig } from '@/shared/config';
 import { getCampaigns } from '@/modules/campaigns/api';
@@ -216,6 +218,33 @@ export default function LeadDetailPage() {
   const [isApprovingManager, setIsApprovingManager] = useState(false);
   const [approvalMessage, setApprovalMessage] = useState<string | null>(null);
 
+  // Contact remark (saved with "Mark as Contacted") — inline edit on the Information tab
+  const [isEditingRemark, setIsEditingRemark] = useState(false);
+  const [remarkDraft, setRemarkDraft] = useState('');
+  const [isSavingRemark, setIsSavingRemark] = useState(false);
+  const [remarkError, setRemarkError] = useState('');
+
+  const startEditRemark = () => {
+    setRemarkDraft(lead?.contactRemark || '');
+    setRemarkError('');
+    setIsEditingRemark(true);
+  };
+
+  const saveRemark = async () => {
+    if (!lead) return;
+    setIsSavingRemark(true);
+    setRemarkError('');
+    try {
+      await leadsApi.updateContactRemark(lead._id || lead.id, remarkDraft.trim());
+      setIsEditingRemark(false);
+      await mutate();
+    } catch (err: unknown) {
+      setRemarkError(err instanceof Error ? err.message : 'Could not save the remark');
+    } finally {
+      setIsSavingRemark(false);
+    }
+  };
+
   // Re-assign Agent state
   const [agentsList, setAgentsList] = useState<{ _id: string; name: string; email: string; role: string }[]>([]);
   const [isReassigning, setIsReassigning] = useState(false);
@@ -367,6 +396,18 @@ export default function LeadDetailPage() {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [menuAnchorRect, setMenuAnchorRect] = useState<{ top: number; bottom: number; right: number } | null>(null);
 
+  // Esc closes the "more" menu first (instead of going back a page).
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setMoreMenuOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [moreMenuOpen]);
+
   useEffect(() => {
     if (!moreMenuOpen) return;
     const handleClose = () => setMoreMenuOpen(false);
@@ -455,6 +496,10 @@ export default function LeadDetailPage() {
       setIsQualifying(false);
     }
   };
+
+  // A rejected lead is restored to whoever it belonged to, or to the Unclaimed pool if nobody had it.
+  const rejectedOwner = lead?.assignedTo?.name || lead?.claimedBy?.name;
+  const restoreLabel = rejectedOwner ? `Restore to ${rejectedOwner}'s leads` : 'Restore to Unclaimed Pool';
 
   const executeStatusChange = async (newStatus: LeadStatus, reason?: string) => {
     setIsUpdatingStatus(true);
@@ -668,11 +713,11 @@ export default function LeadDetailPage() {
             <Button
               variant="secondary"
               isLoading={isUpdatingStatus}
-              onClick={() => executeStatusChange('New', 'Restored to Unclaimed pool from Rejected')}
+              onClick={() => executeStatusChange('New')}
               className="!h-9 !px-3 inline-flex items-center gap-1.5 border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 !text-xs font-semibold shadow-2xs"
             >
               <RotateCw className="w-3.5 h-3.5 shrink-0" />
-              <span>Restore to Pool</span>
+              <span>{restoreLabel}</span>
             </Button>
           ) : ['Won', 'Lost'].includes(lead.status) ? (
             <Button
@@ -755,6 +800,8 @@ export default function LeadDetailPage() {
               <circle cx="5" cy="12" r="2" />
             </svg>
           </button>
+
+          <BackButton fallback="/leads" />
         </div>
       </div>
 
@@ -792,11 +839,11 @@ export default function LeadDetailPage() {
           <Button
             variant="secondary"
             isLoading={isUpdatingStatus}
-            onClick={() => executeStatusChange('New', 'Restored to Unclaimed pool from Rejected')}
+            onClick={() => executeStatusChange('New')}
             className="!h-8 !px-3 inline-flex items-center gap-1.5 border border-rose-300 bg-white text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300 !text-xs font-semibold shadow-2xs self-start sm:self-auto"
           >
             <RotateCw className="w-3.5 h-3.5 shrink-0" />
-            <span>Restore Lead to Pool</span>
+            <span>{restoreLabel}</span>
           </Button>
         </div>
       )}
@@ -920,6 +967,87 @@ export default function LeadDetailPage() {
                 <p className="text-base text-slate-800 dark:text-slate-200">
                   {formatDateTime(lead.firstResponseAt)}
                 </p>
+              </div>
+            )}
+            {lead.transfer?.fromName && (
+              <div className="sm:col-span-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 dark:border-sky-900 dark:bg-sky-950/40">
+                <h3 className="text-xs font-semibold text-sky-700 uppercase tracking-wider mb-1 dark:text-sky-300">
+                  Transferred Lead
+                </h3>
+                <p className="text-sm text-slate-800 dark:text-slate-200">
+                  {user?.id && lead.transfer.toUserId && String(lead.transfer.toUserId) === String(user.id) ? (
+                    <>
+                      This lead was transferred <span className="font-semibold">to you</span> from{' '}
+                      <span className="font-semibold">{lead.transfer.fromName}</span>
+                    </>
+                  ) : (
+                    <>
+                      Transferred from <span className="font-semibold">{lead.transfer.fromName}</span> to{' '}
+                      <span className="font-semibold">{lead.transfer.toName ?? '—'}</span>
+                    </>
+                  )}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {lead.transfer.at ? formatDateTime(lead.transfer.at) : ''}
+                  {lead.transfer.byName ? ` · by ${lead.transfer.byName}` : ''}
+                </p>
+              </div>
+            )}
+            {lead.contactOutcome && (
+              <div className="sm:col-span-2 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Contact Outcome</h3>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${CONTACT_OUTCOME_STYLES[lead.contactOutcome]}`}
+                  >
+                    {lead.contactOutcome}
+                  </span>
+                  {lead.contactOutcomeAt && (
+                    <span className="text-xs text-slate-500">{formatDateTime(lead.contactOutcomeAt)}</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Remark</h3>
+                  {!isEditingRemark && (
+                    <button
+                      type="button"
+                      onClick={startEditRemark}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-xs hover:border-[#8B2424] hover:bg-[#F9DADA]/40 hover:text-[#8B2424] transition-all dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-500"
+                    >
+                      <Pencil className="w-3 h-3 shrink-0" />
+                      <span>{lead.contactRemark ? 'Edit remark' : 'Add remark'}</span>
+                    </button>
+                  )}
+                </div>
+                {isEditingRemark ? (
+                  <div className="mt-2 space-y-2">
+                    <TextAreaField
+                      label="Remark"
+                      placeholder="Add a note about this call..."
+                      value={remarkDraft}
+                      onChange={(e) => setRemarkDraft(e.target.value)}
+                      rows={3}
+                      maxLength={1000}
+                    />
+                    {remarkError && <p className="text-xs text-rose-600">{remarkError}</p>}
+                    <div className="flex justify-end gap-2">
+                      <Button variant="secondary" onClick={() => setIsEditingRemark(false)} disabled={isSavingRemark}>
+                        Cancel
+                      </Button>
+                      <Button
+                        isLoading={isSavingRemark}
+                        className="bg-[#8B2424] hover:bg-[#6E1D1D] text-white shadow-xs"
+                        onClick={saveRemark}
+                      >
+                        Save remark
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800 dark:text-slate-200">
+                    {lead.contactRemark || <span className="text-slate-400">No remark added.</span>}
+                  </p>
+                )}
               </div>
             )}
             {lead.qualification &&

@@ -8,20 +8,22 @@ import { SalaryStructure } from './salary.model.js';
 import { Payroll } from './payroll.model.js';
 
 test('RBAC: salary and payroll permissions matrix', () => {
-  // salary.view: HR + Finance + Admin
+  // salary.view (Salary Management): HR + Admin/GM. Finance runs payroll (payroll.view) but
+  // no longer sees salary structures (2026-12-09).
   assert.ok(permissionsForRole('admin').includes('salary.view'), 'admin has salary.view');
   assert.ok(permissionsForRole('hr').includes('salary.view'), 'hr has salary.view');
-  assert.ok(permissionsForRole('finance').includes('salary.view'), 'finance has salary.view');
+  assert.equal(permissionsForRole('finance').includes('salary.view'), false, 'finance denied salary.view');
+  assert.ok(permissionsForRole('finance').includes('payroll.view'), 'finance keeps payroll.view');
   assert.equal(permissionsForRole('sales_agent').includes('salary.view'), false, 'sales_agent denied salary.view');
   assert.equal(permissionsForRole('ops').includes('salary.view'), false, 'ops denied salary.view');
-  assert.equal(permissionsForRole('manager').includes('salary.view'), false, 'manager denied salary.view');
+  assert.ok(permissionsForRole('manager').includes('salary.view'), 'General Manager has admin powers');
   assert.equal(permissionsForRole('employee').includes('salary.view'), false, 'employee denied salary.view');
 
   // salary.create & update: HR + Admin only (Finance does not create/update salary structure)
   assert.ok(permissionsForRole('admin').includes('salary.create'), 'admin has salary.create');
   assert.ok(permissionsForRole('hr').includes('salary.create'), 'hr has salary.create');
   assert.equal(permissionsForRole('finance').includes('salary.create'), false, 'finance denied salary.create');
-  assert.equal(permissionsForRole('manager').includes('salary.create'), false, 'manager denied salary.create');
+  assert.ok(permissionsForRole('manager').includes('salary.create'), 'General Manager has admin powers');
 
   // payroll.view: HR + Finance + Admin
   assert.ok(permissionsForRole('admin').includes('payroll.view'), 'admin has payroll.view');

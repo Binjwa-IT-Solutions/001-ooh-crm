@@ -20,7 +20,7 @@ import { Alert, Button, Card, Field, Spinner } from '@/shared/ui';
  */
 export function DocumentSignatureSettings() {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'manager';
 
   const [saved, setSaved] = useState<CompanySignature | null>(null);
   const [signatureImage, setSignatureImage] = useState<string | null>(null);

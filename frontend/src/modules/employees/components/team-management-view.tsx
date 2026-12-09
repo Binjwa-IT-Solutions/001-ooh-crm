@@ -61,7 +61,8 @@ interface TeamManagementViewProps {
 
 export function TeamManagementView({ onNavigateToUserCreation }: TeamManagementViewProps) {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  // The General Manager has admin powers here too: every team, any manager.
+  const isAdmin = user?.role === 'admin' || user?.role === 'manager';
   const isManager = user?.role === 'manager';
 
   const [data, setData] = useState<TeamHierarchyResponse | null>(null);

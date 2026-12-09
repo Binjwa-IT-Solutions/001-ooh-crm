@@ -531,13 +531,15 @@ test('changeStatus transitions New lead to Rejected and records reason', async (
   }
 });
 
-test('changeStatus allows restoring Rejected lead back to New and clears assignedTo', async () => {
+test('restoring a Rejected lead that had an owner sends it back to that owner, at its pre-rejection stage', async () => {
+  const owner = '6a87e4b4c93947ba31710802';
   const fakeLead: any = {
     _id: '6a87e4b4c93947ba317108aa',
     status: 'Rejected',
-    assignedTo: '6a87e4b4c93947ba31710802',
-    claimedBy: '6a87e4b4c93947ba31710802',
-    statusHistory: [],
+    assignedTo: owner,
+    claimedBy: owner,
+    rejectedBy: owner,
+    statusHistory: [{ from: 'Contacted', to: 'Rejected', changedAt: new Date() }],
     save: async () => fakeLead,
     populate: async () => fakeLead,
   };
@@ -552,11 +554,44 @@ test('changeStatus allows restoring Rejected lead back to New and clears assigne
       { user: { id: '6a87e4b4c93947ba31710801', role: 'sales_agent' } } as any,
     );
 
+    assert.equal(res.status, 'Contacted');
+    assert.equal(res.assignedTo, owner);
+    assert.equal(res.claimedBy, owner);
+    assert.equal(res.rejectedBy, null);
+    const last = res.statusHistory![res.statusHistory!.length - 1];
+    assert.equal(last.to, 'Contacted');
+    assert.match(last.reason!, /owner's leads/);
+  } finally {
+    LeadsService.getLead = origGetLead;
+  }
+});
+
+test('restoring a Rejected lead that was rejected from the Unclaimed pool sends it back to the pool', async () => {
+  const fakeLead: any = {
+    _id: '6a87e4b4c93947ba317108ab',
+    status: 'Rejected',
+    assignedTo: null,
+    claimedBy: null,
+    statusHistory: [{ from: 'New', to: 'Rejected', changedAt: new Date() }],
+    save: async () => fakeLead,
+    populate: async () => fakeLead,
+  };
+
+  const origGetLead = LeadsService.getLead;
+  LeadsService.getLead = async () => fakeLead;
+
+  try {
+    const res = await LeadsService.changeStatus(
+      '6a87e4b4c93947ba317108ab',
+      { status: 'New' },
+      { user: { id: '6a87e4b4c93947ba31710801', role: 'admin' } } as any,
+    );
+
     assert.equal(res.status, 'New');
     assert.equal(res.assignedTo, undefined);
     assert.equal(res.claimedBy, undefined);
-    assert.equal(res.statusHistory![0].to, 'New');
-    assert.equal(res.statusHistory![0].reason, 'Restored to Unclaimed pool');
+    const last = res.statusHistory![res.statusHistory!.length - 1];
+    assert.equal(last.reason, 'Restored from Rejected to the Unclaimed pool');
   } finally {
     LeadsService.getLead = origGetLead;
   }

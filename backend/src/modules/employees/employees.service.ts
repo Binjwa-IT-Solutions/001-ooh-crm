@@ -1,5 +1,5 @@
 import { fileService } from '../../core/files/index.js';
-import { departmentForRole } from '../../core/rbac/permissions.js';
+import { departmentForRole, isAdminLike } from '../../core/rbac/permissions.js';
 import { Types } from 'mongoose';
 
 import type { RequestContext } from '../../core/context.js';
@@ -412,6 +412,26 @@ async function assertNoManagerCycle(
   }
 }
 
+/**
+ * How long a deleted employee stays in the trash (restorable) before the purge
+ * job removes them permanently. Business rule: 7–14 days; change it here.
+ */
+export const EMPLOYEE_TRASH_RETENTION_DAYS = 14;
+
+/** Deactivating or deleting someone who still has direct reports would orphan them. */
+async function assertNoDirectReports(employeeId: Types.ObjectId): Promise<void> {
+  const reportCount = await Employee.countDocuments({
+    reportingManagerId: employeeId,
+    deletedAt: null,
+  });
+  if (reportCount > 0) {
+    throw new ConflictError(
+      `${reportCount} employee${reportCount === 1 ? '' : 's'} still ` +
+      `${reportCount === 1 ? 'reports' : 'report'} to this person. Reassign them first.`,
+    );
+  }
+}
+
 export const employeeService = {
   /** Paginated, filtered list. Filtering and paging happen in the database. */
   async list(query: ListEmployeesQuery, ctx: RequestContext): Promise<PaginatedEmployees> {
@@ -671,7 +691,7 @@ export const employeeService = {
 
   /** HR / admin: end someone's probation now (confirm them), and let them know. */
   async endProbation(id: string, note: string | undefined, ctx: RequestContext): Promise<EmployeeDto> {
-    if (ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
+    if (ctx.user.role !== 'hr' && !isAdminLike(ctx.user.role)) {
       throw new ForbiddenError('Only HR or an administrator can end probation.');
     }
     const employee = await Employee.findOne({ _id: id, deletedAt: null });
@@ -726,7 +746,7 @@ export const employeeService = {
       if (!ctx.user.permissions.includes('users.update')) {
         throw new ForbiddenError('You are not allowed to change CRM roles.');
       }
-      if ((loginRole === 'admin' || linkedUser.role === 'admin') && ctx.user.role !== 'admin') {
+      if ((loginRole === 'admin' || linkedUser.role === 'admin') && !isAdminLike(ctx.user.role)) {
         throw new ForbiddenError('Only an administrator can grant or remove the Administrator role.');
       }
       if (String(linkedUser._id) === ctx.user.id) {
@@ -741,38 +761,6 @@ export const employeeService = {
         const targetReportingMgr = input.reportingManagerId ? String(input.reportingManagerId) : '';
         if (currentReportingMgr !== targetReportingMgr) {
           throw new ForbiddenError('HR cannot reassign reporting managers. Contact an administrator.');
-        }
-      }
-    } else if (ctx.user.role === 'manager') {
-      const myEmp = await employeeService.getManagerEmployee(ctx);
-      if (!myEmp) {
-        throw new ForbiddenError('Manager employee record not found');
-      }
-
-      if (payload.teamName !== undefined && payload.teamName !== employee.teamName) {
-        if (String(employee._id) !== String(myEmp._id)) {
-          throw new ForbiddenError('You can only edit your own team name');
-        }
-      }
-
-      if (input.reportingManagerId !== undefined) {
-        const currentReportingMgr = employee.reportingManagerId ? String(employee.reportingManagerId) : '';
-        const isCurrentMember = currentReportingMgr === String(myEmp._id);
-        const isUnassigned = !currentReportingMgr;
-
-        if (!isCurrentMember && !isUnassigned) {
-          throw new ForbiddenError('You cannot reassign an employee belonging to another manager');
-        }
-
-        if (input.reportingManagerId) {
-          const rawId = String(input.reportingManagerId).trim();
-          let targetEmpId = rawId;
-          const targetDoc = await Employee.findOne({ $or: [{ _id: toObjectId(rawId) }, { userId: toObjectId(rawId) }], deletedAt: null });
-          if (targetDoc) targetEmpId = String(targetDoc._id);
-
-          if (targetEmpId !== String(myEmp._id)) {
-            throw new ForbiddenError('Managers can only assign members to their own team');
-          }
         }
       }
     }
@@ -820,7 +808,7 @@ export const employeeService = {
     // Re-apply when the joining date changes too, so the end date follows it.
     const probationTouched = onProbation !== undefined || probationMonths !== undefined;
     if (probationTouched || (payload.dateOfJoining && employee.onProbation)) {
-      if (probationTouched && ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
+      if (probationTouched && ctx.user.role !== 'hr' && !isAdminLike(ctx.user.role)) {
         throw new ForbiddenError('Only HR or an administrator can change probation.');
       }
       applyProbation(employee, { onProbation, probationMonths }, ctx);
@@ -859,7 +847,7 @@ export const employeeService = {
     if (!ctx.user.permissions.includes('users.create')) {
       throw new ForbiddenError('You are not allowed to create login accounts.');
     }
-    if (input.role === 'admin' && ctx.user.role !== 'admin') {
+    if (input.role === 'admin' && !isAdminLike(ctx.user.role)) {
       throw new ForbiddenError('Only an administrator can create another administrator.');
     }
     const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
@@ -895,27 +883,20 @@ export const employeeService = {
   },
 
   /**
-   * Soft delete. The record stays in the database — payroll, attendance and the
-   * audit log all reference it, and physically removing it corrupts their history.
+   * Deactivate: the employee stays in the list as Inactive, their login is
+   * switched off and they are signed out. This is the required first step before
+   * the record can be deleted (moved to the trash) with `softDelete`.
    */
   async deactivate(id: string, ctx: RequestContext): Promise<{ id: string }> {
     const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
     if (!employee) throw new NotFoundError('Employee not found');
-
-    const reportCount = await Employee.countDocuments({
-      reportingManagerId: employee._id,
-      deletedAt: null,
-    });
-
-    if (reportCount > 0) {
-      throw new ConflictError(
-        `${reportCount} employee${reportCount === 1 ? '' : 's'} still ` +
-        `${reportCount === 1 ? 'reports' : 'report'} to this person. Reassign them first.`,
-      );
+    if (employee.userId && String(employee.userId) === String(ctx.user.id)) {
+      throw new ForbiddenError('You cannot deactivate your own profile');
     }
 
+    await assertNoDirectReports(employee._id as Types.ObjectId);
+
     employee.status = 'Inactive';
-    employee.deletedAt = new Date();
     employee.updatedBy = toObjectId(ctx.user.id);
     await employee.save();
 
@@ -931,6 +912,221 @@ export const employeeService = {
     }
 
     return { id: String(employee._id) };
+  },
+
+  /**
+   * Activate: the reverse of deactivate. Status back to Active and their login
+   * (if they have one) switched back on. Manual by design — restoring from the
+   * trash never does this on its own.
+   */
+  async activate(id: string, ctx: RequestContext): Promise<{ id: string }> {
+    const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
+    if (!employee) throw new NotFoundError('Employee not found');
+    if (employee.status === 'Active') return { id: String(employee._id) };
+
+    employee.status = 'Active';
+    employee.updatedBy = toObjectId(ctx.user.id);
+    await employee.save();
+
+    if (employee.userId) {
+      const user = await AuthUser.findOne({ _id: employee.userId, deletedAt: null });
+      if (user && user.status !== 'Active') {
+        user.status = 'Active';
+        await user.save();
+      }
+    }
+
+    return { id: String(employee._id) };
+  },
+
+  /**
+   * Delete = move to the trash. Only a deactivated employee can be deleted. The
+   * record is hidden from every list but kept for EMPLOYEE_TRASH_RETENTION_DAYS,
+   * during which it can be restored; after that the purge job removes it for good.
+   */
+  async softDelete(
+    id: string,
+    ctx: RequestContext,
+  ): Promise<{ id: string; purgeAt: Date }> {
+    if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
+      throw new ForbiddenError('Only Admin, HR or the General Manager can delete employees');
+    }
+    const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
+    if (!employee) throw new NotFoundError('Employee not found');
+    if (employee.userId && String(employee.userId) === String(ctx.user.id)) {
+      throw new ForbiddenError('You cannot delete your own profile');
+    }
+    if (employee.status !== 'Inactive') {
+      throw new ConflictError('Deactivate this employee first. Only deactivated employees can be deleted.');
+    }
+
+    await assertNoDirectReports(employee._id as Types.ObjectId);
+
+    // Their work must be handed over first, so no lead or task is left without an owner.
+    const { summaryFor } = await import('./work-transfer.service.js');
+    const work = await summaryFor(employee._id as Types.ObjectId, employee.userId ?? null);
+    if (work.totalOpen > 0) {
+      const parts = [
+        [work.openLeads, 'open lead'],
+        [work.openQuotations, 'open quotation'],
+        [work.activeCampaigns, 'active campaign'],
+        [work.openMarketingTasks, 'open marketing task'],
+        [work.openMarketingLeads, 'open marketing lead'],
+      ]
+        .filter(([n]) => (n as number) > 0)
+        .map(([n, label]) => `${n} ${label}${n === 1 ? '' : 's'}`);
+      throw new ConflictError(
+        `${employee.fullName} still has ${parts.join(', ')}. Use "Transfer work" to hand them to someone first.`,
+      );
+    }
+
+    const now = new Date();
+    const purgeAt = new Date(now.getTime() + EMPLOYEE_TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    employee.deletedAt = now;
+    employee.deletedBy = toObjectId(ctx.user.id);
+    employee.purgeAt = purgeAt;
+    employee.updatedBy = toObjectId(ctx.user.id);
+    await employee.save();
+
+    // Belt and braces: a deleted employee must never be able to sign in.
+    if (employee.userId) {
+      const user = await AuthUser.findOne({ _id: employee.userId, deletedAt: null });
+      if (user && user.status !== 'Inactive') {
+        user.status = 'Inactive';
+        await user.save();
+        const { AuthService } = await import('../../core/auth/auth-service.js');
+        await AuthService.logout(undefined, String(user._id));
+      }
+    }
+
+    return { id: String(employee._id), purgeAt };
+  },
+
+  /** The trash: deleted employees still inside the retention window. */
+  async listDeleted(ctx: RequestContext): Promise<
+    Array<{
+      id: string;
+      fullName: string;
+      employeeCode: string;
+      designation: string;
+      department: string;
+      workEmail: string;
+      deletedAt: Date | null;
+      purgeAt: Date | null;
+      daysLeft: number;
+      deletedByName: string | null;
+    }>
+  > {
+    if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
+      throw new ForbiddenError('Only Admin, HR or the General Manager can view deleted employees');
+    }
+    const docs = await Employee.find({ deletedAt: { $ne: null }, purgeAt: { $ne: null } })
+      .sort({ deletedAt: -1 })
+      .select('fullName employeeCode designation department workEmail deletedAt purgeAt deletedBy');
+
+    const deleterIds = docs
+      .map((d) => d.deletedBy)
+      .filter((v): v is Types.ObjectId => Boolean(v));
+    const deleters = deleterIds.length
+      ? await AuthUser.find({ _id: { $in: deleterIds } }).select('name')
+      : [];
+    const deleterName = new Map(deleters.map((u) => [String(u._id), (u as { name?: string }).name ?? null]));
+
+    const now = Date.now();
+    return docs.map((d) => ({
+      id: String(d._id),
+      fullName: d.fullName,
+      employeeCode: d.employeeCode,
+      designation: d.designation ?? '',
+      department: d.department ?? '',
+      workEmail: d.workEmail,
+      deletedAt: d.deletedAt ?? null,
+      purgeAt: d.purgeAt ?? null,
+      daysLeft: d.purgeAt
+        ? Math.max(0, Math.ceil((d.purgeAt.getTime() - now) / (24 * 60 * 60 * 1000)))
+        : 0,
+      deletedByName: d.deletedBy ? deleterName.get(String(d.deletedBy)) ?? null : null,
+    }));
+  },
+
+  /**
+   * Bring a deleted employee back to the employee list. They come back Inactive
+   * with their login still switched off — activation is a separate, manual step
+   * (set the status to Active on their profile).
+   */
+  async restore(id: string, ctx: RequestContext): Promise<{ id: string }> {
+    if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
+      throw new ForbiddenError('Only Admin, HR or the General Manager can restore employees');
+    }
+    const employee = await Employee.findOne({ _id: toObjectId(id), deletedAt: { $ne: null } });
+    if (!employee) throw new NotFoundError('Deleted employee not found (it may already have been permanently removed)');
+
+    employee.deletedAt = null;
+    employee.deletedBy = null;
+    employee.purgeAt = null;
+    employee.status = 'Inactive';
+    employee.updatedBy = toObjectId(ctx.user.id);
+    await employee.save();
+
+    return { id: String(employee._id) };
+  },
+
+  /**
+   * Permanently removes employees whose trash retention has run out: the
+   * employee record, their login and sessions, attendance, leave, salary
+   * structure, team memberships and uploaded documents. Payroll runs, invoices,
+   * payments, leads and the audit log are business records and are kept.
+   * Called by the daily `employees.purge-deleted` job.
+   */
+  async purgeExpiredDeleted(now: Date = new Date()): Promise<number> {
+    const expired = await Employee.find({
+      deletedAt: { $ne: null },
+      purgeAt: { $ne: null, $lte: now },
+    });
+    if (expired.length === 0) return 0;
+
+    const [{ LeaveBalance }, { SalaryStructure }, { RefreshToken }, { TrustedDevice, LoginApproval }] =
+      await Promise.all([
+        import('../HR/models/leave.model.js'),
+        import('../payroll/salary.model.js'),
+        import('../../core/auth/refresh-token-model.js'),
+        import('../../core/auth/security-models.js'),
+      ]);
+
+    let purged = 0;
+    for (const employee of expired) {
+      const employeeId = employee._id as Types.ObjectId;
+      const userId = employee.userId ?? null;
+
+      for (const doc of employee.documents ?? []) {
+        try {
+          await fileService.remove(doc.fileKey);
+        } catch {
+          // A missing file must not block the purge.
+        }
+      }
+
+      await Promise.all([
+        Attendance.deleteMany({ employeeId }),
+        LeaveRequest.deleteMany({ employeeId }),
+        LeaveBalance.deleteMany({ employeeId }),
+        SalaryStructure.deleteMany({ employeeId }),
+        Team.updateMany({ members: employeeId }, { $pull: { members: employeeId } }),
+      ]);
+
+      if (userId) {
+        await Promise.all([
+          RefreshToken.deleteMany({ userId }),
+          TrustedDevice.deleteMany({ userId }),
+          LoginApproval.deleteMany({ userId }),
+          AuthUser.deleteOne({ _id: userId }),
+        ]);
+      }
+
+      await Employee.deleteOne({ _id: employeeId });
+      purged += 1;
+    }
+    return purged;
   },
 
   /**
@@ -1055,33 +1251,12 @@ export const employeeService = {
 
   /**
    * Returns scoped user IDs (AuthUser ObjectIds) for CRM queries:
-   * - Admin / Finance / Ops / HR: returns null (unscoped)
-   * - Manager: returns [managerUserId, ...directReportsUserIds]
+   * - Admin / General Manager / Finance / Ops / HR: returns null (unscoped)
    * - Regular Sales Agent / Employee: returns [ctx.user.id]
    */
   async getScopedUserIds(ctx: RequestContext): Promise<Types.ObjectId[] | null> {
-    if (['admin', 'finance', 'hr', 'ops', 'ops_manager'].includes(ctx.user.role)) {
+    if (['admin', 'manager', 'finance', 'hr', 'ops', 'ops_manager'].includes(ctx.user.role)) {
       return null;
-    }
-
-    if (ctx.user.role === 'manager') {
-      const myEmployee = await employeeService.getManagerEmployee(ctx);
-      if (!myEmployee) {
-        return [toObjectId(ctx.user.id)];
-      }
-
-      const reports = await Employee.find({
-        reportingManagerId: myEmployee._id,
-        deletedAt: null,
-      }).select('userId');
-
-      const userIds: Types.ObjectId[] = [toObjectId(ctx.user.id)];
-      for (const r of reports) {
-        if (r.userId) {
-          userIds.push(r.userId as Types.ObjectId);
-        }
-      }
-      return userIds;
     }
 
     return [toObjectId(ctx.user.id)];
@@ -1089,27 +1264,12 @@ export const employeeService = {
 
   /**
    * Returns scoped Employee IDs for Tasks / Attendance / Leave queries:
-   * - Admin / Finance / Ops / HR: returns null (unscoped)
-   * - Manager: returns [managerEmployeeId, ...directReportsEmployeeIds]
+   * - Admin / General Manager / Finance / Ops / HR: returns null (unscoped)
    * - Regular employee: returns [myEmployeeId]
    */
   async getScopedEmployeeIds(ctx: RequestContext): Promise<Types.ObjectId[] | null> {
-    if (['admin', 'finance', 'hr', 'ops', 'ops_manager'].includes(ctx.user.role)) {
+    if (['admin', 'manager', 'finance', 'hr', 'ops', 'ops_manager'].includes(ctx.user.role)) {
       return null;
-    }
-
-    if (ctx.user.role === 'manager') {
-      const myEmployee = await employeeService.getManagerEmployee(ctx);
-      if (!myEmployee) {
-        return [];
-      }
-
-      const reports = await Employee.find({
-        reportingManagerId: myEmployee._id,
-        deletedAt: null,
-      }).select('_id');
-
-      return [myEmployee._id as Types.ObjectId, ...reports.map((r) => r._id as Types.ObjectId)];
     }
 
     const myEmployee = await employeeService.getManagerEmployee(ctx);
@@ -1132,21 +1292,12 @@ export const employeeService = {
 
     let managerDoc: IEmployee | null = null;
 
-    if (ctx.user.role === 'admin') {
+    // Admin and the General Manager can edit any manager's team name.
+    if (isAdminLike(ctx.user.role)) {
       if (managerIdOrSelf && Types.ObjectId.isValid(managerIdOrSelf)) {
         managerDoc = await Employee.findOne({ _id: toObjectId(managerIdOrSelf), deletedAt: null });
       } else {
         managerDoc = await employeeService.getManagerEmployee(ctx);
-      }
-    } else if (ctx.user.role === 'manager') {
-      managerDoc = await employeeService.getManagerEmployee(ctx);
-      if (!managerDoc) {
-        throw new NotFoundError('Manager employee profile not found');
-      }
-      if (managerIdOrSelf && Types.ObjectId.isValid(managerIdOrSelf)) {
-        if (String(managerDoc._id) !== String(managerIdOrSelf)) {
-          throw new ForbiddenError('You can only edit your own team name');
-        }
       }
     } else {
       throw new ForbiddenError('Only managers or administrators can edit team names');
@@ -1208,27 +1359,14 @@ export const employeeService = {
       }
     }
 
-    if (ctx.user.role === 'manager') {
+    // The General Manager reassigns globally like admin. "+ Add to my team" sends no
+    // target, which for them means their own team.
+    if (ctx.user.role === 'manager' && targetManagerId === undefined) {
       const myEmp = await employeeService.getManagerEmployee(ctx);
       if (!myEmp) {
         throw new ForbiddenError('Manager employee profile not found');
       }
-
-      // If targetManagerId is undefined (e.g. manager clicking "+ Add to my team"), default to manager's own employee ID
-      if (targetManagerId === undefined) {
-        resolvedManagerObjId = myEmp._id as Types.ObjectId;
-      }
-
-      const isCurrentReport = employee.reportingManagerId && String(employee.reportingManagerId) === String(myEmp._id);
-      const isUnassigned = !employee.reportingManagerId;
-
-      if (!isCurrentReport && !isUnassigned) {
-        throw new ForbiddenError('You cannot reassign an employee belonging to another manager');
-      }
-
-      if (resolvedManagerObjId && String(resolvedManagerObjId) !== String(myEmp._id)) {
-        throw new ForbiddenError('Managers can only assign members to their own team');
-      }
+      resolvedManagerObjId = myEmp._id as Types.ObjectId;
     }
 
     if (resolvedManagerObjId) {
@@ -1283,7 +1421,8 @@ export const employeeService = {
   async createTeam(input: CreateTeamInput, ctx: RequestContext): Promise<NamedTeamDto> {
     let managerEmployeeId: Types.ObjectId;
 
-    if (ctx.user.role === 'manager') {
+    if (ctx.user.role === 'manager' && !input.managerId) {
+      // The General Manager may create a team under anyone; with no manager picked, it's their own.
       const myEmp = await employeeService.getManagerEmployee(ctx);
       if (!myEmp) throw new ForbiddenError('Manager employee profile not found');
       managerEmployeeId = myEmp._id as Types.ObjectId;
@@ -1324,12 +1463,6 @@ export const employeeService = {
     const team = await Team.findOne({ _id: toObjectId(teamId), deletedAt: null });
     if (!team) throw new NotFoundError('Team not found');
 
-    if (ctx.user.role === 'manager') {
-      const myEmp = await employeeService.getManagerEmployee(ctx);
-      if (!myEmp || String(team.managerId) !== String(myEmp._id)) {
-        throw new ForbiddenError('You can only update teams under your own management');
-      }
-    }
 
     if (input.name && input.name.trim() !== team.name) {
       const duplicate = await Team.findOne({
@@ -1361,12 +1494,6 @@ export const employeeService = {
     const team = await Team.findOne({ _id: toObjectId(teamId), deletedAt: null });
     if (!team) throw new NotFoundError('Team not found');
 
-    if (ctx.user.role === 'manager') {
-      const myEmp = await employeeService.getManagerEmployee(ctx);
-      if (!myEmp || String(team.managerId) !== String(myEmp._id)) {
-        throw new ForbiddenError('You can only delete teams under your own management');
-      }
-    }
 
     team.deletedAt = new Date();
     team.updatedBy = toObjectId(ctx.user.id);
@@ -1382,12 +1509,6 @@ export const employeeService = {
     const team = await Team.findOne({ _id: toObjectId(teamId), deletedAt: null });
     if (!team) throw new NotFoundError('Team not found');
 
-    if (ctx.user.role === 'manager') {
-      const myEmp = await employeeService.getManagerEmployee(ctx);
-      if (!myEmp || String(team.managerId) !== String(myEmp._id)) {
-        throw new ForbiddenError('You can only add members to your own teams');
-      }
-    }
 
     const employee = await Employee.findOne({ _id: toObjectId(employeeId), deletedAt: null });
     if (!employee) throw new NotFoundError('Employee not found');
@@ -1417,12 +1538,6 @@ export const employeeService = {
     const team = await Team.findOne({ _id: toObjectId(teamId), deletedAt: null });
     if (!team) throw new NotFoundError('Team not found');
 
-    if (ctx.user.role === 'manager') {
-      const myEmp = await employeeService.getManagerEmployee(ctx);
-      if (!myEmp || String(team.managerId) !== String(myEmp._id)) {
-        throw new ForbiddenError('You can only remove members from your own teams');
-      }
-    }
 
     team.members = team.members.filter((m) => String(m) !== String(employeeId));
     team.updatedBy = toObjectId(ctx.user.id);
@@ -1452,12 +1567,6 @@ export const employeeService = {
       throw new ValidationError('Can only reassign members between teams under the same manager');
     }
 
-    if (ctx.user.role === 'manager') {
-      const myEmp = await employeeService.getManagerEmployee(ctx);
-      if (!myEmp || String(sourceTeam.managerId) !== String(myEmp._id)) {
-        throw new ForbiddenError('You can only move members between your own teams');
-      }
-    }
 
     const employee = await Employee.findOne({ _id: toObjectId(employeeId), deletedAt: null });
     if (!employee) throw new NotFoundError('Employee not found');
@@ -1500,14 +1609,8 @@ export const employeeService = {
     // 1. Identify relevant managers
     let managersToProcess: IEmployee[] = [];
 
-    if (ctx.user.role === 'manager') {
-      const myEmployee = await employeeService.getManagerEmployee(ctx);
-      if (!myEmployee) {
-        return { teams: [], managers: [], unassigned: [] };
-      }
-      managersToProcess = [myEmployee];
-    } else {
-      // Admin / HR
+    {
+      // Admin / General Manager / HR: every manager's teams
       const allEmployees = await Employee.find({ deletedAt: null })
         .sort({ fullName: 1 })
         .populate('reportingManagerId', 'fullName designation');
@@ -1652,7 +1755,7 @@ export const employeeService = {
     return {
       teams: legacyTeams,
       managers: managerGroups,
-      unassigned: managerFilterId || ctx.user.role === 'manager' ? [] : filteredUnassigned,
+      unassigned: managerFilterId ? [] : filteredUnassigned,
     };
   },
 
@@ -1896,53 +1999,7 @@ export const employeeService = {
     if (!employee) throw new NotFoundError('Employee not found');
 
     // Access control check
-    if (ctx.user.role === 'manager') {
-      const myEmp = await employeeService.getManagerEmployee(ctx);
-      const isSelf =
-        (myEmp && String(myEmp._id) === String(employee._id)) ||
-        (employee.userId && String(employee.userId) === String(ctx.user.id));
-
-      const rId = employee.reportingManagerId
-        ? (typeof employee.reportingManagerId === 'object' && '_id' in (employee.reportingManagerId as any)
-          ? String((employee.reportingManagerId as any)._id)
-          : String(employee.reportingManagerId))
-        : null;
-
-      let isReport = false;
-      if (myEmp && rId) {
-        if (
-          rId === String(myEmp._id) ||
-          (myEmp.userId && rId === String(myEmp.userId)) ||
-          rId === String(ctx.user.id)
-        ) {
-          isReport = true;
-        } else if (Types.ObjectId.isValid(rId)) {
-          const rMgrEmp = await Employee.findOne({
-            $or: [{ _id: toObjectId(rId) }, { userId: toObjectId(rId) }],
-            deletedAt: null,
-          });
-          if (
-            rMgrEmp &&
-            (String(rMgrEmp._id) === String(myEmp._id) ||
-              (rMgrEmp.userId && String(rMgrEmp.userId) === String(ctx.user.id)) ||
-              (myEmp.userId && rMgrEmp.userId && String(rMgrEmp.userId) === String(myEmp.userId)))
-          ) {
-            isReport = true;
-          }
-        }
-      }
-
-      let isTeamMember = false;
-      if (myEmp) {
-        isTeamMember = Boolean(
-          await Team.exists({ managerId: myEmp._id, members: employee._id, deletedAt: null }),
-        );
-      }
-
-      if (!isSelf && !isReport && !isTeamMember) {
-        throw new ForbiddenError('You do not have permission to view CRM summary for this employee');
-      }
-    } else if (ctx.user.role !== 'admin' && ctx.user.role !== 'hr') {
+    if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
       const isSelf = employee.userId && String(employee.userId) === String(ctx.user.id);
       if (!isSelf) {
         throw new ForbiddenError('You do not have permission to view CRM summary for this employee');

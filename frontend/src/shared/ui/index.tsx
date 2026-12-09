@@ -1,7 +1,7 @@
 'use client';
 
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react';
-import { useId } from 'react';
+import { useEffect, useId } from 'react';
 
 /**
  * The start of the shared design system. Every module builds its screens from
@@ -396,10 +396,22 @@ export function Modal({
   className?: string;
   children: ReactNode;
 }) {
+  // Esc closes the modal (and is consumed, so the app's "Esc = back" doesn't also fire).
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className={cx('w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800', className)}>
         {title && (
           <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">

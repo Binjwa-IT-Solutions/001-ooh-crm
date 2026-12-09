@@ -99,7 +99,7 @@ export const CHATBOT_TOOL_PERMISSIONS: Record<string, readonly Permission[]> = {
 };
 
 export function isToolAllowedForRole(role: string, toolName: string): boolean {
-  if (role === 'admin') return true;
+  if (role === 'admin' || role === 'manager') return true;
   if (toolName === 'remove_employee') return false;
   const requiredPermissions = CHATBOT_TOOL_PERMISSIONS[toolName];
   if (!requiredPermissions) {

@@ -333,7 +333,7 @@ export const paymentOutService = {
       throw new NotFoundError('Payment not found');
     }
 
-    if (payment.reconciled && ctx.user.role !== 'admin') {
+    if (payment.reconciled && ctx.user.role !== 'admin' && ctx.user.role !== 'manager') {
       throw new ForbiddenError('Reconciled payments cannot be modified. Contact an administrator.');
     }
 
@@ -383,7 +383,7 @@ export const paymentOutService = {
       throw new NotFoundError('Payment not found');
     }
 
-    if (payment.reconciled && ctx.user.role !== 'admin') {
+    if (payment.reconciled && ctx.user.role !== 'admin' && ctx.user.role !== 'manager') {
       throw new ForbiddenError('Reconciled payments cannot be deleted.');
     }
 

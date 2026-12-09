@@ -170,7 +170,7 @@ export function TeamAttendanceView() {
 
   // HR / admin can fix someone else's punches for today and the last HR_CORRECTION_DAYS_BACK days
   const { user } = useAuth();
-  const canCorrect = user?.role === 'hr' || user?.role === 'admin';
+  const canCorrect = user?.role === 'hr' || user?.role === 'admin' || user?.role === 'manager';
   const correctionEarliestIso = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() - HR_CORRECTION_DAYS_BACK);

@@ -10,7 +10,7 @@
 
 /**
  * Role keys are stored on users, so existing keys never change — only labels do:
- *   manager     → "General Manager"   (sees all data)
+ *   manager     → "General Manager"   (same powers as admin in every module)
  *   sales_agent → "Sales Executive"
  *   ops         → "Operations Executive"
  * Department managers (sales_manager / ops_manager / marketing_manager) see themselves +
@@ -76,6 +76,14 @@ export function departmentForRole(role: string | null | undefined) {
   return (role && ROLE_DEPARTMENTS[role as Role]) || null;
 }
 
+/** Roles with full, admin-level power in every module: Administrator and General Manager. */
+export const ADMIN_LIKE_ROLES: readonly Role[] = ['admin', 'manager'];
+
+/** True for the Administrator and the General Manager (same powers everywhere). */
+export function isAdminLike(role: string | null | undefined): boolean {
+  return !!role && (ADMIN_LIKE_ROLES as readonly string[]).includes(role);
+}
+
 /** Department managers: see their own + direct reports' work. */
 export const DEPARTMENT_MANAGER_ROLES: readonly Role[] = ['sales_manager', 'ops_manager', 'marketing_manager'];
 
@@ -124,6 +132,9 @@ export const PERMISSIONS = [
   'proofs.view',
   'proofs.upload',
   'proofs.approve',
+  // Delete proof photos / campaign POW records. Separate from approve so the
+  // Operations team can clean up their own uploads without approving proofs.
+  'proofs.delete',
 
   // Track F — Finance
   'finance.view',
@@ -212,48 +223,18 @@ const OPS_EXECUTIVE: Permission[] = [
   'tasks.manage',
   'proofs.view',
   'proofs.upload',
+  // The Operations team reviews (approves / rejects) and deletes proofs too.
+  'proofs.approve',
+  'proofs.delete',
 ];
 
 const MARKETING_EXECUTIVE: Permission[] = [...BASE, 'tasks.view', 'marketing.view'];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
-  // Admin gets everything. Keep this as the only wildcard in the system.
+  // Admin and the General Manager get everything. These are the only wildcards in the
+  // system; anywhere code needs "admin-level" access, use isAdminLike(role).
   admin: PERMISSIONS,
-
-  manager: [
-    ...BASE,
-    'users.view',
-    'leads.view',
-    'leads.create',
-    'leads.update',
-    'leads.assign',
-    'leads.log_call',
-    'quotations.view',
-    'quotations.create',
-    'quotations.update',
-    'sites.view',
-    'sites.performance',
-    'bookings.view',
-    'vendors.view',
-    'purchase_orders.view',
-    'campaigns.view',
-    'campaigns.manage',
-    'tasks.view',
-    'tasks.manage',
-    'proofs.view',
-    'proofs.approve',
-    'finance.view',
-    'finance.view_reports',
-    'finance.view_leadership_reports',
-    'employees.view',
-    'attendance.view_team',
-    'leave.manage',
-    'reports.view',
-    'candidates.view',
-    'candidates.manage',
-    'marketing.view',
-    'marketing.manage',
-  ],
+  manager: PERMISSIONS,
 
   // Sales Executive
   sales_agent: SALES_EXECUTIVE,
@@ -278,13 +259,18 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   // Also their department's attendance (times / breaks only).
   marketing_manager: [...MARKETING_EXECUTIVE, 'marketing.manage', 'attendance.view_team'],
 
+  // Finance: only the pages Finance works in — Quotations, My Campaigns, Vendors,
+  // the Finance & Analytics pages (revenue, profit, invoices, payments, payroll),
+  // plus their own attendance / leave. No Purchase Orders, Employees, Salary
+  // Management, Audit or Exceptions (decided 2026-12-09).
+  // campaigns.view backs My Campaigns and the invoice / payment campaign pickers;
+  // sites.view backs the quotation site picker (the Operation ATR and Operations
+  // Campaigns pages are hidden from Finance in the sidebar).
   finance: [
     ...BASE,
     'quotations.view',
     'quotations.create',
     'quotations.update',
-    'purchase_orders.view',
-    'purchase_orders.manage',
     'campaigns.view',
     'vendors.view',
     'sites.view',
@@ -300,10 +286,6 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'finance.reconcile_payment',
     'finance.view_reports',
     'finance.view_leadership_reports',
-    'employees.view',
-    'employees.sensitive',
-    'audit.view',
-    'salary.view',
     'payroll.view',
     'payroll.create',
     'payroll.process',

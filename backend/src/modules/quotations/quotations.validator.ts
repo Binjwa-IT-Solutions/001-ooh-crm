@@ -10,8 +10,21 @@ export const quotationLineSchema = z.object({
   ),
   description: z.string().trim().max(300).optional(),
   size: z.string().trim().max(60).optional(),
-  ratePerDay: z.coerce.number().min(0, 'Rate per day is required'), // rupees from client; server converts to paise
-  days: z.coerce.number().min(1, 'Days must be at least 1').optional().default(30),
+  // Total rate for the line's duration, in rupees (server converts to paise). Not multiplied by days.
+  rate: z.preprocess(
+    (val) => (val === '' || val === null ? undefined : val),
+    z.coerce.number().min(0, 'Rate cannot be negative').optional(),
+  ),
+  // Legacy clients: per-day rate in rupees; converted to a total rate (× days) on save.
+  ratePerDay: z.preprocess(
+    (val) => (val === '' || val === null ? undefined : val),
+    z.coerce.number().min(0).optional(),
+  ),
+  // Optional duration in days (descriptive only).
+  days: z.preprocess(
+    (val) => (val === '' || val === null || val === 0 || val === '0' ? undefined : val),
+    z.coerce.number().int('Duration must be whole days').min(1, 'Duration must be at least 1 day').optional(),
+  ),
   startDate: z.preprocess(
     (val) => (val === '' || val === null || val === undefined ? undefined : val),
     z.coerce.date().optional(),
@@ -25,6 +38,9 @@ export const quotationLineSchema = z.object({
 }).refine((line) => Boolean(line.siteId || line.description), {
   message: 'Choose a media site or type its name',
   path: ['siteId'],
+}).refine((line) => line.rate !== undefined || line.ratePerDay !== undefined, {
+  message: 'Enter the rate for this site',
+  path: ['rate'],
 });
 
 export const createQuotationSchema = z.object({

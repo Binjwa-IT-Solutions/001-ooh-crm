@@ -90,6 +90,9 @@ export const leadsApi = {
   setContactOutcome: (id: string, data: { outcome: ContactOutcome; remark?: string }) =>
     api.patch<Lead>(`/api/leads/${id}/contact-outcome`, data),
 
+  updateContactRemark: (id: string, remark: string) =>
+    api.patch<Lead>(`/api/leads/${id}/contact-remark`, { remark }),
+
   claim: (id: string) =>
     api.post<Lead>(`/api/leads/${id}/claim`),
 

@@ -151,11 +151,13 @@ test('User Creation -> Reporting Manager -> Employee Master -> Team Management F
     },
   };
 
+  // The General Manager has admin powers: they see every manager's team, like admin.
   const tarunScopedHierarchy = await employeeService.getTeamHierarchy(tarunCtx);
-  assert.equal(tarunScopedHierarchy.teams.length, 1, 'Tarun must only see 1 team (his own)');
-  assert.equal(tarunScopedHierarchy.teams[0].manager.fullName, 'Tarun Manager');
-  assert.equal(tarunScopedHierarchy.teams[0].members.length, 2);
-  assert.equal(tarunScopedHierarchy.unassigned.length, 0);
+  const adminHierarchy = await employeeService.getTeamHierarchy(adminCtx);
+  assert.equal(tarunScopedHierarchy.teams.length, adminHierarchy.teams.length, 'GM sees every team');
+  const gmOwnTeam = tarunScopedHierarchy.teams.find((t) => t.manager.fullName === 'Tarun Manager');
+  assert.ok(gmOwnTeam);
+  assert.equal(gmOwnTeam.members.length, 2);
 
   // 10. Test Manager unassignment
   const priyaEmp = await Employee.findOne({ userId: priyaUser.id });

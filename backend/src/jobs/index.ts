@@ -6,6 +6,8 @@ import { escalationJob } from './escalation.job.js';
 import { leadSlaReleaseJob } from './lead-sla.job.js';
 import { attendanceAutoCloseJob } from './attendance-autoclose.job.js';
 import { probationReminderJob } from './probation-reminder.job.js';
+import { employeePurgeJob } from './employee-purge.job.js';
+import { proofPurgeJob } from './proof-purge.job.js';
 
 import { profitCalculationJob } from './profitCalculation.job.js';
 
@@ -69,6 +71,22 @@ const JOBS: JobDefinition[] = [
     lockTtlSeconds: 5 * 60,
     description: 'Notify HR about probation periods ending soon',
     run: probationReminderJob,
+  },
+  {
+    name: 'employee-purge',
+    // 02:30 daily. Permanently removes deleted employees past their trash retention.
+    schedule: '30 2 * * *',
+    lockTtlSeconds: 10 * 60,
+    description: 'Permanently delete employees whose trash retention has expired',
+    run: employeePurgeJob,
+  },
+  {
+    name: 'proof-purge',
+    // 02:45 daily. Deletes proofs (and their image files) 14 days after they were deleted.
+    schedule: '45 2 * * *',
+    lockTtlSeconds: 15 * 60,
+    description: 'Permanently delete proofs / Campaign POW records deleted over 14 days ago, with their files',
+    run: proofPurgeJob,
   },
   {
     name: 'profit-calculation',

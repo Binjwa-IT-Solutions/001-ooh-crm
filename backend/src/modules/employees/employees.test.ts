@@ -193,9 +193,11 @@ test('a partial update is allowed but an empty one is not', () => {
 
 // ------------------------------------------------------------ permissions
 
-test('only Admin, HR and Finance may see PAN, Aadhaar, bank details and CTC', () => {
-  const allowed = ['admin', 'hr', 'finance'];
-  const denied = ['manager', 'sales_agent', 'ops', 'employee'];
+// Finance no longer opens the Employees section (2026-12-09); payslips still carry
+// bank details because the payroll service reads them directly.
+test('only Admin, General Manager and HR may see PAN, Aadhaar, bank details and CTC', () => {
+  const allowed = ['admin', 'manager', 'hr'];
+  const denied = ['sales_agent', 'ops', 'employee', 'finance'];
 
   for (const role of allowed) {
     assert.ok(
@@ -213,11 +215,12 @@ test('only Admin, HR and Finance may see PAN, Aadhaar, bank details and CTC', ()
   }
 });
 
-test('only Admin and HR may create or edit employees', () => {
+test('only Admin, General Manager and HR may create or edit employees', () => {
   assert.ok(permissionsForRole('admin').includes('employees.manage'));
+  assert.ok(permissionsForRole('manager').includes('employees.manage'));
   assert.ok(permissionsForRole('hr').includes('employees.manage'));
 
-  for (const role of ['manager', 'finance', 'sales_agent', 'ops', 'employee']) {
+  for (const role of ['finance', 'sales_agent', 'ops', 'employee']) {
     assert.equal(permissionsForRole(role).includes('employees.manage'), false, role);
   }
 });

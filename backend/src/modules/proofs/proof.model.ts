@@ -48,7 +48,10 @@ export interface IProof extends Document {
   proofLinkExpiresAt?: Date;
   proofLinkCreatedBy?: mongoose.Types.ObjectId;
 
-  /** Soft delete marker: deleted proofs are hidden, never physically removed. */
+  /**
+   * Soft delete marker: deleted proofs are hidden, then permanently removed
+   * (record + image files) PROOF_TRASH_RETENTION_DAYS later by the proof-purge job.
+   */
   deletedAt?: Date | null;
   deletedBy?: mongoose.Types.ObjectId;
 }

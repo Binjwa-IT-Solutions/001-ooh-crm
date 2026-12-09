@@ -9,7 +9,7 @@ import { OfficeAddressSettings } from '@/modules/settings/components/office-addr
 export default function CompanySettingsPage() {
   const { user } = useAuth();
 
-  if (user?.role !== 'admin') {
+  if (user?.role !== 'admin' && user?.role !== 'manager') {
     return (
       <Alert tone="error" title="Admins only">
         Only an administrator can change company details printed on documents.

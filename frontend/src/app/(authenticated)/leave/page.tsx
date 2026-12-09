@@ -913,7 +913,7 @@ function describePolicy(p: {
 
 function LeaveTypesTab() {
   const { user } = useAuth();
-  const isAdminOrHr = user?.role === 'admin' || user?.role === 'hr';
+  const isAdminOrHr = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'hr';
 
   const { data: leaveTypes, isLoading, mutate } = useLeaveTypes();
   const [showForm, setShowForm] = useState(false);

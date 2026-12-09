@@ -9,6 +9,7 @@ import {
   intakeLeadSchema,
   changeStatusSchema,
   contactOutcomeSchema,
+  contactRemarkSchema,
   logFollowUpSchema,
   managerApprovalSchema,
   uploadLeadDocumentSchema,
@@ -16,8 +17,8 @@ import {
 
 export class LeadsController {
   static async exportCsv(req: Request, res: Response) {
-    if (req.ctx?.user.role !== 'admin') {
-      throw new ForbiddenError('Only Admin can export leads data');
+    if (req.ctx?.user.role !== 'admin' && req.ctx?.user.role !== 'manager') {
+      throw new ForbiddenError('Only Admin or the General Manager can export leads data');
     }
     const filters = listLeadsSchema.partial().parse(req.query);
     const csvData = await LeadsService.exportLeads(filters, req.ctx!);
@@ -146,6 +147,12 @@ export class LeadsController {
   static async setContactOutcome(req: Request, res: Response) {
     const data = contactOutcomeSchema.parse(req.body);
     const lead = await LeadsService.setContactOutcome(req.params.id as string, data, req.ctx!);
+    res.status(200).json(lead);
+  }
+
+  static async updateContactRemark(req: Request, res: Response) {
+    const { remark } = contactRemarkSchema.parse(req.body);
+    const lead = await LeadsService.updateContactRemark(req.params.id as string, remark, req.ctx!);
     res.status(200).json(lead);
   }
 

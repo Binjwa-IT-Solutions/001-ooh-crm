@@ -357,17 +357,13 @@ test('employees can access only their own leave balance', async () => {
   );
 });
 
-test('managers can access their direct reports but not independent employees', async () => {
+test('the General Manager can access any employee balances, like admin', async () => {
   await assert.doesNotReject(async () => {
     await leaveTypeService.getBalanceForEmployee(reportEmployeeId, 2026, managerCtx);
   });
-
-  await assert.rejects(
-    async () => {
-      await leaveTypeService.getBalanceForEmployee(otherEmployeeId, 2026, managerCtx);
-    },
-    (err: Error) => err.message.includes('do not have permission')
-  );
+  await assert.doesNotReject(async () => {
+    await leaveTypeService.getBalanceForEmployee(otherEmployeeId, 2026, managerCtx);
+  });
 });
 
 test('HR and Admin can access any employee balances', async () => {

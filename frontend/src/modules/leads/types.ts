@@ -22,8 +22,17 @@ export type LeadStatus =
   | 'Rejected';
 
 /** Outcome of contacting a lead (sub-status shown under "Contacted"). */
-export const CONTACT_OUTCOMES = ['Rejected', 'Call Back', 'Not Connected', 'Fulfilled'] as const;
+export const CONTACT_OUTCOMES = ['Rejected', 'Call Back', 'Not Connected', 'Fulfilled', 'Future Prospect'] as const;
 export type ContactOutcome = (typeof CONTACT_OUTCOMES)[number];
+
+/** Badge colours for each contact outcome (leads list + lead details). */
+export const CONTACT_OUTCOME_STYLES: Record<ContactOutcome, string> = {
+  Rejected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300',
+  'Call Back': 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300',
+  'Not Connected': 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  Fulfilled: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300',
+  'Future Prospect': 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-300',
+};
 
 export const STATUS_TRANSITIONS: Record<string, LeadStatus[]> = {
   New: ['Contacted', 'Lost', 'Rejected'],
@@ -185,6 +194,16 @@ export interface Lead {
   slaReleasedAt?: string | null;
   slaReleasedFrom?: string | { _id?: string; name?: string } | null;
   slaReleaseCount?: number;
+  /** Last hand-over via Employees → Transfer work (names stored as text). */
+  transfer?: {
+    fromUserId?: string | null;
+    fromName?: string;
+    toUserId?: string | null;
+    toName?: string;
+    byUserId?: string | null;
+    byName?: string;
+    at?: string | null;
+  } | null;
   nextActionDate?: string | null;
   managerApproval?: ManagerApproval | null;
   statusHistory?: Array<{ from?: string; to: string; changedBy?: any; reason?: string; cycle?: number; changedAt: string }>;

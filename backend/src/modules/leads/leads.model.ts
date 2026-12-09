@@ -29,7 +29,7 @@ export const LEAD_STATUSES = [
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
 /** Outcome of contacting a lead (sub-status shown under "Contacted"). */
-export const CONTACT_OUTCOMES = ['Rejected', 'Call Back', 'Not Connected', 'Fulfilled'] as const;
+export const CONTACT_OUTCOMES = ['Rejected', 'Call Back', 'Not Connected', 'Fulfilled', 'Future Prospect'] as const;
 export type ContactOutcome = (typeof CONTACT_OUTCOMES)[number];
 
 export const LOCATION_PREFERENCES = ['Airport', 'Highway', 'Mall', 'Metro', 'Other'] as const;
@@ -150,6 +150,19 @@ export interface ILead extends BaseDocument {
   slaReleasedFrom?: Types.ObjectId | null;
   /** How many times the lead has been released for an SLA breach. */
   slaReleaseCount?: number;
+  /**
+   * Last hand-over via Employees → Transfer work. Names are stored as text so
+   * they still read correctly after the previous owner is permanently deleted.
+   */
+  transfer?: {
+    fromUserId?: Types.ObjectId | null;
+    fromName?: string;
+    toUserId?: Types.ObjectId | null;
+    toName?: string;
+    byUserId?: Types.ObjectId | null;
+    byName?: string;
+    at?: Date | null;
+  } | null;
   nextActionDate?: Date | null;
   receivedAt?: Date | null;
   firstCallAt?: Date | null;
@@ -271,6 +284,21 @@ const leadSchema = new Schema<ILead>({
   slaReleasedAt: { type: Date, default: null },
   slaReleasedFrom: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   slaReleaseCount: { type: Number, default: 0 },
+  transfer: {
+    type: new Schema(
+      {
+        fromUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+        fromName: { type: String, trim: true },
+        toUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+        toName: { type: String, trim: true },
+        byUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+        byName: { type: String, trim: true },
+        at: { type: Date, default: null },
+      },
+      { _id: false },
+    ),
+    default: null,
+  },
   nextActionDate: { type: Date, default: null, index: true },
   qualification: { type: qualificationSchema, default: {} },
   managerApproval: { type: managerApprovalSchema, default: null },

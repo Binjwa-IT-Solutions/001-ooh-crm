@@ -6,13 +6,39 @@ export interface QuotationLineItem {
   description?: string;
   /** Free-text size, e.g. "20 x 10 ft" (height x length). */
   size?: string;
-  ratePerDay: number; // paise
+  /** Total rate for the line's duration, in paise (not per day). */
+  rate?: number | null;
+  /** Legacy quotes only: per-day rate in paise (priced as days × ratePerDay). */
+  ratePerDay?: number | null;
   startDate?: string | null;
   endDate?: string | null;
-  days: number;
+  /** Optional duration in days. */
+  days?: number | null;
   discountPercent?: number;
   taxPercent?: number;
   amount: number; // paise
+}
+
+/** Line price before discount, in paise: the total `rate`, or days × ratePerDay on old quotes. */
+export function lineBaseAmount(line: Pick<QuotationLineItem, 'rate' | 'ratePerDay' | 'days'>): number {
+  if (line.rate !== undefined && line.rate !== null) return line.rate;
+  return (line.days || 0) * (line.ratePerDay || 0);
+}
+
+/** "30 Days", or "—" when no duration was given. */
+export function durationLabel(days?: number | null): string {
+  return days ? `${days} Day${days === 1 ? '' : 's'}` : '—';
+}
+
+/** Client address for display: street address, then city and state (no repeats); "-" when empty. */
+export function clientFullAddress(q: { clientAddress?: string; clientCity?: string; clientState?: string }): string {
+  const address = (q.clientAddress || '').trim();
+  const lower = address.toLowerCase();
+  const place = [q.clientCity, q.clientState]
+    .map((p) => (p || '').trim())
+    .filter((p) => p && !lower.includes(p.toLowerCase()))
+    .join(', ');
+  return [address, place].filter(Boolean).join(', ') || '-';
 }
 
 export interface BankDetails {
@@ -104,8 +130,10 @@ export interface CreateQuotationLineInput {
   siteId?: string;
   description?: string;
   size?: string;
-  ratePerDay: number; // in rupees from UI
-  days?: number;
+  /** Total rate for the duration, in rupees (not per day). */
+  rate: number;
+  /** Optional duration in days. */
+  days?: number | null;
   discountPercent?: number;
   taxPercent?: number;
   startDate?: string | null;
@@ -147,8 +175,9 @@ export interface PublicProposalSite {
   type: string;
   startDate?: string | null;
   endDate?: string | null;
-  days: number;
-  ratePerDayRupees: number;
+  days?: number | null;
+  /** Total rate for the line's duration. */
+  rateRupees: number;
   discountPercent?: number;
   taxPercent?: number;
   amountRupees: number;

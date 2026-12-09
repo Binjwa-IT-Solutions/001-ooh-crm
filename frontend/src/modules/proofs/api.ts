@@ -227,6 +227,50 @@ export async function deleteCampaignPow(id: string): Promise<void> {
   await api.delete(`/api/proofs/campaign-pow/${id}`);
 }
 
+export interface DeletedProofRow {
+  id: string;
+  locationName: string;
+  status: string;
+  campaignName: string | null;
+  campaignCode: string | null;
+  vendorName: string | null;
+  capturedAt: string | null;
+  deletedAt: string;
+  deletedByName: string | null;
+  daysLeft: number;
+}
+
+export interface DeletedCampaignPowRow {
+  id: string;
+  campaignName: string;
+  campaignCode: string | null;
+  status: string;
+  savedAt: string | null;
+  deletedAt: string;
+  deletedByName: string | null;
+  daysLeft: number;
+}
+
+export interface DeletedProofsResponse {
+  retentionDays: number;
+  proofs: DeletedProofRow[];
+  campaignPows: DeletedCampaignPowRow[];
+}
+
+/** Recently deleted proofs + Campaign POW records (restorable until purged). */
+export async function listDeletedProofs(): Promise<DeletedProofsResponse> {
+  const response = await api.get("/api/proofs/deleted");
+  return getData<DeletedProofsResponse>(response);
+}
+
+export async function restoreProof(id: string): Promise<void> {
+  await api.post(`/api/proofs/${id}/restore`);
+}
+
+export async function restoreCampaignPow(id: string): Promise<void> {
+  await api.post(`/api/proofs/campaign-pow/${id}/restore`);
+}
+
 export async function getCampaignsByVendor(
   vendorId: string
 ): Promise<Array<{ _id: string; name: string; campaignCode?: string }>> {

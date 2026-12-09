@@ -15,7 +15,7 @@ import {
 } from '../errors/index.js';
 import { auditService } from '../audit/index.js';
 import { notifyMany, sendEmail, sendOtpEmail } from '../notifications/index.js';
-import { permissionsForRole, ROLE_LABELS, type Role } from '../rbac/permissions.js';
+import { isAdminLike, permissionsForRole, ROLE_LABELS, type Role } from '../rbac/permissions.js';
 import { AuthUser, type IUser } from './auth-model.js';
 import { createTotpSetup, verifyTotp } from './mfa.js';
 import { OtpChallenge } from './otp-model.js';
@@ -108,7 +108,7 @@ export interface AdminApprovalRequired {
 }
 
 export function adminNeedsAuthenticatorRecovery(user: Pick<IUser, 'role' | 'totpEnabledAt'>) {
-  return user.role === 'admin' && Boolean(user.totpEnabledAt);
+  return isAdminLike(user.role) && Boolean(user.totpEnabledAt);
 }
 
 function sha256(value: string): string {
@@ -261,7 +261,7 @@ export class AuthService {
   ): Promise<{ user: IUser; step: number }> {
     const user = await AuthUser.findOne({
       ...('id' in lookup ? { _id: lookup.id } : lookup),
-      role: 'admin',
+      role: { $in: ['admin', 'manager'] },
       status: 'Active',
       deletedAt: null,
     }).select('+passwordHash +totpSecretEncrypted +totpLastUsedStep');
@@ -284,7 +284,7 @@ export class AuthService {
   ): Promise<{ user: IUser; step: number }> {
     const user = await AuthUser.findOne({
       _id: adminId,
-      role: { $in: ['admin', 'hr'] },
+      role: { $in: ['admin', 'manager', 'hr'] },
       status: 'Active',
       deletedAt: null,
     }).select('+totpSecretEncrypted +totpLastUsedStep');
@@ -466,7 +466,7 @@ export class AuthService {
     // Notify HR and Admin users that employee profile requires completion
     if (userData.notifyHr !== false) try {
       const hrAdminUsers = await AuthUser.find({
-        role: { $in: ['hr', 'admin'] },
+        role: { $in: ['hr', 'admin', 'manager'] },
         status: 'Active',
         deletedAt: null,
       }).select('_id');
@@ -605,7 +605,7 @@ export class AuthService {
     });
 
     // Admins never require approval.
-    const isAdmin = user.role === 'admin';
+    const isAdmin = isAdminLike(user.role);
 
     // Approval needs another active admin or HR reviewer with an authenticator enrolled (see
     // decideLoginApproval). With none, the request could never be decided — the
@@ -615,7 +615,7 @@ export class AuthService {
       !isAdmin &&
       risk.riskLevel === 'high' &&
       (await AuthUser.exists({
-        role: { $in: ['admin', 'hr'] },
+        role: { $in: ['admin', 'manager', 'hr'] },
         status: 'Active',
         deletedAt: null,
         totpEnabledAt: { $ne: null },
@@ -663,7 +663,7 @@ export class AuthService {
         expiresAt,
       });
       const reviewers = await AuthUser.find({
-        role: { $in: ['admin', 'hr'] },
+        role: { $in: ['admin', 'manager', 'hr'] },
         status: 'Active',
         deletedAt: null,
         _id: { $ne: user._id },
@@ -692,7 +692,7 @@ export class AuthService {
 
     if (risk.reasons.length > 0) {
       const reviewers = await AuthUser.find({
-        role: { $in: ['admin', 'hr'] },
+        role: { $in: ['admin', 'manager', 'hr'] },
         status: 'Active',
         deletedAt: null,
         _id: { $ne: user._id },
@@ -938,7 +938,7 @@ export class AuthService {
       email: true,
     });
     void AuthUser.find({
-      role: { $in: ['admin', 'hr'] },
+      role: { $in: ['admin', 'manager', 'hr'] },
       status: 'Active',
       deletedAt: null,
       _id: { $nin: [reviewer._id, target._id] },
@@ -1601,7 +1601,7 @@ export class AuthService {
     );
 
     let secondAdminProof: { user: IUser; step: number } | undefined;
-    if (target.role === 'admin') {
+    if (isAdminLike(target.role)) {
       if (!input.secondAdmin) {
         throw new ForbiddenError(
           'A second enrolled admin must approve resetting an admin account.',

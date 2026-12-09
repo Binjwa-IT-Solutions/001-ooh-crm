@@ -64,6 +64,28 @@ router.get(
   proofController.getProofs,
 );
 
+// Recently deleted (restorable for 14 days). Before "/:id" routes.
+router.get(
+  "/deleted",
+  requireAuth,
+  requirePermission("proofs.delete"),
+  proofController.listDeleted,
+);
+
+router.post(
+  "/campaign-pow/:id/restore",
+  requireAuth,
+  requirePermission("proofs.delete"),
+  proofController.restoreCampaignPow,
+);
+
+router.post(
+  "/:id/restore",
+  requireAuth,
+  requirePermission("proofs.delete"),
+  proofController.restoreProof,
+);
+
 // Get task proofs
 router.get(
   "/task/:id",
@@ -114,7 +136,7 @@ router.post(
 router.delete(
   "/campaign-pow/:id",
   requireAuth,
-  requirePermission("proofs.approve"),
+  requirePermission("proofs.delete"),
   proofController.deleteCampaignPow,
 );
 
@@ -122,7 +144,7 @@ router.delete(
 router.delete(
   "/:id",
   requireAuth,
-  requirePermission("proofs.approve"),
+  requirePermission("proofs.delete"),
   proofController.deleteProof,
 );
 

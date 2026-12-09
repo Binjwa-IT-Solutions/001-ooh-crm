@@ -57,7 +57,7 @@ export function SummaryCard({
 }
 
 /** Roles that could edit ATRs before the split — the only ones who still can edit those. */
-const LEGACY_EDITOR_ROLES = ["admin", "ops", "ops_manager"];
+const LEGACY_EDITOR_ROLES = ["admin", "manager", "ops", "ops_manager"];
 
 /**
  * The Operation ATR list (filters, summary cards, table, add / edit form).

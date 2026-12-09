@@ -11,7 +11,8 @@ import { RequireAuth } from '@/shared/auth/require-auth';
 import { AppShell } from '@/shared/layout/app-shell';
 import { Alert, Button, Card, Spinner, StatusPill } from '@/shared/ui';
 
-import { employeesApi } from '@/modules/employees/api';
+import { employeesApi, type TransferWorkResult } from '@/modules/employees/api';
+import { TransferWorkModal } from '@/modules/employees/components/transfer-work-modal';
 import { formatDate, formatPaise, initials, tenure } from '@/modules/employees/format';
 import type { Employee } from '@/modules/employees/types';
 import { LoginAccessCard } from '@/modules/employees/components/login-access-card';
@@ -58,7 +59,7 @@ function EmployeeDetail({ id }: { id: string }) {
   const tabParam = searchParams.get('tab');
   const { hasPermission, user } = useAuth();
   // Ending probation is HR / admin only (the server checks too)
-  const canEndProbation = user?.role === 'hr' || user?.role === 'admin';
+  const canEndProbation = user?.role === 'hr' || user?.role === 'admin' || user?.role === 'manager';
   const [isEndingProbation, setIsEndingProbation] = useState(false);
 
   const [employee, setEmployee] = useState<Employee | null>(null);
@@ -67,6 +68,13 @@ function EmployeeDetail({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isDeactivating, setIsDeactivating] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isActivating, setIsActivating] = useState(false);
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Delete (move to trash) is Admin / General Manager / HR only — the server checks too
+  const canDelete = user?.role === 'hr' || user?.role === 'admin' || user?.role === 'manager';
+  const isSelf = !!user && !!employee?.login?.userId && String(employee.login.userId) === String(user.id);
 
   const canManage = hasPermission('employees.manage');
   const canViewSalary = hasPermission('salary.view');
@@ -115,7 +123,8 @@ function EmployeeDetail({ id }: { id: string }) {
   async function handleDeactivate() {
     if (!employee) return;
     const confirmed = window.confirm(
-      `Deactivate ${employee.fullName}? Their login is switched off too. The record is kept — attendance, leave and audit history reference it.`,
+      `Deactivate ${employee.fullName}? Their login is switched off and they are signed out. ` +
+        'They stay in the employee list as Inactive; you can delete them after this.',
     );
     if (!confirmed) return;
 
@@ -124,13 +133,77 @@ function EmployeeDetail({ id }: { id: string }) {
 
     try {
       await employeesApi.deactivate(employee.id);
-      router.push('/employees');
-      router.refresh();
+      setEmployee(await employeesApi.getById(employee.id));
     } catch (err) {
       setActionError(toErrorMessage(err));
     } finally {
       setIsDeactivating(false);
     }
+  }
+
+  async function handleActivate() {
+    if (!employee) return;
+    const confirmed = window.confirm(
+      `Activate ${employee.fullName}? Their status becomes Active and their login is switched back on.`,
+    );
+    if (!confirmed) return;
+
+    setActionError(null);
+    setIsActivating(true);
+    try {
+      await employeesApi.activate(employee.id);
+      setEmployee(await employeesApi.getById(employee.id));
+    } catch (err) {
+      setActionError(toErrorMessage(err));
+    } finally {
+      setIsActivating(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!employee) return;
+    const confirmed = window.confirm(
+      `Delete ${employee.fullName}?\n\n` +
+        'They are removed from the employee list and kept in "Recently deleted" for 14 days, ' +
+        'where they can be restored. After that they are deleted permanently, with their login, ' +
+        'attendance, leave and salary structure.',
+    );
+    if (!confirmed) return;
+
+    setActionError(null);
+    setIsDeleting(true);
+    try {
+      await employeesApi.remove(employee.id);
+      router.push('/employees?tab=deleted');
+      router.refresh();
+    } catch (err) {
+      const message = toErrorMessage(err);
+      setActionError(message);
+      setIsDeleting(false);
+      // They still hold work: open the hand-over straight away.
+      if (/Transfer work/i.test(message)) setShowTransfer(true);
+    }
+  }
+
+  function handleTransferDone(result: TransferWorkResult) {
+    setShowTransfer(false);
+    setActionError(null);
+    const parts = [
+      [result.leads, 'lead'],
+      [result.quotations, 'quotation'],
+      [result.campaigns, 'campaign'],
+      [result.marketingTasks, 'marketing task'],
+      [result.marketingLeads, 'marketing lead'],
+      [result.directReports, 'direct report'],
+    ]
+      .filter(([n]) => (n as number) > 0)
+      .map(([n, label]) => `${n} ${label}${n === 1 ? '' : 's'}`);
+    setNotice(
+      parts.length
+        ? `Moved ${parts.join(', ')} to ${result.toName}.`
+        : `Nothing needed moving to ${result.toName}.`,
+    );
+    void employeesApi.directReports(id).then(setReports).catch(() => undefined);
   }
 
   async function handleEndProbation() {
@@ -223,9 +296,31 @@ function EmployeeDetail({ id }: { id: string }) {
                 {employee.isProfileComplete === false ? 'Complete Profile' : 'Edit Profile'}
               </Button>
             </Link>
-            <Button variant="secondary" isLoading={isDeactivating} onClick={handleDeactivate}>
-              Deactivate
-            </Button>
+            {!isSelf && employee.status !== 'Inactive' && (
+              <Button variant="secondary" isLoading={isDeactivating} onClick={handleDeactivate}>
+                Deactivate
+              </Button>
+            )}
+            {!isSelf && canDelete && (
+              <Button variant="secondary" onClick={() => setShowTransfer(true)}>
+                Transfer work
+              </Button>
+            )}
+            {employee.status === 'Inactive' && (
+              <Button variant="secondary" isLoading={isActivating} onClick={handleActivate}>
+                Activate
+              </Button>
+            )}
+            {!isSelf && canDelete && employee.status === 'Inactive' && (
+              <Button
+                variant="secondary"
+                isLoading={isDeleting}
+                onClick={handleDelete}
+                className="border-rose-300 text-rose-700 hover:bg-rose-50"
+              >
+                Delete
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -282,7 +377,26 @@ function EmployeeDetail({ id }: { id: string }) {
         );
       })()}
 
+      {canManage && employee.status === 'Inactive' && (
+        <Alert tone="warning" title="This employee is deactivated">
+          Their login is off. To bring them back, click Activate — their login is switched back on.
+          {canDelete &&
+            !isSelf &&
+            ' To remove them from the team, first use Transfer work to hand their leads and tasks to someone, then Delete — they can be restored for 14 days.'}
+        </Alert>
+      )}
+
       {actionError && <Alert tone="error">{actionError}</Alert>}
+      {notice && <Alert tone="success">{notice}</Alert>}
+
+      {canDelete && !isSelf && (
+        <TransferWorkModal
+          open={showTransfer}
+          employee={employee}
+          onClose={() => setShowTransfer(false)}
+          onDone={handleTransferDone}
+        />
+      )}
 
       {/* Tabs */}
       <div className="flex border-b border-slate-200 dark:border-slate-800">

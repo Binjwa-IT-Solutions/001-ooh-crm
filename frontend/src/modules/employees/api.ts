@@ -10,6 +10,46 @@ import type {
   TeamHierarchyResponse,
 } from './types';
 
+export interface DeletedEmployee {
+  id: string;
+  fullName: string;
+  employeeCode: string;
+  designation: string;
+  department: string;
+  workEmail: string;
+  deletedAt: string | null;
+  purgeAt: string | null;
+  daysLeft: number;
+  deletedByName: string | null;
+}
+
+export interface WorkSummary {
+  openLeads: number;
+  closedLeads: number;
+  openQuotations: number;
+  activeCampaigns: number;
+  openMarketingTasks: number;
+  openMarketingLeads: number;
+  directReports: number;
+  totalOpen: number;
+}
+
+export interface TransferWorkResult {
+  toEmployeeId: string;
+  toName: string;
+  leads: number;
+  quotations: number;
+  campaigns: number;
+  marketingTasks: number;
+  marketingLeads: number;
+  directReports: number;
+}
+
+export interface DeletedEmployeesResponse {
+  items: DeletedEmployee[];
+  retentionDays: number;
+}
+
 /**
  * REFERENCE MODULE — the API layer.
  *
@@ -250,7 +290,32 @@ export const employeesApi = {
       .patch<{ employee: Employee }>('/api/employees/me', toSelfPayload(values))
       .then((res) => res.employee),
 
-  deactivate: (id: string) => api.delete<{ id: string }>(`/api/employees/${id}`),
+  /** Inactive + login off. The employee stays in the list. */
+  deactivate: (id: string) => api.post<{ id: string }>(`/api/employees/${id}/deactivate`),
+
+  /** What this person currently holds (leads, quotations, tasks, reports). */
+  workSummary: (id: string) =>
+    api.get<{ summary: WorkSummary }>(`/api/employees/${id}/work-summary`).then((r) => r.summary),
+
+  /** Hand this person's work to another active employee. */
+  transferWork: (id: string, toEmployeeId: string, includeClosedLeads: boolean) =>
+    api
+      .post<{ result: TransferWorkResult }>(`/api/employees/${id}/transfer-work`, {
+        toEmployeeId,
+        includeClosedLeads,
+      })
+      .then((r) => r.result),
+
+  /** Active again, login switched back on. */
+  activate: (id: string) => api.post<{ id: string }>(`/api/employees/${id}/activate`),
+
+  /** Move a deactivated employee to the trash (restorable until purgeAt). */
+  remove: (id: string) => api.delete<{ id: string; purgeAt: string }>(`/api/employees/${id}`),
+
+  listDeleted: () => api.get<DeletedEmployeesResponse>('/api/employees/deleted'),
+
+  /** Back to the list, still Inactive — activation is manual. */
+  restore: (id: string) => api.post<{ id: string }>(`/api/employees/${id}/restore`),
 
   uploadDocument: (id: string, file: File, title?: string) => {
     const formData = new FormData();

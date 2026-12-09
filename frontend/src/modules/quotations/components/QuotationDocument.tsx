@@ -12,7 +12,7 @@ import {
   MapPin,
   ExternalLink,
 } from "lucide-react";
-import type { Quotation } from "../types";
+import { clientFullAddress, durationLabel, lineBaseAmount, type Quotation } from "../types";
 import { gstBillingLabel, gstTotalLabel } from "../tax";
 import { quotationsApi } from "../api";
 import ShareProposalModal from "./ShareProposalModal";
@@ -144,7 +144,7 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
   const phone = quotation.clientPhone || leadObj?.mobile || "-";
   const email = quotation.clientEmail || leadObj?.email || "-";
   const gstin = quotation.clientGstin || "URP (Unregistered)";
-  const address = quotation.clientAddress || quotation.clientCity || "-";
+  const address = clientFullAddress(quotation);
 
   return (
     <div className="space-y-4 pb-12">
@@ -290,7 +290,7 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
               <tr className="bg-gray-100/80 border-b border-gray-200 text-[10px] font-bold uppercase tracking-wider text-gray-600 dark:bg-slate-950 dark:border-slate-800 dark:text-gray-400">
                 <th className="py-2.5 pl-3 pr-2">NO.</th>
                 <th className="px-3 py-2.5">SITE / ITEM DETAILS</th>
-                <th className="px-3 py-2.5 text-center">DURATION (QTY)</th>
+                <th className="px-3 py-2.5 text-center">DURATION</th>
                 <th className="px-3 py-2.5 text-right">RATE (₹)</th>
                 <th className="px-3 py-2.5 text-right">DISCOUNT</th>
                 <th className="px-3 py-2.5 text-center">TAX</th>
@@ -318,7 +318,7 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
                       )}
                     </td>
                     <td className="px-3 py-3 text-center text-gray-600 dark:text-gray-300 whitespace-nowrap">
-                      <span className="font-bold text-gray-800 dark:text-gray-200">{item.days} Days</span>
+                      <span className="font-bold text-gray-800 dark:text-gray-200">{durationLabel(item.days)}</span>
                       {item.startDate && item.endDate && (
                         <div className="text-[10px] text-gray-400">
                           {formatDate(item.startDate)} - {formatDate(item.endDate)}
@@ -326,7 +326,7 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
                       )}
                     </td>
                     <td className="px-3 py-3 text-right font-mono text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                      {formatRupees(item.ratePerDay)}/d
+                      {formatRupees(lineBaseAmount(item))}
                     </td>
                     <td className="px-3 py-3 text-right text-gray-500 whitespace-nowrap">
                       {item.discountPercent ? `${item.discountPercent}%` : "-"}

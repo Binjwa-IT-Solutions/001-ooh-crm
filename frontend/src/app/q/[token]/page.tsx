@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { quotationsApi } from '@/modules/quotations/api';
-import type { PublicProposalView } from '@/modules/quotations/types';
+import { clientFullAddress, type PublicProposalView } from '@/modules/quotations/types';
 import { gstTotalLabel } from '@/modules/quotations/tax';
 import { AlertTriangle, CheckCircle, XCircle, Building2, CreditCard, Clock, Calendar, Download } from 'lucide-react';
 
@@ -175,8 +175,8 @@ export default function PublicProposalPage() {
             {proposal.clientContactPerson && (
               <p className="text-xs text-slate-600 mt-0.5">Attention: <span className="font-semibold">{proposal.clientContactPerson}</span></p>
             )}
-            {proposal.clientCity && (
-              <p className="text-xs text-slate-500">{proposal.clientCity}{proposal.clientState ? `, ${proposal.clientState}` : ''}</p>
+            {clientFullAddress(proposal) !== '-' && (
+              <p className="mt-0.5 whitespace-pre-line text-xs text-slate-500">{clientFullAddress(proposal)}</p>
             )}
           </div>
           <div className="sm:text-right">
@@ -230,7 +230,7 @@ export default function PublicProposalPage() {
                         </div>
                       </td>
                       <td className="px-3 py-3 text-center whitespace-nowrap">
-                        <span className="font-bold text-slate-800">{item.days} Days</span>
+                        <span className="font-bold text-slate-800">{item.days ? `${item.days} Days` : '—'}</span>
                         {hasCustomDates ? (
                           <div className="text-[10px] text-slate-400">
                             {formatDate(item.startDate)} - {formatDate(item.endDate)}
@@ -240,7 +240,7 @@ export default function PublicProposalPage() {
                         )}
                       </td>
                       <td className="px-3 py-3 text-right font-mono text-slate-700 whitespace-nowrap">
-                        ₹{item.ratePerDayRupees.toLocaleString('en-IN')}/d
+                        ₹{item.rateRupees.toLocaleString('en-IN')}
                       </td>
                       <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
                         {item.discountPercent ? `${item.discountPercent}%` : '-'}

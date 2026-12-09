@@ -16,11 +16,13 @@ import { quotationsApi } from "../api";
 import { leadsApi } from "@/modules/leads/api";
 import { api } from "@/shared/api/client";
 import type { Lead } from "@/modules/leads/types";
-import type { Quotation } from "../types";
+import { durationLabel, lineBaseAmount, type Quotation } from "../types";
 import LeadCombobox from "./LeadCombobox";
 import SiteCombobox, { SiteOption } from "./SiteCombobox";
 import { readImageFile, useCompanySignature } from "@/shared/document-signature";
 import { GST_RATES, gstTotalLabel } from "../tax";
+import { SearchSelect } from "@/shared/ui/search-select";
+import { INDIAN_STATES, citiesOfState } from "@/shared/india-locations";
 
 interface QuotationLineForm {
   /** "" when the site name was typed by hand. */
@@ -30,8 +32,10 @@ interface QuotationLineForm {
   /** Display size, typed by hand (feet). */
   sizeHeight: string;
   sizeLength: string;
-  ratePerDay: number;
-  days: number;
+  /** Total rate for the whole duration, in rupees ("" until typed). Not per day. */
+  rate: string;
+  /** Optional duration in days ("" = not given). */
+  days: string;
   hasCustomDates: boolean;
   startDate?: string;
   endDate?: string;
@@ -68,8 +72,8 @@ function emptyLine(discountPercent = 0, taxPercent = 18): QuotationLineForm {
     description: "",
     sizeHeight: "",
     sizeLength: "",
-    ratePerDay: 0,
-    days: 30,
+    rate: "",
+    days: "",
     hasCustomDates: false,
     startDate: "",
     endDate: "",
@@ -205,8 +209,9 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
               siteId: siteObj?._id || (typeof item.siteId === "string" ? item.siteId : ""),
               description: item.description || siteObj?.location || siteObj?.name || "",
               ...parseSize(item.size),
-              ratePerDay: Number(item.ratePerDay ? item.ratePerDay / 100 : 1000),
-              days: item.days || 30,
+              // Old per-day quotes open with their total (days × rate/day) as the rate.
+              rate: String(lineBaseAmount(item) / 100),
+              days: item.days ? String(item.days) : "",
               hasCustomDates: Boolean(item.startDate && item.endDate),
               startDate: item.startDate ? new Date(item.startDate).toISOString().slice(0, 10) : "",
               endDate: item.endDate ? new Date(item.endDate).toISOString().slice(0, 10) : "",
@@ -274,8 +279,11 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
           sizeHeight: line.sizeHeight || (height ? String(height) : ""),
           sizeLength: line.sizeLength || (width ? String(width) : ""),
         };
-        if (found.ratePerDay) next.ratePerDay = found.ratePerDay;
-        else if (found.baseCostPerDay) next.ratePerDay = found.baseCostPerDay / 100;
+        // The site master holds a per-day rate; the quote's rate is a total for the
+        // duration, so it is only pre-filled when the duration is known.
+        const perDay = found.ratePerDay || (found.baseCostPerDay ? found.baseCostPerDay / 100 : 0);
+        const days = Number(line.days);
+        if (!line.rate && perDay && days > 0) next.rate = String(perDay * days);
         return next;
       })
     );
@@ -295,7 +303,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
         const s = new Date(field === "startDate" ? val : copy[index].startDate || "");
         const e = new Date(field === "endDate" ? val : copy[index].endDate || "");
         if (!isNaN(s.getTime()) && !isNaN(e.getTime()) && e >= s) {
-          copy[index].days = Math.max(1, Math.ceil((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+          copy[index].days = String(Math.max(1, Math.ceil((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1));
         }
       }
 
@@ -305,7 +313,8 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
 
   // Calculate Totals based on days (no forced dates)
   const computedLines = lineItems.map((item) => {
-    let days = Math.max(1, Number(item.days || 30));
+    const typedDays = Math.floor(Number(item.days));
+    let days: number | null = typedDays >= 1 ? typedDays : null;
     if (item.hasCustomDates && item.startDate && item.endDate) {
       const s = new Date(item.startDate);
       const e = new Date(item.endDate);
@@ -313,7 +322,8 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
         days = Math.max(1, Math.ceil((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
       }
     }
-    const baseAmt = days * (item.ratePerDay || 0);
+    // The rate is the total for the duration — it is not multiplied by days.
+    const baseAmt = Math.max(0, Number(item.rate) || 0);
     const disc = baseAmt * ((item.discountPercent || 0) / 100);
     const taxableAmt = baseAmt - disc;
     // GST is per line, at the rate chosen on that line (as the server computes it).
@@ -339,6 +349,12 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
 
     if (lineItems.length === 0 || lineItems.some((l) => !l.siteId && !l.description.trim())) {
       setError("Each site line needs a Media Site — pick one from the list or type its name.");
+      return;
+    }
+
+    const noRate = lineItems.findIndex((l) => l.rate.trim() === "" || Number(l.rate) < 0 || isNaN(Number(l.rate)));
+    if (noRate !== -1) {
+      setError(`Enter the rate for Site #${noRate + 1} — the total price for its duration.`);
       return;
     }
 
@@ -373,14 +389,14 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
         signatoryDesignation: showSignature ? signatoryDesignation.trim() : "",
         validUntil,
         sites: lineItems.map((item, idx) => {
-          const computed = computedLines[idx] || { days: 30 };
+          const computed = computedLines[idx] || { days: null };
           return {
             // No siteId = a site typed in by hand; its name travels in description.
             siteId: item.siteId || undefined,
             description: item.description.trim(),
             size: composeSize(item.sizeHeight, item.sizeLength),
-            ratePerDay: Number(item.ratePerDay || 0),
-            days: computed.days,
+            rate: Number(item.rate || 0),
+            days: computed.days ?? null,
             discountPercent: Number(item.discountPercent || 0),
             taxPercent: Number(item.taxPercent ?? 18),
             // Start and End dates are optional (sent only if specifically specified)
@@ -527,6 +543,62 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
               className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
             />
           </div>
+
+          {/* Client billing address — printed on the quote details and the PDF */}
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label
+              htmlFor="quote-client-address"
+              className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1"
+            >
+              Client Address
+            </label>
+            <textarea
+              id="quote-client-address"
+              value={clientAddress}
+              onChange={(e) => setClientAddress(e.target.value)}
+              placeholder="Building / street, area, landmark, PIN code"
+              rows={2}
+              maxLength={500}
+              className="w-full resize-y rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="quote-client-state" className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+              State
+            </label>
+            <SearchSelect
+              id="quote-client-state"
+              value={clientState}
+              options={INDIAN_STATES}
+              placeholder="Search state…"
+              className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+              onChange={(state) => {
+                setClientState(state);
+                // A city from another state no longer fits.
+                if (clientCity && !citiesOfState(state).some((c) => c.toLowerCase() === clientCity.toLowerCase())) {
+                  setClientCity("");
+                }
+                // Office is in Madhya Pradesh: any other state is an inter-state (IGST) supply.
+                if (state) setIsInterState(state.toLowerCase() !== "madhya pradesh");
+              }}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="quote-client-city" className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+              City
+            </label>
+            <SearchSelect
+              id="quote-client-city"
+              value={clientCity}
+              options={citiesOfState(clientState)}
+              allowCustom
+              placeholder={clientState ? "Search or type city…" : "Type city…"}
+              className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+              onChange={setClientCity}
+            />
+          </div>
         </div>
       </div>
 
@@ -623,7 +695,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                   {/* Size (height x length), typed by hand */}
                   <div className="sm:col-span-2 lg:col-span-4">
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
-                      Size (Height × Length, ft)
+                      Size (Height × Length, ft) <span className="normal-case font-medium">(optional)</span>
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
@@ -658,16 +730,16 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-[10px] font-bold text-gray-400 uppercase">
-                        Duration *
+                        Duration (days) <span className="normal-case font-medium">(optional)</span>
                       </label>
                       <div className="flex gap-0.5">
                         {[15, 30, 60].map((d) => (
                           <button
                             key={d}
                             type="button"
-                            onClick={() => handleLineItemChange(index, "days", d)}
+                            onClick={() => handleLineItemChange(index, "days", item.days === String(d) ? "" : String(d))}
                             className={`rounded px-1 text-[9px] font-bold transition cursor-pointer ${
-                              item.days === d
+                              item.days === String(d)
                                 ? "bg-[#8B2424] text-white"
                                 : "bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-slate-800 dark:text-gray-300"
                             }`}
@@ -680,22 +752,28 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                     <input
                       type="number"
                       min={1}
+                      step={1}
                       value={item.days}
-                      onChange={(e) => handleLineItemChange(index, "days", Math.max(1, Number(e.target.value)))}
+                      placeholder="e.g. 30"
+                      onChange={(e) => handleLineItemChange(index, "days", e.target.value)}
                       className="h-9 w-full rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-bold text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
 
-                  {/* Rate / Day */}
+                  {/* Rate: total for the whole duration (not per day) */}
                   <div>
-                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
-                      Rate / Day (₹)
+                    <label
+                      className="block text-[10px] font-bold text-gray-400 uppercase mb-1"
+                      title="Total price for this site for the whole duration — not multiplied by days"
+                    >
+                      Rate (₹) * <span className="normal-case font-medium">total for duration</span>
                     </label>
                     <input
                       type="number"
                       min={0}
-                      value={item.ratePerDay}
-                      onChange={(e) => handleLineItemChange(index, "ratePerDay", Number(e.target.value))}
+                      value={item.rate}
+                      placeholder="e.g. 50000"
+                      onChange={(e) => handleLineItemChange(index, "rate", e.target.value)}
                       className="h-9 w-full rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-bold text-gray-900 outline-none focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
@@ -772,7 +850,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1.5 border-t border-gray-100 dark:border-slate-800">
                   <div className="flex flex-wrap items-center gap-2 text-gray-500 text-[11px]">
                     <span>
-                      Duration: <strong className="text-gray-800 dark:text-gray-200">{lineComputed.days} Days</strong>
+                      Duration: <strong className="text-gray-800 dark:text-gray-200">{durationLabel(lineComputed.days)}</strong>
                     </span>
                     <span>&bull;</span>
                     <span>

@@ -583,6 +583,160 @@ export async function getCampaignPow(campaignId: string) {
 // Delete (soft) — proof photo / Campaign POW record
 // =====================================================
 
+/**
+ * Deleted proofs and Campaign POW records stay (hidden) for this many days so a
+ * mistaken delete can still be recovered; then `purgeDeletedProofs` removes them
+ * for good — for proofs, including their image files in storage.
+ */
+export const PROOF_TRASH_RETENTION_DAYS = 14;
+
+/**
+ * Permanently removes proofs and Campaign POW records deleted more than
+ * PROOF_TRASH_RETENTION_DAYS ago: the original + watermarked image files from
+ * storage, then the database records. Run daily by the `proof-purge` job.
+ * A file that can't be removed (storage down) keeps its record, so the next run
+ * retries instead of leaving an orphaned file nobody can find.
+ */
+export async function purgeDeletedProofs(now: Date = new Date()): Promise<{
+  proofs: number;
+  files: number;
+  campaignPows: number;
+  failed: number;
+}> {
+  const cutoff = new Date(now.getTime() - PROOF_TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const expired = await Proof.find({ deletedAt: { $ne: null, $lte: cutoff } })
+    .select("originalImageKey watermarkedImageKey")
+    .lean();
+
+  let proofs = 0;
+  let files = 0;
+  let failed = 0;
+  for (const proof of expired) {
+    const keys = [proof.originalImageKey, proof.watermarkedImageKey].filter(
+      (k): k is string => typeof k === "string" && k.trim() !== "",
+    );
+    let ok = true;
+    for (const key of keys) {
+      try {
+        if (await fileService.exists(key)) {
+          await fileService.remove(key);
+          files += 1;
+        }
+      } catch (error) {
+        ok = false;
+        console.error(`[proof-purge] could not remove file for proof ${String(proof._id)}:`, error);
+      }
+    }
+    if (!ok) {
+      failed += 1;
+      continue;
+    }
+    await Proof.deleteOne({ _id: proof._id, deletedAt: { $ne: null } });
+    proofs += 1;
+  }
+
+  const pows = await CampaignPow.deleteMany({ deletedAt: { $ne: null, $lte: cutoff } });
+
+  return { proofs, files, campaignPows: pows.deletedCount ?? 0, failed };
+}
+
+function daysLeftUntilPurge(deletedAt: Date | null | undefined, now = Date.now()): number {
+  if (!deletedAt) return 0;
+  const purgeAt = new Date(deletedAt).getTime() + PROOF_TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  return Math.max(0, Math.ceil((purgeAt - now) / (24 * 60 * 60 * 1000)));
+}
+
+/**
+ * "Recently deleted": proofs (photos only — not bare link records) and Campaign
+ * POW records deleted within the retention window, newest first.
+ */
+export async function listDeletedProofs() {
+  const now = Date.now();
+  const [proofs, pows] = await Promise.all([
+    Proof.find({
+      deletedAt: { $ne: null },
+      originalImageKey: { $exists: true, $nin: [null, ""] },
+    })
+      .sort({ deletedAt: -1 })
+      .populate("campaignId", "name campaignCode")
+      .populate("vendorId", "name companyName")
+      .populate("deletedBy", "name")
+      .select("locationName status capturedAt createdAt campaignId vendorId deletedAt deletedBy")
+      .lean(),
+    CampaignPow.find({ deletedAt: { $ne: null } })
+      .sort({ deletedAt: -1 })
+      .populate("deletedBy", "name")
+      .lean(),
+  ]);
+
+  const nameOf = (v: unknown): string | null =>
+    v && typeof v === "object" && "name" in v ? String((v as { name?: string }).name ?? "") || null : null;
+
+  return {
+    retentionDays: PROOF_TRASH_RETENTION_DAYS,
+    proofs: proofs.map((p: any) => ({
+      id: String(p._id),
+      locationName: p.locationName ?? "",
+      status: p.status ?? "Pending",
+      campaignName: p.campaignId?.name ?? null,
+      campaignCode: p.campaignId?.campaignCode ?? null,
+      vendorName: p.vendorId?.companyName || p.vendorId?.name || null,
+      capturedAt: p.capturedAt ?? p.createdAt ?? null,
+      deletedAt: p.deletedAt,
+      deletedByName: nameOf(p.deletedBy),
+      daysLeft: daysLeftUntilPurge(p.deletedAt, now),
+    })),
+    campaignPows: pows.map((r: any) => ({
+      id: String(r._id),
+      campaignName: r.campaignName,
+      campaignCode: r.campaignCode ?? null,
+      status: r.status,
+      savedAt: r.savedAt ?? null,
+      deletedAt: r.deletedAt,
+      deletedByName: nameOf(r.deletedBy),
+      daysLeft: daysLeftUntilPurge(r.deletedAt, now),
+    })),
+  };
+}
+
+/** Undo a proof delete (within the retention window). The upload link stays closed. */
+export async function restoreProof(proofId: string) {
+  if (!mongoose.Types.ObjectId.isValid(proofId)) {
+    throw new Error("Invalid proof ID");
+  }
+  const proof = await Proof.findOneAndUpdate(
+    { _id: proofId, deletedAt: { $ne: null } },
+    { $set: { deletedAt: null }, $unset: { deletedBy: 1 } },
+    { new: true }
+  );
+  if (!proof) {
+    throw new Error("Deleted proof not found (it may already have been permanently removed)");
+  }
+  return { _id: proof._id };
+}
+
+/** Undo a Campaign POW delete; the campaign is marked as having its POW again. */
+export async function restoreCampaignPow(powId: string) {
+  if (!mongoose.Types.ObjectId.isValid(powId)) {
+    throw new Error("Invalid Campaign POW ID");
+  }
+  const record = await CampaignPow.findOneAndUpdate(
+    { _id: powId, deletedAt: { $ne: null } },
+    { $set: { deletedAt: null }, $unset: { deletedBy: 1 } },
+    { new: true }
+  );
+  if (!record) {
+    throw new Error("Deleted Campaign POW record not found (it may already have been permanently removed)");
+  }
+  try {
+    const { Campaign } = await import("../campaigns/campaign.model.js");
+    await Campaign.findByIdAndUpdate(record.campaignId, { isPowUpdated: true });
+  } catch {
+    // ignore
+  }
+  return { _id: record._id };
+}
+
 function toDeletedBy(userId?: string) {
   return userId && mongoose.Types.ObjectId.isValid(userId)
     ? new mongoose.Types.ObjectId(userId)

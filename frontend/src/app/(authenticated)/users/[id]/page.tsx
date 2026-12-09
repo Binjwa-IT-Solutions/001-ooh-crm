@@ -62,7 +62,7 @@ function UserDetailsContent() {
 
   const userId = params.id;
   const canUpdate = hasPermission('users.update');
-  const canResetMfa = currentUser?.role === 'admin';
+  const canResetMfa = currentUser?.role === 'admin' || currentUser?.role === 'manager';
 
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -709,7 +709,7 @@ function UserDetailsContent() {
       </Card>
 
       {/* Admins manage someone else's device; acting on your own would sign you out. */}
-      {currentUser?.role === 'admin' && user.id !== currentUser.id && (
+      {(currentUser?.role === 'admin' || currentUser?.role === 'manager') && user.id !== currentUser.id && (
         <DeviceSessionsCard userId={user.id} userName={user.name} />
       )}
 

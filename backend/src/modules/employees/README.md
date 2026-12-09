@@ -49,10 +49,19 @@ number.
 Including the read-only ones. Literal paths (`/me`, `/manager-options`) are
 registered before `/:id`, or Express matches "me" as an id.
 
-**6. Deletes are soft.**
-`deactivate()` sets `deletedAt` and leaves the record in place — attendance,
-leave and the audit log all reference it. It also refuses when the person still
-has direct reports, rather than silently orphaning them.
+**6. Removing someone is deactivate → delete → purge.**
+`deactivate()` (POST `/:id/deactivate`) sets status Inactive and switches the
+login off; the employee stays in the list. Only then can Admin / GM / HR
+`softDelete()` (DELETE `/:id`): it sets `deletedAt` + `purgeAt` (now +
+`EMPLOYEE_TRASH_RETENTION_DAYS`), hiding the record. Until `purgeAt` it can be
+restored (POST `/:id/restore`) — it comes back Inactive; activation is manual.
+The daily `employee-purge` job then permanently removes the employee, their
+login and sessions, attendance, leave, salary structure, team memberships and
+documents. Payroll runs, finance records and leads are kept. Both deactivate and
+delete refuse when the person still has direct reports. Delete also refuses while
+they hold open work (leads, Draft/Sent quotations, active campaigns, marketing
+tasks/leads): hand it over first with `work-transfer.service.ts` (POST
+`/:id/transfer-work`, summary at GET `/:id/work-summary`).
 
 **7. Errors are typed, not hand-written.**
 `throw new ConflictError(...)` becomes a clean 409. The controller has no
