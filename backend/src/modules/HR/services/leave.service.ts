@@ -8,7 +8,7 @@ import {
   NotFoundError,
   ValidationError,
 } from '../../../core/errors/index.js';
-import { ROLE_LABELS } from '../../../core/rbac/permissions.js';
+import { isAdminLike, ROLE_LABELS } from '../../../core/rbac/permissions.js';
 import { scopeFilter, scopedCount, scopedFind } from '../../../core/scoping/index.js';
 import { Employee } from '../../employees/employees.model.js';
 import { employeeService } from '../../employees/employees.service.js';
@@ -361,7 +361,7 @@ async function leaveReviewerUserIds(
   const { AuthUser } = await import('../../../core/auth/auth-model.js');
   const ids = new Set<string>();
 
-  const staff = await AuthUser.find({ role: { $in: ['hr', 'admin'] }, status: 'Active', deletedAt: null }).select('_id');
+  const staff = await AuthUser.find({ role: { $in: ['hr', 'admin', 'manager'] }, status: 'Active', deletedAt: null }).select('_id');
   staff.forEach((u) => ids.add(String(u._id)));
 
   if (request.approverId) {
@@ -616,7 +616,7 @@ async function markLeaveDates(
 
 async function assertCanAccessEmployeeLeave(employeeId: string, ctx: RequestContext): Promise<void> {
   const role = ctx.user.role;
-  if (role === 'admin' || role === 'hr') {
+  if (isAdminLike(role) || role === 'hr') {
     return;
   }
 
@@ -685,7 +685,7 @@ export async function createLeaveType(
   input: CreateLeaveTypeInput,
   ctx: RequestContext
 ): Promise<LeaveTypeDto> {
-  if (ctx.user.role !== 'admin' && ctx.user.role !== 'hr') {
+  if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
     throw new ForbiddenError('Only HR and Admin can configure leave types');
   }
 
@@ -710,7 +710,7 @@ export async function updateLeaveType(
   input: UpdateLeaveTypeInput,
   ctx: RequestContext
 ): Promise<LeaveTypeDto> {
-  if (ctx.user.role !== 'admin' && ctx.user.role !== 'hr') {
+  if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
     throw new ForbiddenError('Only HR and Admin can configure leave types');
   }
 
@@ -730,7 +730,7 @@ export async function updateLeaveType(
 }
 
 export async function deleteLeaveType(id: string, ctx: RequestContext): Promise<LeaveTypeDto> {
-  if (ctx.user.role !== 'admin' && ctx.user.role !== 'hr') {
+  if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
     throw new ForbiddenError('Only HR and Admin can configure leave types');
   }
 
@@ -834,7 +834,7 @@ export async function allocateBalance(
   input: AllocateBalanceInput,
   ctx: RequestContext
 ): Promise<LeaveBalanceDto> {
-  if (ctx.user.role !== 'admin' && ctx.user.role !== 'hr') {
+  if (!isAdminLike(ctx.user.role) && ctx.user.role !== 'hr') {
     throw new ForbiddenError('Only HR and Admin can view leave allocations');
   }
   const leaveType = await LeaveType.findById(input.leaveTypeId);
@@ -1012,7 +1012,7 @@ export async function getTeamRequests(
   ctx: RequestContext,
   status?: string
 ): Promise<LeaveRequestDto[]> {
-  const isHrOrAdmin = ctx.user.role === 'hr' || ctx.user.role === 'admin';
+  const isHrOrAdmin = ctx.user.role === 'hr' || isAdminLike(ctx.user.role);
   const employee = isHrOrAdmin ? null : await employeeService.getMine(ctx);
 
   const filter: Record<string, unknown> = {};
@@ -1080,7 +1080,7 @@ export async function getCalendarLeaves(
   }
 
   const isHrOrAdmin =
-    ctx && (ctx.user.role === 'hr' || ctx.user.role === 'admin' || ctx.user.role === 'manager');
+    ctx && (ctx.user.role === 'hr' || isAdminLike(ctx.user.role));
   const filter: Record<string, unknown> = {
     status: 'Approved',
     fromDate: { $lte: toDate },
@@ -1157,7 +1157,7 @@ export async function updateLeave(
   ctx: RequestContext
 ): Promise<LeaveRequestDto> {
   const employee = await employeeService.getMine(ctx).catch(() => null);
-  const isHrOrAdmin = ctx.user.role === 'hr' || ctx.user.role === 'admin';
+  const isHrOrAdmin = ctx.user.role === 'hr' || isAdminLike(ctx.user.role);
 
   const filter = isHrOrAdmin ? { _id: id } : { _id: id, employeeId: employee ? employee.id : null };
   const request = await LeaveRequest.findOne(scopeFilter(filter, ctx));
@@ -1201,7 +1201,7 @@ export async function updateLeave(
 
 export async function deleteLeave(id: string, ctx: RequestContext): Promise<LeaveRequestDto> {
   const employee = await employeeService.getMine(ctx).catch(() => null);
-  const isHrOrAdmin = ctx.user.role === 'hr' || ctx.user.role === 'admin';
+  const isHrOrAdmin = ctx.user.role === 'hr' || isAdminLike(ctx.user.role);
 
   const filter = isHrOrAdmin ? { _id: id } : { _id: id, employeeId: employee ? employee.id : null };
   const request = await LeaveRequest.findOne(scopeFilter(filter, ctx));
@@ -1224,7 +1224,7 @@ export async function deleteLeave(id: string, ctx: RequestContext): Promise<Leav
 
 export async function approveLeave(id: string, ctx: RequestContext): Promise<LeaveRequestDto> {
   const approverEmployee = await employeeService.getMine(ctx).catch(() => null);
-  const isHrOrAdmin = ctx.user.role === 'hr' || ctx.user.role === 'admin';
+  const isHrOrAdmin = ctx.user.role === 'hr' || isAdminLike(ctx.user.role);
 
   return withOptionalTransaction(async (session) => {
     const request = await LeaveRequest.findOne(scopeFilter({ _id: id }, ctx)).session(session ?? null);
@@ -1296,7 +1296,7 @@ export async function rejectLeave(
   ctx: RequestContext
 ): Promise<LeaveRequestDto> {
   const approverEmployee = await employeeService.getMine(ctx).catch(() => null);
-  const isHrOrAdmin = ctx.user.role === 'hr' || ctx.user.role === 'admin';
+  const isHrOrAdmin = ctx.user.role === 'hr' || isAdminLike(ctx.user.role);
 
   const request = await LeaveRequest.findOne(scopeFilter({ _id: id }, ctx));
   if (!request) throw new NotFoundError('Leave request not found');
@@ -1326,7 +1326,7 @@ export async function rejectLeave(
 
 export async function cancelLeave(id: string, ctx: RequestContext): Promise<LeaveRequestDto> {
   const employee = await employeeService.getMine(ctx).catch(() => null);
-  const isHrOrAdmin = ctx.user.role === 'hr' || ctx.user.role === 'admin';
+  const isHrOrAdmin = ctx.user.role === 'hr' || isAdminLike(ctx.user.role);
 
   return withOptionalTransaction(async (session) => {
     const filter = isHrOrAdmin ? { _id: id } : { _id: id, employeeId: employee ? employee.id : null };

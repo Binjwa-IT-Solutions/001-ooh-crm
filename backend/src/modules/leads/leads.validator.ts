@@ -228,6 +228,10 @@ export const contactOutcomeSchema = z.object({
   remark: z.string().trim().max(1000).optional(),
 });
 
+export const contactRemarkSchema = z.object({
+  remark: z.string().trim().max(1000, 'Remark can be at most 1000 characters'),
+});
+
 export const uploadLeadDocumentSchema = z.object({
   documentType: z.enum(LEAD_DOCUMENT_TYPES).default('Other'),
   title: z.string().trim().min(1, 'Document title is required'),

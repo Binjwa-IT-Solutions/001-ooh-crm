@@ -31,7 +31,7 @@ export default function CandidatesListPage() {
   const { hasPermission, user } = useAuth();
   usePageSubTitle('List');
   // Only HR and admin can delete interview entries (managers can add / edit but not delete).
-  const canDelete = hasPermission('candidates.manage') && (user?.role === 'hr' || user?.role === 'admin');
+  const canDelete = hasPermission('candidates.manage') && (user?.role === 'hr' || user?.role === 'admin' || user?.role === 'manager');
   const [deleteTarget, setDeleteTarget] = useState<Candidate | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);

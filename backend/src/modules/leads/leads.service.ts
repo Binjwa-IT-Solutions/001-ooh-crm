@@ -1291,6 +1291,32 @@ export class LeadsService {
       lead.rejectedAt = now;
     }
 
+    // 4c. Restoring a Rejected lead puts it back where it was rejected from:
+    //   - it had an owner (My Leads / a team member's leads) → back to that owner, at
+    //     the stage it was in before the rejection;
+    //   - it was rejected straight from the Unclaimed pool → back to the Unclaimed pool.
+    let restoredTo: string | undefined;
+    let effectiveToStatus: LeadStatus = toStatus;
+    if (fromStatus === 'Rejected' && toStatus === 'New') {
+      const owner = lead.assignedTo || lead.claimedBy;
+      if (owner) {
+        const rejection = [...(lead.statusHistory || [])].reverse().find((h) => h.to === 'Rejected');
+        const before = rejection?.from as LeadStatus | undefined;
+        const canGoBackTo = before && !['Won', 'Lost', 'Rejected', 'Duplicate', 'duplicate'].includes(before);
+        effectiveToStatus = canGoBackTo ? before : 'New';
+        lead.assignedTo = lead.assignedTo || lead.claimedBy;
+        lead.claimedBy = lead.claimedBy || lead.assignedTo;
+        if (effectiveToStatus === 'New') {
+          // Fresh 24h response window, so the SLA job doesn't release it straight away.
+          lead.claimedAt = now;
+          lead.slaTimerEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+        }
+        restoredTo = 'owner';
+      } else {
+        restoredTo = 'pool';
+      }
+    }
+
     // 5. Cycle Increment on Re-activation from Won / Lost to an active stage
     if (isReopening) {
       if (fromStatus !== 'Rejected') {
@@ -1299,18 +1325,20 @@ export class LeadsService {
       if (lead.qualification?.lostReason) {
         lead.qualification.lostReason = undefined;
       }
-      // If restoring from Rejected to New, ensure it is back in the unclaimed pool
-      if (fromStatus === 'Rejected' && toStatus === 'New') {
+      if (fromStatus === 'Rejected') {
+        lead.rejectedBy = null;
+        lead.rejectedAt = null;
+      }
+      // Rejected straight from the Unclaimed pool: back to the Unclaimed pool
+      if (restoredTo === 'pool') {
         lead.assignedTo = undefined;
         lead.claimedBy = undefined;
         lead.claimedAt = null as any;
         lead.slaTimerEnd = null as any;
-        lead.rejectedBy = null;
-        lead.rejectedAt = null;
       }
     }
 
-    lead.status = toStatus;
+    lead.status = effectiveToStatus;
     if (toStatus === 'Contacted' && !lead.firstResponseAt) {
       lead.firstResponseAt = now;
       if (!lead.firstCallAt) {
@@ -1323,11 +1351,20 @@ export class LeadsService {
     lead.updatedBy = toObjectId(ctx.user.id);
 
     lead.statusHistory = lead.statusHistory || [];
+    const restoreReason =
+      restoredTo === 'owner'
+        ? `Restored from Rejected back to the owner's leads (${effectiveToStatus})`
+        : restoredTo === 'pool'
+          ? 'Restored from Rejected to the Unclaimed pool'
+          : undefined;
     lead.statusHistory.push({
       from: fromStatus,
-      to: toStatus,
+      to: effectiveToStatus,
       changedBy: toObjectId(ctx.user.id),
-      reason: payload.lostReason || (isReopening ? (fromStatus === 'Rejected' ? 'Restored to Unclaimed pool' : 'Re-opened for new campaign inquiry') : undefined),
+      reason:
+        restoreReason ||
+        payload.lostReason ||
+        (isReopening ? 'Re-opened for new campaign inquiry' : undefined),
       cycle: lead.cycle || 1,
       changedAt: now,
     });
@@ -1339,7 +1376,7 @@ export class LeadsService {
 
   /**
    * Mark a lead as Contacted with an outcome (Rejected / Call Back / Not Connected /
-   * Fulfilled) and an optional remark. A New lead moves to Contacted; a lead already
+   * Fulfilled / Future Prospect) and an optional remark. A New lead moves to Contacted; a lead already
    * Contacted just gets its outcome updated.
    */
   static async setContactOutcome(
@@ -1375,6 +1412,38 @@ export class LeadsService {
       to: 'Contacted',
       changedBy: toObjectId(ctx.user.id),
       reason: `Contacted — ${payload.outcome}${remark ? `: ${remark}` : ''}`,
+      cycle: lead.cycle || 1,
+      changedAt: now,
+    });
+
+    await lead.save();
+    await lead.populate('assignedTo claimedBy', 'name email role');
+    return lead;
+  }
+
+  /**
+   * Edit the remark saved with the contact outcome, without changing the outcome.
+   * The change is recorded in the lead's history so the old remark isn't lost.
+   */
+  static async updateContactRemark(id: string, remarkInput: string, ctx: RequestContext): Promise<ILead> {
+    const lead = await LeadsService.getLead(id, ctx);
+    if (!lead.contactOutcome) {
+      throw new ValidationError('Mark this lead as Contacted first, then add a remark.');
+    }
+
+    const remark = remarkInput.trim();
+    const previous = lead.contactRemark || '';
+    if (remark === previous) return lead;
+
+    const now = new Date();
+    lead.contactRemark = remark;
+    lead.updatedBy = toObjectId(ctx.user.id);
+    lead.statusHistory = lead.statusHistory || [];
+    lead.statusHistory.push({
+      from: lead.status,
+      to: lead.status,
+      changedBy: toObjectId(ctx.user.id),
+      reason: `Contact remark edited: ${previous ? `"${previous}" → ` : ''}${remark ? `"${remark}"` : '(removed)'}`,
       cycle: lead.cycle || 1,
       changedAt: now,
     });

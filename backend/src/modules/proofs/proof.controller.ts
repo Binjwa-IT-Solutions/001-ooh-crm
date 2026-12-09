@@ -365,6 +365,38 @@ export const deleteProof = async (
   }
 };
 
+// Recently deleted proofs + Campaign POW records (restorable for 14 days)
+export const listDeleted = async (_req: Request, res: Response) => {
+  try {
+    const data = await proofService.listDeletedProofs();
+    return res.status(200).json({ success: true, data });
+  } catch (error: any) {
+    return res.status(400).json({ message: error?.message || "Failed to load deleted proofs" });
+  }
+};
+
+// Restore a deleted proof
+export const restoreProof = async (req: Request, res: Response) => {
+  try {
+    const result = await proofService.restoreProof(String(req.params.id));
+    return res.status(200).json({ success: true, data: result });
+  } catch (error: any) {
+    const message = error?.message || "Failed to restore proof";
+    return res.status(message.includes("not found") ? 404 : 400).json({ message });
+  }
+};
+
+// Restore a deleted Campaign POW record
+export const restoreCampaignPow = async (req: Request, res: Response) => {
+  try {
+    const result = await proofService.restoreCampaignPow(String(req.params.id));
+    return res.status(200).json({ success: true, data: result });
+  } catch (error: any) {
+    const message = error?.message || "Failed to restore Campaign POW";
+    return res.status(message.includes("not found") ? 404 : 400).json({ message });
+  }
+};
+
 // Delete (soft) a Campaign POW record
 export const deleteCampaignPow = async (
   req: Request,

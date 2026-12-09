@@ -4,6 +4,7 @@ import { RequestContext } from '../../core/context.js';
 import { NotFoundError, ValidationError } from '../../core/errors/index.js';
 import { scopedFindOne } from '../../core/scoping/index.js';
 import { Quotation, type IQuotation } from './quotations.model.js';
+import { durationLabel, lineBaseAmount } from './quotation-line.js';
 import { Lead } from '../leads/leads.model.js';
 import { Site } from '../sites/site.model.js';
 import { createFromQuotation } from '../campaigns/campaign.service.js';
@@ -55,6 +56,60 @@ function daysInclusive(start: Date, end: Date): number {
 
 function rupeesToPaise(value: number): number {
   return Math.round(value * 100);
+}
+
+type QuotationLineInput = CreateQuotationInput['sites'][number];
+
+/**
+ * Builds the saved line from the form input. `rate` is the total for the line's
+ * duration (not × days); duration and size are optional. A legacy `ratePerDay`
+ * is turned into a total (× days) so every new line is priced the same way.
+ */
+function buildQuotationLine(item: QuotationLineInput) {
+  let start: Date | null = null;
+  let end: Date | null = null;
+  let days: number | null = item.days ? Number(item.days) : null;
+
+  if (item.startDate && item.endDate) {
+    const s = new Date(item.startDate);
+    const e = new Date(item.endDate);
+    if (!isNaN(s.getTime()) && !isNaN(e.getTime())) {
+      if (e < s) {
+        throw new ValidationError('endDate must be on or after startDate');
+      }
+      start = s;
+      end = e;
+      days = daysInclusive(s, e);
+    }
+  }
+
+  const rate =
+    item.rate !== undefined
+      ? rupeesToPaise(Number(item.rate))
+      : rupeesToPaise(Number(item.ratePerDay || 0) * (days || 1));
+  const baseAmount = lineBaseAmount({ rate });
+  const discountPercent = Number(item.discountPercent || 0);
+  const discountPaise = Math.round(baseAmount * (discountPercent / 100));
+  const amount = baseAmount - discountPaise;
+  const taxPercent = item.taxPercent !== undefined ? Number(item.taxPercent) : 18;
+  const taxPaise = Math.round(amount * (taxPercent / 100));
+
+  return {
+    line: {
+      siteId: item.siteId ? toObjectId(item.siteId) : null,
+      description: item.description,
+      size: item.size || '',
+      rate,
+      ratePerDay: null,
+      startDate: start,
+      endDate: end,
+      days,
+      discountPercent,
+      taxPercent,
+      amount,
+    },
+    taxPaise,
+  };
 }
 
 function generate32CharToken(): string {
@@ -243,63 +298,16 @@ export class QuotationsService {
     const defaultValidUntil = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000); // 30 days
     const validUntil = data.validUntil ? new Date(data.validUntil) : defaultValidUntil;
 
-    const lines: Array<{
-      siteId: Types.ObjectId | null;
-      description?: string;
-      size?: string;
-      ratePerDay: number;
-      startDate?: Date | null;
-      endDate?: Date | null;
-      days: number;
-      discountPercent?: number;
-      taxPercent?: number;
-      amount: number;
-    }> = [];
+    const lines: Array<ReturnType<typeof buildQuotationLine>['line']> = [];
 
     let subtotal = 0;
     let totalTaxPaise = 0;
 
     for (const item of data.sites) {
-      let start: Date | null = null;
-      let end: Date | null = null;
-      let days = Number(item.days || 30);
-
-      if (item.startDate && item.endDate) {
-        const s = new Date(item.startDate);
-        const e = new Date(item.endDate);
-        if (!isNaN(s.getTime()) && !isNaN(e.getTime())) {
-          if (e < s) {
-            throw new ValidationError('endDate must be on or after startDate');
-          }
-          start = s;
-          end = e;
-          days = daysInclusive(s, e);
-        }
-      }
-
-      const ratePaise = rupeesToPaise(Number(item.ratePerDay));
-      const baseAmount = Math.round(days * ratePaise);
-      const discountPercent = Number(item.discountPercent || 0);
-      const discountPaise = Math.round(baseAmount * (discountPercent / 100));
-      const amount = baseAmount - discountPaise;
-      const lineTaxPercent = item.taxPercent !== undefined ? Number(item.taxPercent) : 18;
-      const lineTaxPaise = Math.round(amount * (lineTaxPercent / 100));
-
-      lines.push({
-        siteId: item.siteId ? toObjectId(item.siteId) : null,
-        description: item.description,
-        size: item.size || '',
-        ratePerDay: ratePaise,
-        startDate: start,
-        endDate: end,
-        days,
-        discountPercent,
-        taxPercent: lineTaxPercent,
-        amount,
-      });
-
-      subtotal += amount;
-      totalTaxPaise += lineTaxPaise;
+      const { line, taxPaise } = buildQuotationLine(item);
+      lines.push(line);
+      subtotal += line.amount;
+      totalTaxPaise += taxPaise;
     }
 
     const taxPercent = data.taxPercent !== undefined
@@ -368,45 +376,9 @@ export class QuotationsService {
       subtotal = 0;
 
       for (const item of data.sites) {
-        let start: Date | null = null;
-        let end: Date | null = null;
-        let days = Number(item.days || 30);
-
-        if (item.startDate && item.endDate) {
-          const s = new Date(item.startDate);
-          const e = new Date(item.endDate);
-          if (!isNaN(s.getTime()) && !isNaN(e.getTime())) {
-            if (e < s) {
-              throw new ValidationError('endDate must be on or after startDate');
-            }
-            start = s;
-            end = e;
-            days = daysInclusive(s, e);
-          }
-        }
-
-        const ratePaise = rupeesToPaise(Number(item.ratePerDay));
-        const baseAmount = Math.round(days * ratePaise);
-        const discountPercent = Number(item.discountPercent || 0);
-        const discountPaise = Math.round(baseAmount * (discountPercent / 100));
-        const amount = baseAmount - discountPaise;
-        const lineTaxPercent = item.taxPercent !== undefined ? Number(item.taxPercent) : 18;
-        const lineTaxPaise = Math.round(amount * (lineTaxPercent / 100));
-
-        lines.push({
-          siteId: item.siteId ? toObjectId(item.siteId) : null,
-          description: item.description,
-          size: item.size || '',
-          ratePerDay: ratePaise,
-          startDate: start,
-          endDate: end,
-          days,
-          discountPercent,
-          taxPercent: lineTaxPercent,
-          amount,
-        });
-
-        subtotal += amount;
+        const { line } = buildQuotationLine(item);
+        lines.push(line);
+        subtotal += line.amount;
       }
     }
 
@@ -501,9 +473,11 @@ export class QuotationsService {
       const endStr = line.endDate
         ? new Date(line.endDate).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
         : '';
-      const displayDates = (startStr && endStr) ? `${startStr} - ${endStr}` : `${line.days} Days (TBD)`;
+      const displayDates = (startStr && endStr)
+        ? `${startStr} - ${endStr}`
+        : line.days ? `${durationLabel(line.days)} (TBD)` : '—';
 
-      const baseAmount = Math.round(line.days * line.ratePerDay);
+      const baseAmount = lineBaseAmount(line);
       const discountPercent = Number(line.discountPercent || 0);
       const discountPaise = Math.round(baseAmount * (discountPercent / 100));
       grossTotalPaise += baseAmount;
@@ -516,8 +490,8 @@ export class QuotationsService {
         mediaType,
         dimensions,
         dates: displayDates,
-        days: line.days,
-        ratePerDay: line.ratePerDay,
+        days: line.days ?? null,
+        rate: baseAmount,
         discountPercent,
         taxPercent: line.taxPercent !== undefined ? line.taxPercent : 18,
         amount: line.amount,
@@ -569,8 +543,8 @@ export class QuotationsService {
       const rows: string[][] = items.map((it) => [
         it.siteCode ? `${it.siteCode} (${it.location})` : it.location || 'Outdoor Site',
         it.dates,
-        String(it.days),
-        formatPaise(it.ratePerDay),
+        it.days ? String(it.days) : '—',
+        formatPaise(it.rate),
         formatPaise(it.amount),
       ]);
       pdfBuffer = await renderPdf({
@@ -830,8 +804,9 @@ export class QuotationsService {
           type: s?.mediaType || s?.type || 'Hoarding',
           startDate: line.startDate,
           endDate: line.endDate,
-          days: line.days,
-          ratePerDayRupees: line.ratePerDay / 100,
+          days: line.days ?? null,
+          // Total rate for the line's duration (old per-day quotes: days × rate/day).
+          rateRupees: lineBaseAmount(line) / 100,
           discountPercent: line.discountPercent || 0,
           taxPercent: line.taxPercent ?? 18,
           amountRupees: line.amount / 100,

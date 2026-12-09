@@ -708,7 +708,7 @@ export default function CampaignTable({
         campaign={detailCampaign}
         isOpen={Boolean(detailCampaign)}
         onClose={() => setDetailCampaign(null)}
-        onEdit={onEdit}
+        onEdit={readOnly ? undefined : onEdit}
         isPowUpdated={
           detailCampaign
             ? Boolean(detailCampaign.isPowUpdated) ||

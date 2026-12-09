@@ -50,7 +50,7 @@ export function LoginAccessCard({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
-  const roleOptions = USER_ASSIGNABLE_ROLES.filter((r) => r !== 'admin' || user?.role === 'admin');
+  const roleOptions = USER_ASSIGNABLE_ROLES.filter((r) => r !== 'admin' || user?.role === 'admin' || user?.role === 'manager');
 
   async function handleGrant(e: FormEvent) {
     e.preventDefault();

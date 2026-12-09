@@ -95,6 +95,13 @@ router.get(
 
 router.get('/', requirePermission('employees.view'), asyncHandler(EmployeesController.list));
 
+// The trash. Registered before `/:id` so "deleted" is not read as an id.
+router.get(
+  '/deleted',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.listDeleted),
+);
+
 router.post('/', requirePermission('employees.manage'), asyncHandler(EmployeesController.create));
 
 router.get('/:id', requirePermission('employees.view'), asyncHandler(EmployeesController.getById));
@@ -148,10 +155,41 @@ router.get(
   asyncHandler(PayrollController.getSalaryHistory),
 );
 
+router.post(
+  '/:id/deactivate',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.deactivate),
+);
+
+router.get(
+  '/:id/work-summary',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.workSummary),
+);
+
+router.post(
+  '/:id/transfer-work',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.transferWork),
+);
+
+router.post(
+  '/:id/activate',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.activate),
+);
+
+// Delete = move a deactivated employee to the trash (restorable for a while).
 router.delete(
   '/:id',
   requirePermission('employees.manage'),
-  asyncHandler(EmployeesController.deactivate),
+  asyncHandler(EmployeesController.remove),
+);
+
+router.post(
+  '/:id/restore',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.restore),
 );
 
 router.post(

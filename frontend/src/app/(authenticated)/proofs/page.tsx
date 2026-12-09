@@ -10,9 +10,11 @@ import {
   XCircle,
   ChevronDown,
   AlertCircle,
+  Trash2,
 } from "lucide-react";
 
 import ProofTable from "@/modules/proofs/components/ProofTable";
+import { DeletedProofsModal } from "@/modules/proofs/components/DeletedProofsModal";
 import ManualProofModal from "@/modules/proofs/components/ManualProofModal";
 import { appConfig } from "@/shared/config";
 import { useAuth } from "@/shared/auth/auth-context";
@@ -260,8 +262,8 @@ function ProofsDashboard() {
   } = useProofs(urlCampaignId ? { campaignId: urlCampaignId } : undefined);
 
   const { hasPermission } = useAuth();
-  // Same people who approve / reject proofs can delete them.
-  const canDelete = hasPermission("proofs.approve");
+  // Admin / GM and the Operations team (executives + manager) can delete proofs.
+  const canDelete = hasPermission("proofs.delete");
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -274,6 +276,7 @@ function ProofsDashboard() {
   const [activeCampaign, setActiveCampaign] = useState<Campaign | null>(null);
   const [savedCampaignPows, setSavedCampaignPows] = useState<SavedCampaignPow[]>([]);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [isTrashOpen, setIsTrashOpen] = useState(false);
 
   const loadAllCampaignPows = async () => {
     try {
@@ -480,6 +483,17 @@ function ProofsDashboard() {
 
   return (
    <div className="min-h-screen bg-white p-4 md:p-6 text-slate-900">
+      {canDelete && (
+        <DeletedProofsModal
+          open={isTrashOpen}
+          onClose={() => setIsTrashOpen(false)}
+          onRestored={() => {
+            reload();
+            void loadAllCampaignPows();
+          }}
+        />
+      )}
+
       {/* Header */}
       <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div>
@@ -492,6 +506,16 @@ function ProofsDashboard() {
         </div>
 
         <div className="flex items-center gap-2">
+          {canDelete && (
+            <button
+              type="button"
+              onClick={() => setIsTrashOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Recently deleted
+            </button>
+          )}
           <button
             type="button"
             onClick={reload}

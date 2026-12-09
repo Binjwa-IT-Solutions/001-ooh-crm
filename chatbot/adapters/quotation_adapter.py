@@ -83,7 +83,7 @@ def generate_quotation_pdf(quote_number: str):
     pdf.cell(38, 10, "Site Code", border=1, fill=True)
     pdf.cell(42, 10, "City & Type", border=1, fill=True)
     pdf.cell(25, 10, "Duration", border=1, fill=True)
-    pdf.cell(42, 10, "Rate/Day (INR)", border=1, fill=True)
+    pdf.cell(42, 10, "Rate (INR)", border=1, fill=True)
     pdf.cell(43, 10, "Amount (INR)", border=1, fill=True, ln=True)
     
     # Table Body
@@ -96,9 +96,14 @@ def generate_quotation_pdf(quote_number: str):
         
         pdf.cell(38, 10, site_code, border=1)
         pdf.cell(42, 10, city_type, border=1)
-        pdf.cell(25, 10, f"{site_item.get('days', 0)} days", border=1)
-        
-        rate_inr = float(site_item.get('ratePerDay', 0))
+        days = site_item.get('days')
+        pdf.cell(25, 10, f"{days} days" if days else "-", border=1)
+
+        # `rate` is the total for the line's duration; old quotes stored days x ratePerDay.
+        if site_item.get('rate') is not None:
+            rate_inr = float(site_item.get('rate') or 0)
+        else:
+            rate_inr = float(site_item.get('ratePerDay') or 0) * float(days or 0)
         amount_inr = float(site_item.get('amount', 0))
         
         pdf.cell(42, 10, f"{rate_inr:,.2f}", border=1)

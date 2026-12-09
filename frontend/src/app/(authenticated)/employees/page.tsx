@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState, useEffect } from 'react';
-import { Users, Plus, ShieldCheck, CreditCard } from 'lucide-react';
+import { Users, Plus, ShieldCheck, CreditCard, Trash2 } from 'lucide-react';
 
 import { useAuth } from '@/shared/auth/auth-context';
 import { RequireAuth } from '@/shared/auth/require-auth';
@@ -89,8 +89,11 @@ function LoginTag({ login }: { login: Employee['login'] }) {
 import { EmployeeForm } from '@/modules/employees/components/employee-form';
 import { TeamManagementView } from '@/modules/employees/components/team-management-view';
 
+import { DeletedEmployeesView } from '@/modules/employees/components/deleted-employees-view';
+
 const PAGE_SIZE = 10;
-type EmployeeTab = 'employees' | 'user-creation' | 'team-management';
+type EmployeeTab = 'employees' | 'user-creation' | 'team-management' | 'deleted';
+const EMPLOYEE_TABS: EmployeeTab[] = ['employees', 'user-creation', 'team-management', 'deleted'];
 
 function EmployeesMasterView() {
   const { hasPermission } = useAuth();
@@ -404,25 +407,23 @@ function EmployeesTabsContent() {
 
   const { user, hasPermission } = useAuth();
   const canCreateUsers = hasPermission('users.create') || user?.role === 'admin' || user?.role === 'hr';
-  const canViewSalary = hasPermission('salary.view');
+  // Recently deleted (the employee trash) is Admin / General Manager / HR only
+  const canSeeDeleted = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'hr';
 
-  const [activeTab, setActiveTab] = useState<EmployeeTab>(() => {
-    if (tabParam && ['employees', 'user-creation', 'team-management'].includes(tabParam)) {
-      if (tabParam === 'user-creation' && !canCreateUsers) return 'employees';
-      return tabParam;
-    }
-    return 'employees';
-  });
+  const allowedTab = (tab: EmployeeTab): EmployeeTab => {
+    if (tab === 'user-creation' && !canCreateUsers) return 'employees';
+    if (tab === 'deleted' && !canSeeDeleted) return 'employees';
+    return tab;
+  };
+
+  const [activeTab, setActiveTab] = useState<EmployeeTab>(() =>
+    tabParam && EMPLOYEE_TABS.includes(tabParam) ? allowedTab(tabParam) : 'employees',
+  );
 
   useEffect(() => {
-    if (tabParam && ['employees', 'user-creation', 'team-management'].includes(tabParam)) {
-      if (tabParam === 'user-creation' && !canCreateUsers) {
-        setActiveTab('employees');
-      } else {
-        setActiveTab(tabParam);
-      }
-    }
-  }, [tabParam, canCreateUsers]);
+    if (tabParam && EMPLOYEE_TABS.includes(tabParam)) setActiveTab(allowedTab(tabParam));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabParam, canCreateUsers, canSeeDeleted]);
 
   const handleTabChange = (tab: EmployeeTab) => {
     setActiveTab(tab);
@@ -494,6 +495,22 @@ function EmployeesTabsContent() {
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>Team Management</span>
           </button>
+
+          {canSeeDeleted && (
+            <button
+              type="button"
+              onClick={() => handleTabChange('deleted')}
+              className={cx(
+                'inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all',
+                activeTab === 'deleted'
+                  ? 'bg-[#6E1D1D] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+              )}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Recently deleted</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -506,6 +523,8 @@ function EmployeesTabsContent() {
           <EmployeeForm />
         </div>
       )}
+
+      {activeTab === 'deleted' && canSeeDeleted && <DeletedEmployeesView />}
 
       {activeTab === 'team-management' && (
         <TeamManagementView

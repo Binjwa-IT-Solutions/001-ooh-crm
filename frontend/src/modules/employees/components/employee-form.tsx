@@ -179,7 +179,7 @@ export function EmployeeForm({
   const { hasPermission, user } = useAuth();
   const isEdit = Boolean(employee);
   // Probation is set / ended by HR and admin only (the server checks this too)
-  const canManageProbation = !isSelfCompletion && (user?.role === 'hr' || user?.role === 'admin');
+  const canManageProbation = !isSelfCompletion && (user?.role === 'hr' || user?.role === 'admin' || user?.role === 'manager');
   // Login account can be created together with a new employee by anyone with users.create
   const canCreateLogin = !isEdit && !isSelfCompletion && hasPermission('users.create');
   // On edit, the same form changes their CRM role (needs users.update). Only an admin
@@ -190,8 +190,8 @@ export function EmployeeForm({
     Boolean(existingLogin) &&
     hasPermission('users.update') &&
     !isOwnLogin &&
-    (existingLogin?.role !== 'admin' || user?.role === 'admin');
-  const roleOptions = USER_ASSIGNABLE_ROLES.filter((r) => r !== 'admin' || user?.role === 'admin');
+    (existingLogin?.role !== 'admin' || user?.role === 'admin' || user?.role === 'manager');
+  const roleOptions = USER_ASSIGNABLE_ROLES.filter((r) => r !== 'admin' || user?.role === 'admin' || user?.role === 'manager');
 
   const [values, setValues] = useState<EmployeeFormValues>(
     employee ? fromEmployee(employee) : EMPTY,

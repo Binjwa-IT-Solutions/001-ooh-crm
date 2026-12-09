@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 
 import { ForbiddenError, UnauthorizedError } from '../errors/index.js';
-import { Permission, Role, roleHasPermission } from './permissions.js';
+import { isAdminLike, Permission, Role, roleHasPermission } from './permissions.js';
 
 export * from './permissions.js';
 
@@ -41,7 +41,9 @@ export const requireRole =
       return;
     }
 
-    if (!allowedRoles.includes(user.role as Role)) {
+    // The General Manager has the same powers as admin: wherever admin is allowed, so are they.
+    const allowed = allowedRoles.includes('admin') && isAdminLike(user.role);
+    if (!allowed && !allowedRoles.includes(user.role as Role)) {
       next(new ForbiddenError(`Access denied. Required one of: ${allowedRoles.join(', ')}`));
       return;
     }

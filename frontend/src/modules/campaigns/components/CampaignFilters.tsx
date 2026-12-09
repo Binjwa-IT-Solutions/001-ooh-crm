@@ -298,6 +298,8 @@ function SearchableFilterDropdown({
 
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // Only claim Esc when this list is open; otherwise Esc means "back".
+        if (dropdownRef.current?.dataset.open === "true") event.preventDefault();
         setOpen(false);
         setSearch("");
       }
@@ -341,7 +343,7 @@ function SearchableFilterDropdown({
   const hasSelectedValue = Boolean(value);
 
   return (
-    <div ref={dropdownRef} className="relative">
+    <div ref={dropdownRef} data-open={open ? "true" : "false"} className="relative">
       <label className="mb-1.5 block text-sm font-medium text-gray-900">
         {label}
       </label>

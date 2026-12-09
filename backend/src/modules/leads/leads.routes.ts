@@ -139,6 +139,12 @@ leadRoutes.patch(
 );
 
 leadRoutes.patch(
+  '/:id/contact-remark',
+  requirePermission('leads.update'),
+  asyncHandler(LeadsController.updateContactRemark),
+);
+
+leadRoutes.patch(
   '/:id/qualify',
   requirePermission('leads.update'),
   asyncHandler(LeadsController.qualify),

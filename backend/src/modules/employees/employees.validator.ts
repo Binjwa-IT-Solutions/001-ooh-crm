@@ -198,6 +198,12 @@ export const listEmployeesSchema = z.object({
 
 export const employeeIdSchema = z.object({ id: objectId });
 
+/** Hand one employee's work (leads, quotations, tasks, reports) to another. */
+export const transferWorkSchema = z.object({
+  toEmployeeId: objectId,
+  includeClosedLeads: z.boolean().optional().default(false),
+});
+
 export const createTeamSchema = z.object({
   name: z.string().trim().min(1, 'Team name is required').max(100, 'Team name cannot exceed 100 characters'),
   description: z.string().trim().max(500).optional().default(''),

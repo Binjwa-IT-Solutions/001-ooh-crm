@@ -8,7 +8,8 @@ import { useAuth } from '@/shared/auth/auth-context';
 import { useLeads } from '@/modules/leads/hooks/use-leads';
 import { leadsApi } from '@/modules/leads/api';
 import { api } from '@/shared/api/client';
-import { LeadStatus, LeadSource, Lead, LogCallValues, CONTACT_OUTCOMES, wasSlaReleased, type ContactOutcome } from '@/modules/leads/types';
+import { ApiError } from '@/shared/api/errors';
+import { LeadStatus, LeadSource, Lead, LogCallValues, CONTACT_OUTCOMES, CONTACT_OUTCOME_STYLES, wasSlaReleased, type ContactOutcome } from '@/modules/leads/types';
 import { Card, Button, Badge, Spinner, Field, SelectField, Alert, Modal, TextAreaField } from '@/shared/ui';
 import LogCallModal from '@/modules/leads/component/log-call-modal';
 import QuickLogActionModal from '@/modules/leads/component/quick-log-action-modal';
@@ -27,13 +28,6 @@ const STATUS_STYLES: Record<string, string> = {
   Duplicate: 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300',
   duplicate: 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300',
   Rejected: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
-};
-
-const CONTACT_OUTCOME_STYLES: Record<ContactOutcome, string> = {
-  Rejected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300',
-  'Call Back': 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300',
-  'Not Connected': 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
-  Fulfilled: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300',
 };
 
 type FollowUpFilter = '' | 'today' | 'upcoming' | 'missed';
@@ -560,6 +554,12 @@ function LeadsContent() {
       await mutate();
     } catch (err: unknown) {
       setClaimedIds((s) => s.filter((id) => id !== leadId));
+      // Only a 409 means someone else got it first; show anything else as it is.
+      if (!(err instanceof ApiError) || err.status !== 409) {
+        showToast(err instanceof Error ? err.message : 'Could not claim this lead.', 'error');
+        await mutate();
+        return;
+      }
       try {
         const current = await leadsApi.getLead(leadId);
         const claimer = (current as any).assignedTo?.name || (current as any).claimedBy?.name;
@@ -620,8 +620,10 @@ function LeadsContent() {
 
   const openContactModal = (lead: Lead) => {
     setContactTargetLead(lead);
-    setContactOutcomeChoice(lead.status === 'Contacted' && lead.contactOutcome ? lead.contactOutcome : '');
-    setContactRemarkText('');
+    const alreadyContacted = lead.status === 'Contacted' && lead.contactOutcome;
+    setContactOutcomeChoice(alreadyContacted ? lead.contactOutcome! : '');
+    // Keep the saved remark so re-saving the outcome doesn't wipe it.
+    setContactRemarkText(alreadyContacted ? lead.contactRemark || '' : '');
     setIsSavingContact(false);
   };
 
@@ -680,8 +682,12 @@ function LeadsContent() {
 
   const handleRestore = async (leadId: string) => {
     try {
-      await leadsApi.changeStatus(leadId, { status: 'New' });
-      showToast('Lead restored to Unclaimed pool', 'success');
+      const restored = await leadsApi.changeStatus(leadId, { status: 'New' });
+      const owner = restored.assignedTo?.name || restored.claimedBy?.name;
+      showToast(
+        owner ? `Lead restored to ${owner}'s leads (${restored.status})` : 'Lead restored to the Unclaimed pool',
+        'success',
+      );
       await mutate();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to restore lead', 'error');
@@ -739,7 +745,7 @@ function LeadsContent() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">Leads</h1>
         <div className="flex items-center gap-3">
-          {user?.role?.toLowerCase() === 'admin' && (
+          {isManagerOrAdmin && (
             <Button
               variant="secondary"
               onClick={handleExportCsv}

@@ -304,8 +304,10 @@ export interface QuotationLineItem {
   mediaType?: string;
   dimensions?: string; // e.g. "20ft x 10ft (200 sq.ft)"
   dates: string; // e.g. "01/10/2026 - 31/10/2026"
-  days: number;
-  ratePerDay: number; // in paise
+  /** Optional duration in days; null when none was given. */
+  days: number | null;
+  /** Total rate for the line's duration, in paise (not per day). */
+  rate: number;
   discountPercent?: number;
   taxPercent?: number;
   amount: number; // in paise
@@ -567,8 +569,23 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
 
       // 3. Two-Column Information Cards: Billed By vs Billed To
       const cardY = 114;
-      const cardHeight = 72;
       const cardWidth = (usableWidth - 12) / 2;
+
+      // Client address: street address + city/state (no repeats), up to 3 lines.
+      const clientStreet = (client.address && client.address !== '-' ? client.address : '').replace(/\s*\n\s*/g, ', ').trim();
+      const clientPlace = [client.city, client.state]
+        .map((p) => (p || '').trim())
+        .filter((p) => p && !clientStreet.toLowerCase().includes(p.toLowerCase()))
+        .join(', ');
+      const clientAddressText = [clientStreet, clientPlace].filter(Boolean).join(', ') || '-';
+      doc.fontSize(7.5).font('Helvetica');
+      const addressLineH = doc.currentLineHeight(true);
+      const addressH = Math.min(
+        doc.heightOfString(`Address: ${clientAddressText}`, { width: cardWidth - 20 }),
+        addressLineH * 3,
+      );
+      // Base card fits name, contact, phone, one address line and GSTIN; grows with the address.
+      const cardHeight = Math.max(72, 56 + addressH + 14);
 
       // Card 1: Billed By (Real Media Octus Details)
       doc.roundedRect(pageMargin, cardY, cardWidth, cardHeight, 5).fillAndStroke(CARD_BG, BORDER_COLOR);
@@ -586,11 +603,15 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
       doc.fontSize(7.5).font('Helvetica').fillColor(BRAND_MUTED);
       doc.text(`Contact: ${client.contactPerson}`, clientCardX + 10, cardY + 34, { width: cardWidth - 20 });
       doc.text(`Phone: ${client.phone} · Email: ${client.email}`, clientCardX + 10, cardY + 45, { width: cardWidth - 20 });
-      const clientLoc = [client.city, client.state].filter(Boolean).join(', ') || client.address;
-      doc.text(`Location: ${clientLoc} · GSTIN: ${client.gstin}`, clientCardX + 10, cardY + 56, { width: cardWidth - 20 });
+      doc.text(`Address: ${clientAddressText}`, clientCardX + 10, cardY + 56, {
+        width: cardWidth - 20,
+        height: addressH,
+        ellipsis: true,
+      });
+      doc.text(`GSTIN: ${client.gstin}`, clientCardX + 10, cardY + 56 + addressH + 2, { width: cardWidth - 20 });
 
-      // 4. Line Items Table (With DISC and TAX columns)
-      let tableY = 194;
+      // 4. Line Items Table (With DISC and TAX columns) — starts below the cards
+      let tableY = cardY + cardHeight + 8;
       const col = {
         idx: { x: pageMargin + 4, w: 16 },
         site: { x: pageMargin + 24, w: 130 },
@@ -611,7 +632,7 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
       doc.text('SIZE / TYPE', col.dim.x, tableY + 5, { width: col.dim.w, align: 'left' });
       doc.text('DISPLAY DURATION', col.period.x, tableY + 5, { width: col.period.w, align: 'center' });
       doc.text('DAYS', col.days.x, tableY + 5, { width: col.days.w, align: 'center' });
-      doc.text('RATE/DAY', col.rate.x, tableY + 5, { width: col.rate.w, align: 'right' });
+      doc.text('RATE', col.rate.x, tableY + 5, { width: col.rate.w, align: 'right' });
       doc.text('DISC', col.disc.x, tableY + 5, { width: col.disc.w, align: 'center' });
       doc.text('TAX', col.tax.x, tableY + 5, { width: col.tax.w, align: 'center' });
       doc.text('AMOUNT', col.total.x, tableY + 5, { width: col.total.w, align: 'right' });
@@ -637,7 +658,7 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
           doc.text('SIZE / TYPE', col.dim.x, tableY + 5, { width: col.dim.w, align: 'left' });
           doc.text('DISPLAY DURATION', col.period.x, tableY + 5, { width: col.period.w, align: 'center' });
           doc.text('DAYS', col.days.x, tableY + 5, { width: col.days.w, align: 'center' });
-          doc.text('RATE/DAY', col.rate.x, tableY + 5, { width: col.rate.w, align: 'right' });
+          doc.text('RATE', col.rate.x, tableY + 5, { width: col.rate.w, align: 'right' });
           doc.text('DISC', col.disc.x, tableY + 5, { width: col.disc.w, align: 'center' });
           doc.text('TAX', col.tax.x, tableY + 5, { width: col.tax.w, align: 'center' });
           doc.text('AMOUNT', col.total.x, tableY + 5, { width: col.total.w, align: 'right' });
@@ -664,10 +685,10 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
         doc.text(item.dates, col.period.x, tableY + 7, { width: col.period.w, align: 'center' });
 
         // Days
-        doc.text(String(item.days), col.days.x, tableY + 7, { width: col.days.w, align: 'center' });
+        doc.text(item.days ? String(item.days) : '-', col.days.x, tableY + 7, { width: col.days.w, align: 'center' });
 
         // Rate
-        const rateFormatted = `Rs. ${(item.ratePerDay / 100).toLocaleString('en-IN')}`;
+        const rateFormatted = `Rs. ${(item.rate / 100).toLocaleString('en-IN')}`;
         doc.text(rateFormatted, col.rate.x, tableY + 7, { width: col.rate.w, align: 'right' });
 
         // Disc

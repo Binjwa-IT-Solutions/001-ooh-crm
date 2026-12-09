@@ -20,7 +20,7 @@ import {
   Upload,
   FileText,
 } from "lucide-react";
-import type { Quotation } from "../types";
+import { clientFullAddress, durationLabel, lineBaseAmount, type Quotation } from "../types";
 import { gstTotalLabel } from "../tax";
 import { quotationsApi } from "../api";
 import ShareProposalModal from "./ShareProposalModal";
@@ -90,7 +90,7 @@ export default function QuotationDetails({
   const contactPerson = quotation.clientContactPerson || leadObj?.contactPerson || leadObj?.name || "-";
   const phone = quotation.clientPhone || leadObj?.mobile || "-";
   const email = quotation.clientEmail || leadObj?.email || "-";
-  const address = quotation.clientAddress || quotation.clientCity || "-";
+  const address = clientFullAddress(quotation);
 
   const handleUploadSignedPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -263,7 +263,7 @@ export default function QuotationDetails({
                   <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:bg-slate-950 dark:border-slate-800 dark:text-gray-400">
                     <th className="py-2.5 pl-3 pr-2">NO.</th>
                     <th className="px-3 py-2.5">SITE / ITEM DETAILS</th>
-                    <th className="px-3 py-2.5 text-center">DURATION (QTY)</th>
+                    <th className="px-3 py-2.5 text-center">DURATION</th>
                     <th className="px-3 py-2.5 text-right">RATE (₹)</th>
                     <th className="px-3 py-2.5 text-right">DISCOUNT</th>
                     <th className="px-3 py-2.5 text-center">TAX</th>
@@ -284,7 +284,7 @@ export default function QuotationDetails({
                           {item.size && <div className="text-[10px] text-gray-500">Size: {item.size}</div>}
                         </td>
                         <td className="px-3 py-3 text-center text-gray-600 dark:text-gray-300 whitespace-nowrap">
-                          <span className="font-bold text-gray-800 dark:text-gray-200">{item.days} Days</span>
+                          <span className="font-bold text-gray-800 dark:text-gray-200">{durationLabel(item.days)}</span>
                           {item.startDate && item.endDate && (
                             <div className="text-[10px] text-gray-400">
                               {formatDate(item.startDate)} - {formatDate(item.endDate)}
@@ -292,7 +292,7 @@ export default function QuotationDetails({
                           )}
                         </td>
                         <td className="px-3 py-3 text-right font-mono text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                          {formatRupees(item.ratePerDay)}/d
+                          {formatRupees(lineBaseAmount(item))}
                         </td>
                         <td className="px-3 py-3 text-right text-gray-500">
                           {item.discountPercent ? `${item.discountPercent}%` : "-"}
@@ -339,7 +339,7 @@ export default function QuotationDetails({
               </div>
               <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400">
                 <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                <span>{address}</span>
+                <span className="whitespace-pre-line">{address}</span>
               </div>
             </div>
           </div>

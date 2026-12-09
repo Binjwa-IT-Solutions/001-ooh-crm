@@ -175,7 +175,7 @@ function ApprovalsPageContent() {
 
   useEffect(() => {
     // Admins and HR can both review login approvals (the API allows both roles).
-    if (user?.role !== 'admin' && user?.role !== 'hr') return;
+    if (user?.role !== 'admin' && user?.role !== 'manager' && user?.role !== 'hr') return;
     let cancelled = false;
 
     async function fetchApprovals() {
@@ -202,7 +202,7 @@ function ApprovalsPageContent() {
     };
   }, [reloadVersion, user?.role]);
 
-  if (user?.role !== 'admin' && user?.role !== 'hr') {
+  if (user?.role !== 'admin' && user?.role !== 'manager' && user?.role !== 'hr') {
     return (
       <Alert tone="error" title="Access required">
         You do not have permission to review login requests.

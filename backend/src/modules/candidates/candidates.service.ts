@@ -274,7 +274,7 @@ export const candidateService = {
    * list but can be recovered from the database if removed by mistake.
    */
   async remove(id: string, ctx: RequestContext) {
-    if (ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
+    if (ctx.user.role !== 'hr' && ctx.user.role !== 'admin' && ctx.user.role !== 'manager') {
       throw new ForbiddenError('Only HR or an admin can delete interview entries');
     }
     const candidate = await CandidateModel.findOneAndUpdate(

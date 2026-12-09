@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 
 import { UnauthorizedError } from '../../core/errors/index.js';
-import { employeeService } from './employees.service.js';
+import { EMPLOYEE_TRASH_RETENTION_DAYS, employeeService } from './employees.service.js';
 import {
   addTeamMemberSchema,
   assignTeamMemberSchema,
@@ -16,7 +16,9 @@ import {
   updateMyProfileSchema,
   updateTeamNameSchema,
   updateTeamSchema,
+  transferWorkSchema,
 } from './employees.validator.js';
+import { workTransferService } from './work-transfer.service.js';
 
 /**
  * REFERENCE MODULE — the controller layer.
@@ -190,11 +192,53 @@ export class EmployeesController {
     res.status(201).json({ message: 'Login access granted', employee });
   }
 
-  /** DELETE /api/employees/:id — soft delete. */
+  /** POST /api/employees/:id/deactivate — Inactive + login off; stays in the list. */
   static async deactivate(req: Request, res: Response) {
     const { id } = employeeIdSchema.parse(req.params);
     const result = await employeeService.deactivate(id, context(req));
     res.status(200).json({ message: 'Employee deactivated', ...result });
+  }
+
+  /** GET /api/employees/:id/work-summary — what this person holds (leads, tasks…). */
+  static async workSummary(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const summary = await workTransferService.summary(id, context(req));
+    res.status(200).json({ summary });
+  }
+
+  /** POST /api/employees/:id/transfer-work — hand their work to another employee. */
+  static async transferWork(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const input = transferWorkSchema.parse(req.body);
+    const result = await workTransferService.transfer(id, input, context(req));
+    res.status(200).json({ message: 'Work transferred', result });
+  }
+
+  /** POST /api/employees/:id/activate — Active again, login back on. */
+  static async activate(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const result = await employeeService.activate(id, context(req));
+    res.status(200).json({ message: 'Employee activated', ...result });
+  }
+
+  /** DELETE /api/employees/:id — move a deactivated employee to the trash. */
+  static async remove(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const result = await employeeService.softDelete(id, context(req));
+    res.status(200).json({ message: 'Employee deleted', ...result });
+  }
+
+  /** GET /api/employees/deleted — the trash. */
+  static async listDeleted(req: Request, res: Response) {
+    const items = await employeeService.listDeleted(context(req));
+    res.status(200).json({ items, retentionDays: EMPLOYEE_TRASH_RETENTION_DAYS });
+  }
+
+  /** POST /api/employees/:id/restore — back to the list, still Inactive. */
+  static async restore(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const result = await employeeService.restore(id, context(req));
+    res.status(200).json({ message: 'Employee restored', ...result });
   }
 
   /** POST /api/employees/:id/documents */

@@ -3,7 +3,7 @@ import ShiftConfig from '../models/shift-config.model.js';
 import type { RequestContext } from '../../../core/context.js';
 import { Types } from 'mongoose';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../../core/errors/index.js';
-import { DEPARTMENT_MANAGER_ROLES, ROLE_LABELS, departmentForRole } from '../../../core/rbac/permissions.js';
+import { DEPARTMENT_MANAGER_ROLES, ROLE_LABELS, departmentForRole, isAdminLike } from '../../../core/rbac/permissions.js';
 import { Employee } from '../../employees/employees.model.js';
 import { employeeService } from '../../employees/employees.service.js';
 
@@ -384,27 +384,8 @@ export async function getTeamAttendance(ctx: RequestContext, filters: Record<str
     queryFilters.date = { $gte: targetDate, $lt: nextDate };
   }
 
-  // Manager scoping: only direct reports + self are returned to a manager
-  if (ctx.user.role === 'manager') {
-    const { Employee } = await import('../../employees/employees.model.js');
-    const myEmp = await Employee.findOne({ userId: ctx.user.id, deletedAt: null });
-    if (myEmp) {
-      const reports = await Employee.find({ reportingManagerId: myEmp._id, deletedAt: null }).select('_id');
-      const allowedIds = [...reports.map((r) => r._id), myEmp._id];
-      if (queryFilters.employeeId) {
-        const targetIdStr = String(queryFilters.employeeId);
-        const isAllowed = allowedIds.some((id) => String(id) === targetIdStr);
-        if (!isAllowed) {
-          return [];
-        }
-      } else {
-        queryFilters.employeeId = { $in: allowedIds };
-      }
-    } else {
-      return [];
-    }
-  }
-
+  // The General Manager has admin powers, so they see everyone's attendance (no
+  // direct-reports scoping here).
   const records = await scopedFind(Attendance, queryFilters, ctx, { ownerField: 'employeeId' })
     .sort({ date: -1 })
     .populate('employeeId', 'fullName name department employeeCode workEmail email avatar');
@@ -524,7 +505,7 @@ function dayLabel(day: Date): string {
 }
 
 async function loadForHrCorrection(employeeId: string, ctx: RequestContext, dateStr?: string) {
-  if (ctx.user.role !== 'hr' && ctx.user.role !== 'admin') {
+  if (ctx.user.role !== 'hr' && !isAdminLike(ctx.user.role)) {
     throw new ForbiddenError('Only HR or an administrator can correct attendance for someone else.');
   }
   if (!Types.ObjectId.isValid(employeeId)) throw new ValidationError('Invalid employee id');

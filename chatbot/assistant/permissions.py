@@ -47,7 +47,7 @@ ROLE_PERMISSIONS = {
         # Purchase Orders hidden from the Operations team for now.
         "campaigns.view", "campaigns.manage",
         "tasks.view", "tasks.manage",
-        "proofs.view", "proofs.manage", "proofs.upload",
+        "proofs.view", "proofs.manage", "proofs.upload", "proofs.approve", "proofs.delete",
         "employees.self",
         "attendance.self",
         "leave.self"
@@ -55,11 +55,8 @@ ROLE_PERMISSIONS = {
     "finance": [
         "quotations.view",
         "vendors.view",
-        "purchase_orders.view",
         "campaigns.view",
         "finance.view", "finance.manage", "finance.bank_details",
-        "employees.view", "employees.sensitive",
-        "audit.view",
         "employees.self",
         "attendance.self",
         "leave.self"

@@ -87,6 +87,10 @@ export interface IEmployee extends BaseDocument {
   probationEndedBy?: Types.ObjectId | null;
   /** When HR was reminded that probation is about to end (once per end date). */
   probationReminderSentAt?: Date | null;
+  /** Set when a deactivated employee is moved to the trash (deletedAt set). */
+  deletedBy?: Types.ObjectId | null;
+  /** When the trashed record is permanently removed by the purge job. */
+  purgeAt?: Date | null;
 
   // --- Sensitive. Never returned without employees.sensitive. ---
   panNumber?: string;
@@ -143,6 +147,10 @@ const employeeSchema = new Schema<IEmployee>({
   probationEndedAt: { type: Date, default: null },
   probationEndedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   probationReminderSentAt: { type: Date, default: null },
+
+  // Trash (soft delete). deletedAt comes from basePlugin.
+  deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  purgeAt: { type: Date, default: null, index: true },
 
   panNumber: { type: String, uppercase: true, trim: true },
   aadhaarNumber: { type: String, trim: true },

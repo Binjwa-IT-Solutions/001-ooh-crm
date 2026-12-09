@@ -10,10 +10,14 @@ export interface IQuotationLine {
   description?: string;
   /** Free-text display size, e.g. "20 x 10 ft" (height x length). */
   size?: string;
-  ratePerDay: number; // paise
+  /** Total price for the line's whole duration, in paise (not multiplied by days). */
+  rate?: number | null;
+  /** Legacy (quotes saved before `rate`): per-day rate in paise, priced as days × ratePerDay. */
+  ratePerDay?: number | null;
   startDate?: Date | null;
   endDate?: Date | null;
-  days: number;
+  /** Optional duration in days — descriptive only. */
+  days?: number | null;
   discountPercent?: number;
   taxPercent?: number;
   amount: number; // paise
@@ -69,10 +73,11 @@ const quotationLineSchema = new Schema<IQuotationLine>(
     siteId: { type: Schema.Types.ObjectId, ref: 'Site', default: null },
     description: { type: String, trim: true },
     size: { type: String, trim: true, default: '' },
-    ratePerDay: { type: Number, required: true },
+    rate: { type: Number, default: null },
+    ratePerDay: { type: Number, default: null },
     startDate: { type: Date, required: false },
     endDate: { type: Date, required: false },
-    days: { type: Number, required: true, default: 30 },
+    days: { type: Number, default: null },
     discountPercent: { type: Number, default: 0 },
     taxPercent: { type: Number, default: 18 },
     amount: { type: Number, required: true },
