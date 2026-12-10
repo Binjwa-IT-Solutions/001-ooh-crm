@@ -26,11 +26,19 @@ export interface IInvoiceItem {
   /** Unit rate in integer paise */
   rate: number;
   taxPercent: number;
+  /**
+   * GST = intra-state: split half CGST + half SGST (5% → 2.5% + 2.5%).
+   * IGST = inter-state: the whole rate as IGST.
+   */
+  taxType: InvoiceTaxType;
   /** Tax amount in integer paise */
   taxAmount: number;
   /** Line total in integer paise = (rate * quantity) + taxAmount */
   amount: number;
 }
+
+export const INVOICE_TAX_TYPES = ['GST', 'IGST'] as const;
+export type InvoiceTaxType = (typeof INVOICE_TAX_TYPES)[number];
 
 export interface IInvoiceEditLog {
   modifiedBy: Types.ObjectId;
@@ -98,12 +106,13 @@ const invoiceItemSchema = new Schema<IInvoiceItem>(
   {
     name: { type: String, required: true, trim: true },
     description: { type: String, default: '', trim: true },
-    hsn: { type: String, default: '998361', trim: true },
+    hsn: { type: String, default: '', trim: true },
     quantity: { type: Number, required: true, min: 0.01, default: 1 },
     unit: { type: String, default: 'Nos', trim: true },
     discount: { type: Number, default: 0, min: 0 },
     rate: { type: Number, required: true, min: 0 },
     taxPercent: { type: Number, default: 18, min: 0, max: 100 },
+    taxType: { type: String, enum: INVOICE_TAX_TYPES, default: 'GST' },
     taxAmount: { type: Number, default: 0 },
     amount: { type: Number, required: true },
   },

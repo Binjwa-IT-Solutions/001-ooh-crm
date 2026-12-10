@@ -1,17 +1,18 @@
 import crypto from 'crypto';
 import { Types } from 'mongoose';
-import { Invoice, type IInvoice, type IInvoiceItem, type InvoiceType, type InvoiceStatus } from '../models/invoice.model.js';
+import { Invoice, type IInvoice, type IInvoiceItem, type InvoiceType, type InvoiceStatus, type InvoiceTaxType } from '../models/invoice.model.js';
 import { PaymentIn } from '../models/paymentIn.model.js';
 import { paymentInService } from './paymentIn.service.js';
 import Campaign from '../../campaigns/campaign.model.js';
 import { Lead } from '../../leads/leads.model.js';
+import { Client } from '../models/client.model.js';
 import { Employee } from '../../employees/employees.model.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { toObjectId } from '../../../core/db/basePlugin.js';
 import type { RequestContext } from '../../../core/context.js';
-import { renderPdf, formatPaise, lineItemsTable, horizontalRule, imageBuffer, type TableColumn } from '../../../core/pdf/index.js';
+import { renderPdf, formatPaise, lineItemsTable, horizontalRule, imageBuffer, drawBankBlock, type TableColumn } from '../../../core/pdf/index.js';
 import { getDocumentSignature } from '../../settings/document-signature.js';
-import { getCompanyBrand } from '../../settings/company-profile.js';
+import { getCompanyBrand, getDocumentBank, type CompanyBank } from '../../settings/company-profile.js';
 import { COMPANY } from '../../../config/company.js';
 import type {
   CreateInvoiceInput,
@@ -50,6 +51,8 @@ export interface InvoiceDto {
     discount?: number; // in paise
     rate: number; // in paise
     taxPercent: number;
+    /** GST = CGST + SGST (half each); IGST = one inter-state tax. */
+    taxType: InvoiceTaxType;
     taxAmount: number; // in paise
     amount: number; // in paise
   }>;
@@ -73,6 +76,8 @@ export interface InvoiceDto {
   };
   termsAndConditions?: string;
   notes?: string;
+  /** Public share view only: the admin-set company bank + UPI QR printed on the invoice. */
+  documentBank?: CompanyBank | null;
   editHistory: Array<{
     modifiedBy: { id: string; name: string } | null;
     modifiedAt: string;
@@ -119,6 +124,40 @@ export interface RecentPricePoint {
   taxPercent: number;
 }
 
+/**
+ * Tax lines for an invoice summary, grouped by rate:
+ * a GST line is split half CGST + half SGST (5% → "CGST @ 2.5%" + "SGST @ 2.5%"),
+ * an IGST line stays whole ("IGST @ 18%"). Amounts in paise; CGST + SGST always
+ * add back up to the line's tax (any odd paisa goes to SGST).
+ */
+export function taxBreakdown(
+  items: Array<{ taxPercent?: number; taxType?: string; taxAmount?: number }>
+): Array<{ label: string; amount: number }> {
+  const sums = new Map<string, { order: number; amount: number }>();
+  const add = (label: string, order: number, amount: number) => {
+    const cur = sums.get(label);
+    if (cur) cur.amount += amount;
+    else sums.set(label, { order, amount });
+  };
+  const pct = (n: number) => `${Number(n.toFixed(2))}%`;
+
+  for (const item of items) {
+    const rate = Number(item.taxPercent) || 0;
+    const tax = Math.round(Number(item.taxAmount) || 0);
+    if (rate <= 0 || tax <= 0) continue;
+    if (item.taxType === 'IGST') {
+      add(`IGST @ ${pct(rate)}`, 2000 + rate, tax);
+    } else {
+      const cgst = Math.floor(tax / 2);
+      add(`CGST @ ${pct(rate / 2)}`, rate * 2, cgst);
+      add(`SGST @ ${pct(rate / 2)}`, rate * 2 + 1, tax - cgst);
+    }
+  }
+  return [...sums.entries()]
+    .sort((a, b) => a[1].order - b[1].order)
+    .map(([label, v]) => ({ label, amount: v.amount }));
+}
+
 function iso(date?: Date | null): string {
   return date ? date.toISOString() : new Date().toISOString();
 }
@@ -133,6 +172,7 @@ function calculateTotals(
     discount?: number;
     rate: number;
     taxPercent?: number;
+    taxType?: InvoiceTaxType;
   }>,
   discount: number = 0,
   additionalCharges: number = 0,
@@ -161,12 +201,14 @@ function calculateTotals(
     return {
       name: item.name.trim(),
       description: item.description?.trim() || '',
-      hsn: item.hsn?.trim() || '998361',
+      // HSN/SAC is optional: blank stays blank (the PDF prints "-").
+      hsn: item.hsn?.trim() || '',
       quantity: qty,
       unit: item.unit?.trim() || 'Nos',
       discount: lineDiscount,
       rate,
       taxPercent,
+      taxType: item.taxType === 'IGST' ? 'IGST' : 'GST',
       taxAmount,
       amount: lineTotal,
     };
@@ -274,12 +316,13 @@ function toInvoiceDto(doc: any, linkedPayments: any[] = []): InvoiceDto {
     items: (doc.items || []).map((i: any) => ({
       name: i.name,
       description: i.description || '',
-      hsn: i.hsn || '998361',
+      hsn: i.hsn || '',
       quantity: i.quantity,
       unit: i.unit || 'Nos',
       discount: i.discount || 0,
       rate: i.rate,
       taxPercent: i.taxPercent,
+      taxType: i.taxType === 'IGST' ? 'IGST' : 'GST',
       taxAmount: i.taxAmount,
       amount: i.amount,
     })),
@@ -333,10 +376,10 @@ export const invoiceService = {
     let partyId = input.partyId ? toObjectId(input.partyId) : null;
     let campaignId = input.campaignId ? toObjectId(input.campaignId) : null;
 
-    // Verify party if provided
+    // Verify party if provided: a CRM lead or a Finance-created party (Client)
     if (partyId) {
-      const party = await Lead.findById(partyId).lean();
-      if (!party) {
+      const known = (await Lead.exists({ _id: partyId })) || (await Client.exists({ _id: partyId, deletedAt: null }));
+      if (!known) {
         partyId = null;
       }
     }
@@ -697,6 +740,13 @@ export const invoiceService = {
       throw new NotFoundError('Invoice not found');
     }
 
+    // A proforma is a reference estimate — payments go on the tax invoice it becomes.
+    if (invoice.type === 'proforma') {
+      throw new ValidationError(
+        'Payments cannot be recorded on a proforma invoice. Convert it to a tax invoice first.'
+      );
+    }
+
     if (invoice.balanceAmount <= 0) {
       throw new ValidationError('This invoice is already fully paid');
     }
@@ -812,9 +862,10 @@ export const invoiceService = {
     const rows = (doc.items || []).map((item, idx) => {
       const descText = item.description?.trim() ? `${item.name}\n${item.description.trim()}` : item.name;
       const hsnText = item.hsn?.trim() || '-';
-      const qtyText = `${item.quantity} ${item.unit || 'Nos'}`;
+      // The form no longer asks for a unit; older invoices may still carry one.
+      const qtyText = item.unit && item.unit !== 'Nos' ? `${item.quantity} ${item.unit}` : String(item.quantity);
       const rateText = formatPaise(item.rate);
-      const taxText = `${item.taxPercent}% (${formatPaise(item.taxAmount)})`;
+      const taxText = `${item.taxPercent}% ${item.taxType === 'IGST' ? 'IGST' : 'GST'} (${formatPaise(item.taxAmount)})`;
       const amountText = formatPaise(item.amount);
 
       if (hasItemDiscount) {
@@ -871,7 +922,9 @@ export const invoiceService = {
     if (doc.discount > 0) totals.push(['Discount (-)', -doc.discount]);
     if (doc.additionalCharges > 0) totals.push(['Additional Charges (+)', doc.additionalCharges]);
     totals.push(['Taxable Amount', doc.taxableAmount]);
-    totals.push(['GST / Tax Total', doc.taxAmount]);
+    // GST split into CGST + SGST (half each), IGST as one — grouped by rate.
+    for (const row of taxBreakdown(doc.items || [])) totals.push([row.label, row.amount]);
+    totals.push(['Total Tax', doc.taxAmount]);
     if (doc.tcs > 0) totals.push(['TCS (+)', doc.tcs]);
     if (doc.roundOff !== 0) totals.push(['Round Off', doc.roundOff]);
     totals.push(['Grand Total', doc.totalAmount]);
@@ -896,7 +949,22 @@ export const invoiceService = {
     }
     meta.push(['Status', doc.status]);
 
-    const [companySignature, brand] = await Promise.all([getDocumentSignature(), getCompanyBrand()]);
+    const [companySignature, brand, companyBank] = await Promise.all([
+      getDocumentSignature(),
+      getCompanyBrand(),
+      getDocumentBank(),
+    ]);
+    // Admin-set company bank (Settings → Company settings) first; else the invoice's own.
+    const ownBank = doc.bankDetails;
+    const bank = companyBank ?? {
+      bankName: ownBank?.bankName?.trim() || '',
+      accountHolder: ownBank?.accountHolderName?.trim() || '',
+      accountNumber: ownBank?.accountNumber?.trim() || '',
+      ifsc: ownBank?.ifsc?.trim() || '',
+      branch: ownBank?.branch?.trim() || '',
+      upiId: '',
+      upiQrImage: null,
+    };
     return renderPdf({
       brand,
       title,
@@ -909,19 +977,8 @@ export const invoiceService = {
           totals,
         });
 
-        // Bank Details block - ONLY print if filled!
-        const b = doc.bankDetails;
-        const hasBankDetails = b && (b.bankName?.trim() || b.accountNumber?.trim() || b.ifsc?.trim() || b.branch?.trim() || b.accountHolderName?.trim());
-        if (hasBankDetails) {
-          pdfDoc.moveDown(1.5);
-          pdfDoc.fontSize(9).font('Helvetica-Bold').fillColor('#0f172a').text('BANK DETAILS');
-          pdfDoc.fontSize(8).font('Helvetica').fillColor('#64748b');
-          if (b.bankName?.trim()) pdfDoc.text(`Bank: ${b.bankName.trim()}`);
-          if (b.accountHolderName?.trim()) pdfDoc.text(`A/C Name: ${b.accountHolderName.trim()}`);
-          if (b.accountNumber?.trim()) pdfDoc.text(`A/C No: ${b.accountNumber.trim()}`);
-          if (b.ifsc?.trim()) pdfDoc.text(`IFSC: ${b.ifsc.trim()}`);
-          if (b.branch?.trim()) pdfDoc.text(`Branch: ${b.branch.trim()}`);
-        }
+        // Bank details + UPI QR — only what is filled in
+        drawBankBlock(pdfDoc, bank);
 
         // Terms block - ONLY print if filled!
         if (doc.termsAndConditions?.trim()) {
@@ -1045,7 +1102,8 @@ export const invoiceService = {
     }
 
     const payments = await PaymentIn.find({ invoiceId: doc._id }).sort({ receivedAt: -1 }).lean();
-    return toInvoiceDto(doc, payments);
+    // Admin-set company bank + UPI QR, shown in place of the invoice's own bank when set.
+    return { ...toInvoiceDto(doc, payments), documentBank: await getDocumentBank() };
   },
 
   /** Public unauthenticated PDF download by secure shareToken */

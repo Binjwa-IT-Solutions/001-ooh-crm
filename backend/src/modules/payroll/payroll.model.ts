@@ -86,6 +86,15 @@ export interface IPayroll extends BaseDocument {
   reviewedBy?: Types.ObjectId | null;
   reviewedByName?: string;
   reviewedAt?: Date | null;
+  /**
+   * Intern slip: no tax regime, PF / ESI or attendance deductions. Always created
+   * as needs_review; HR / admin / GM enter the amount to pay (internAmount).
+   */
+  isIntern?: boolean;
+  /** Monthly amount configured in the intern's salary structure (0 when none) — shown for reference. */
+  internConfiguredAmount?: number;
+  /** Amount HR decided to pay, in paise (null until reviewed). */
+  internAmount?: number | null;
   /** Monthly salary from the structure (before attendance deductions). */
   grossSalary: number;
   /** Everything taken off: attendance deductions + PF + ESI. */
@@ -196,6 +205,9 @@ const payrollSchema = new Schema<IPayroll>({
   reviewedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   reviewedByName: { type: String, trim: true, default: '' },
   reviewedAt: { type: Date, default: null },
+  isIntern: { type: Boolean, default: false, index: true },
+  internConfiguredAmount: { type: Number, default: 0, min: 0 },
+  internAmount: { type: Number, default: null, min: 0 },
   grossSalary: {
     type: Number,
     required: true,

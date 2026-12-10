@@ -87,6 +87,24 @@ test('leaver work moves to the successor; delete is blocked until it does', asyn
     /not active/,
   );
 
+  // Only Admin / GM / the same department may receive the work: HR is refused and not offered
+  const hrPerson = await AuthService.registerUser({
+    name: 'WT HR Person',
+    email: 'hrperson@work-transfer.test',
+    passwordPlain: 'Password123!',
+    role: 'hr',
+    status: 'Active',
+  });
+  const hrEmp = await Employee.findOne({ userId: hrPerson.id });
+  assert.ok(hrEmp);
+  const targets = await workTransferService.targets(leaver.empId, hrCtx);
+  assert.ok(targets.some((t) => t.id === successor.empId), 'same-department executive offered');
+  assert.ok(!targets.some((t) => t.id === String(hrEmp._id)), 'HR not offered for Sales work');
+  await assert.rejects(
+    workTransferService.transfer(leaver.empId, { toEmployeeId: String(hrEmp._id) }, hrCtx),
+    /can only go to Admin, the General Manager/,
+  );
+
   const result = await workTransferService.transfer(leaver.empId, { toEmployeeId: successor.empId }, hrCtx);
   assert.equal(result.leads, 1);
 

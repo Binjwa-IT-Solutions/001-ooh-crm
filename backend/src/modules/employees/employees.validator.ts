@@ -16,6 +16,10 @@ const objectId = z
 /** Shortest probation HR can set. */
 export const MIN_PROBATION_MONTHS = 3;
 
+/** Internship length limits (months). */
+export const MIN_INTERNSHIP_MONTHS = 1;
+export const MAX_INTERNSHIP_MONTHS = 24;
+
 const isoDate = z.coerce.date();
 const optionalDate = z
   .union([z.coerce.date(), z.literal(''), z.null()])
@@ -115,7 +119,24 @@ const baseEmployeeShape = {
     .max(24, 'Probation cannot be longer than 24 months')
     .optional()
     .nullable(),
+
+  /** Intern (stipend, leave outside the pool). Unticking it on edit ends the internship. HR / admin only. */
+  onInternship: z.boolean().optional(),
+  internshipMonths: z.coerce
+    .number()
+    .int('Whole months only')
+    .min(MIN_INTERNSHIP_MONTHS, `Internship must be at least ${MIN_INTERNSHIP_MONTHS} month`)
+    .max(MAX_INTERNSHIP_MONTHS, `Internship cannot be longer than ${MAX_INTERNSHIP_MONTHS} months`)
+    .optional()
+    .nullable(),
 };
+
+const internshipNeedsMonths = (data: { onInternship?: boolean; internshipMonths?: number | null }) =>
+  !data.onInternship || (data.internshipMonths != null && data.internshipMonths >= MIN_INTERNSHIP_MONTHS);
+
+/** Someone is either an intern or on probation, not both. */
+const notBothInternAndProbation = (data: { onInternship?: boolean; onProbation?: boolean }) =>
+  !(data.onInternship && data.onProbation);
 
 const probationNeedsMonths = (data: { onProbation?: boolean; probationMonths?: number | null }) =>
   !data.onProbation || (data.probationMonths != null && data.probationMonths >= MIN_PROBATION_MONTHS);
@@ -139,6 +160,14 @@ export const createEmployeeSchema = z
   .refine(probationNeedsMonths, {
     message: `Enter the probation period in months (at least ${MIN_PROBATION_MONTHS})`,
     path: ['probationMonths'],
+  })
+  .refine(internshipNeedsMonths, {
+    message: 'Enter the internship length in months',
+    path: ['internshipMonths'],
+  })
+  .refine(notBothInternAndProbation, {
+    message: 'Choose either intern or probation, not both',
+    path: ['onInternship'],
   });
 
 /**
@@ -149,7 +178,11 @@ export const createEmployeeSchema = z
 export const updateEmployeeSchema = z
   .object({ ...baseEmployeeShape, loginRole: z.enum(ROLES).optional() })
   .partial()
-  .refine((data) => Object.keys(data).length > 0, { message: 'Nothing to update' });
+  .refine((data) => Object.keys(data).length > 0, { message: 'Nothing to update' })
+  .refine(notBothInternAndProbation, {
+    message: 'Choose either intern or probation, not both',
+    path: ['onInternship'],
+  });
 
 /** Give an existing employee (who has no login yet) access to the CRM. */
 export const grantLoginSchema = loginShape;
@@ -157,6 +190,13 @@ export const grantLoginSchema = loginShape;
 /** HR / admin: end someone's probation (confirm them). */
 export const endProbationSchema = z.object({
   note: z.string().trim().max(300).optional(),
+});
+
+/** HR / admin / GM: end someone's internship. */
+export const endInternshipSchema = z.object({
+  note: z.string().trim().max(300).optional(),
+  /** Employment type after the internship (default Full-time). */
+  employmentType: z.enum(['Full-time', 'Part-time', 'Contract']).optional(),
 });
 
 /**
@@ -239,6 +279,7 @@ export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
 export type UpdateMyProfileInput = z.infer<typeof updateMyProfileSchema>;
 export type EndProbationInput = z.infer<typeof endProbationSchema>;
+export type EndInternshipInput = z.infer<typeof endInternshipSchema>;
 export type GrantLoginInput = z.infer<typeof grantLoginSchema>;
 export type ListEmployeesQuery = z.infer<typeof listEmployeesSchema>;
 export type CreateTeamInput = z.infer<typeof createTeamSchema>;

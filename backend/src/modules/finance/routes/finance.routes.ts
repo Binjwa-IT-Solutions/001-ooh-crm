@@ -4,6 +4,9 @@ import { requirePermission } from '../../../core/rbac/index.js';
 import { FinanceController } from '../controllers/finance.controller.js';
 import { InvoiceController } from '../controllers/invoice.controller.js';
 import { bankAccountController } from '../controllers/bankAccount.controller.js';
+import { clientController } from '../controllers/client.controller.js';
+import { uploadMany } from '../../../core/files/index.js';
+import { VENDOR_DOCUMENT_MIME_TYPES } from '../../vendors/vendor.routes.js';
 
 const router = Router();
 
@@ -77,6 +80,37 @@ router.get(
   requireAuth,
   requirePermission('finance.view_payments'),
   InvoiceController.downloadPdf
+);
+
+// Parties (clients) created by Finance from the Create Sales Invoice form.
+router.get(
+  '/parties',
+  requireAuth,
+  requirePermission('finance.view_payments'),
+  clientController.list
+);
+
+// Search box on the invoice form: saved parties + CRM leads (billing fields only).
+router.get(
+  '/parties/options',
+  requireAuth,
+  requirePermission('finance.view_payments'),
+  clientController.options
+);
+
+router.post(
+  '/parties',
+  requireAuth,
+  requirePermission('finance.manage'),
+  clientController.create
+);
+
+router.post(
+  '/parties/:id/documents',
+  requireAuth,
+  requirePermission('finance.manage'),
+  uploadMany('files', 10, VENDOR_DOCUMENT_MIME_TYPES),
+  clientController.addDocuments
 );
 
 router.get(

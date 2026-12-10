@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Clock, TrendingUp, Check } from 'lucide-react';
 import { invoicesApi } from '../api';
 import type { RecentPricePoint } from '../types';
-import { formatCurrency } from '../utils/formatters';
+import { formatPaiseAmount } from '../utils/formatters';
 
 interface RecentPricesWidgetProps {
   partyId?: string | null;
@@ -69,7 +69,7 @@ export function RecentPricesWidget({ partyId, itemName, onSelectRate }: RecentPr
               title={`Used in invoice ${p.invoiceNumber} on ${new Date(p.invoiceDate).toLocaleDateString('en-IN')}`}
             >
               <TrendingUp className="h-3 w-3 text-amber-600" />
-              <span>{formatCurrency(p.rate)}</span>
+              <span>{formatPaiseAmount(p.rate)}</span>
               <span className="text-[10px] text-slate-500">
                 ({new Date(p.invoiceDate).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })})
               </span>

@@ -4,9 +4,18 @@ import {
   createPurchaseOrderSchema,
   updatePurchaseOrderSchema,
   purchaseOrderListQuerySchema,
+  recordPOPaymentSchema,
+  convertToPurchaseInvoiceSchema,
 } from "./purchase-order.validator.js";
 
 import * as purchaseOrderService from "./purchase-order.service.js";
+
+// "Add vendor" from the PO form: the same create / upload as the Vendors page, reachable
+// with finance.manage (Finance has no vendors.manage).
+export {
+  create as createVendor,
+  addDocuments as addVendorDocuments,
+} from "../vendors/vendor.controller.js";
 
 export async function list(
   req: Request,
@@ -161,6 +170,50 @@ export async function cancel(
     res.status(200).json({
       success: true,
       message: "Purchase order cancelled successfully",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+export async function listPayments(req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await purchaseOrderService.listPurchaseOrderPayments(String(req.params.id));
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function recordPayment(req: Request, res: Response, next: NextFunction) {
+  try {
+    const input = recordPOPaymentSchema.parse(req.body);
+    const data = await purchaseOrderService.recordPurchaseOrderPayment(String(req.params.id), input, req.ctx!);
+    res.status(201).json({ success: true, message: "Payment recorded", data });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deletePayment(req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await purchaseOrderService.deletePurchaseOrderPayment(
+      String(req.params.id),
+      String(req.params.paymentId),
+      req.ctx!,
+    );
+    res.status(200).json({ success: true, message: "Payment removed", data });
+  } catch (error) {
+    next(error);
+  }
+}
+export async function convertToPurchaseInvoice(req: Request, res: Response, next: NextFunction) {
+  try {
+    const input = convertToPurchaseInvoiceSchema.parse(req.body ?? {});
+    const data = await purchaseOrderService.convertToPurchaseInvoice(String(req.params.id), input, req.ctx!);
+    res.status(200).json({
+      success: true,
+      message: `Converted to Purchase Invoice ${data.purchaseInvoiceNumber}`,
       data,
     });
   } catch (error) {

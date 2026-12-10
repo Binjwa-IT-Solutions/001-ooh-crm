@@ -19,6 +19,8 @@ declare module 'lucide-react' {
   ) => LucideIcon;
 
   export const Activity: LucideIcon;
+  export const Landmark: LucideIcon;
+  export const QrCode: LucideIcon;
   export const AlertCircle: LucideIcon;
   export const AlertTriangle: LucideIcon;
   export const ArrowDownToLine: LucideIcon;
@@ -97,6 +99,7 @@ declare module 'lucide-react' {
   export const Copy: LucideIcon;
   export const Edit: LucideIcon;
   export const Eye: LucideIcon;
+  export const GraduationCap: LucideIcon;
   export const EyeOff: LucideIcon;
   export const History: LucideIcon;
   export const PlusCircle: LucideIcon;

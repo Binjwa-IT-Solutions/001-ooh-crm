@@ -117,6 +117,12 @@ export interface Payroll {
   reviewNote?: string;
   reviewedByName?: string;
   reviewedAt?: string | null;
+  /** Intern slip: HR enters the amount; no tax / PF / ESI / attendance deductions. */
+  isIntern?: boolean;
+  /** Monthly amount configured in the intern's salary structure (paise, 0 if none). */
+  internConfiguredAmount?: number;
+  /** Amount HR decided to pay (paise; null until reviewed). */
+  internAmount?: number | null;
   grossSalary: number;
   deductions: number;
   netPayable: number;
@@ -154,6 +160,8 @@ export interface ReviewPayrollPayload {
   lateMinutesCounted?: number;
   lateDeduction?: number;
   reviewNote?: string;
+  /** Intern slips: the amount to pay, in paise. */
+  internAmount?: number;
   refreshAttendance?: boolean;
 }
 

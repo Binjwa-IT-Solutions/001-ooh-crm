@@ -5,8 +5,10 @@ import { useEffect, useState } from 'react';
 import { toErrorMessage } from '@/shared/api/errors';
 import { Alert, Button, Modal, SelectField, Spinner } from '@/shared/ui';
 
-import { employeesApi, type TransferWorkResult, type WorkSummary } from '../api';
-import type { Employee, ManagerOption } from '../types';
+import { ROLE_LABELS } from '@/modules/users/types';
+
+import { employeesApi, type TransferTarget, type TransferWorkResult, type WorkSummary } from '../api';
+import type { Employee } from '../types';
 
 /**
  * "Transfer work": hand a leaver's open leads, quotations, campaigns, marketing
@@ -25,7 +27,7 @@ export function TransferWorkModal({
   onDone: (result: TransferWorkResult) => void;
 }) {
   const [summary, setSummary] = useState<WorkSummary | null>(null);
-  const [people, setPeople] = useState<ManagerOption[]>([]);
+  const [people, setPeople] = useState<TransferTarget[]>([]);
   const [toId, setToId] = useState('');
   const [includeClosed, setIncludeClosed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,12 +41,12 @@ export function TransferWorkModal({
     setToId('');
     setIncludeClosed(false);
     setIsLoading(true);
-    Promise.all([employeesApi.workSummary(employee.id), employeesApi.managerOptions()])
-      .then(([s, options]) => {
+    // The server decides who is eligible: Admin, General Manager, or the same department.
+    Promise.all([employeesApi.workSummary(employee.id), employeesApi.transferTargets(employee.id)])
+      .then(([s, targets]) => {
         if (cancelled) return;
         setSummary(s);
-        // managerOptions = active employees; never offer the leaver themself
-        setPeople(options.filter((o) => o.id !== employee.id));
+        setPeople(targets);
       })
       .catch((err) => !cancelled && setError(toErrorMessage(err)))
       .finally(() => !cancelled && setIsLoading(false));
@@ -111,14 +113,25 @@ export function TransferWorkModal({
               <>
                 <SelectField
                   label="Transfer to"
-                  placeholder="Choose an active employee"
+                  placeholder={people.length ? 'Choose who takes over' : 'No eligible person'}
                   options={people.map((p) => ({
                     value: p.id,
-                    label: `${p.fullName} · ${p.designation}${p.employeeCode ? ` (${p.employeeCode})` : ''}`,
+                    label: `${p.fullName} · ${ROLE_LABELS[p.role as keyof typeof ROLE_LABELS] ?? p.role}${
+                      p.employeeCode ? ` (${p.employeeCode})` : ''
+                    }`,
                   }))}
                   value={toId}
                   onChange={(e) => setToId(e.target.value)}
+                  hint={`Only Admin, the General Manager or someone in the ${
+                    employee.department || 'same'
+                  } department can take over this work.`}
                 />
+                {people.length === 0 && (
+                  <Alert tone="warning">
+                    There is no active Admin, General Manager or {employee.department || 'same-department'} employee
+                    with a login to take this work.
+                  </Alert>
+                )}
 
                 {summary.closedLeads > 0 && (
                   <label className="flex items-start gap-2 text-sm text-slate-700">

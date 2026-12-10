@@ -276,4 +276,63 @@ export const bankAccountsApi = {
   },
 };
 
+/** A billing party (client) created by Finance — same fields as a vendor. */
+export interface FinanceParty {
+  _id: string;
+  name: string;
+  clientType: string;
+  gstNumber?: string;
+  panNumber?: string;
+  state?: string;
+  citiesServed?: string[];
+  paymentTerms?: string;
+  /** Registered (GST) address. */
+  permanentAddress?: string;
+  billingSameAsPermanent?: boolean;
+  /** Where invoices are billed (equals permanentAddress when billingSameAsPermanent). */
+  billingAddress?: string;
+  primaryContact?: { name?: string; email?: string; phone?: string };
+  status?: string;
+}
+
+/** A CRM lead as the invoice form sees it (billing fields only). */
+export interface PartyLeadOption {
+  id: string;
+  companyName: string;
+  contactPerson?: string;
+  mobile?: string;
+  email?: string;
+  companyAddress?: string;
+  city?: string;
+}
+
+export const partiesApi = {
+  /** Saved parties + CRM leads matching the typed text (30 of each at most). */
+  async options(search?: string): Promise<{ success: boolean; data: { parties: FinanceParty[]; leads: PartyLeadOption[] } }> {
+    const q = search ? `?search=${encodeURIComponent(search)}` : '';
+    return api.get(`/api/finance/parties/options${q}`);
+  },
+
+  async list(search?: string): Promise<{ success: boolean; data: FinanceParty[] }> {
+    const q = search ? `?search=${encodeURIComponent(search)}` : '';
+    return api.get<{ success: boolean; data: FinanceParty[] }>(`/api/finance/parties${q}`);
+  },
+
+  async create(data: Record<string, unknown>): Promise<{ success: boolean; message: string; data: FinanceParty }> {
+    return api.post<{ success: boolean; message: string; data: FinanceParty }>('/api/finance/parties', data);
+  },
+
+  /** Uploads in batches of 10 (the server's per-request limit). */
+  async uploadDocuments(id: string, files: Array<{ file: File; type: string }>) {
+    for (let i = 0; i < files.length; i += 10) {
+      const form = new FormData();
+      for (const { file, type } of files.slice(i, i + 10)) {
+        form.append('files', file);
+        form.append('types', type);
+      }
+      await api.post(`/api/finance/parties/${id}/documents`, form);
+    }
+  },
+};
+
 

@@ -701,3 +701,60 @@ test('Rejection: Non-existent employee or payroll throws NotFoundError rather th
 });
 
 
+
+test('Intern slip: review pays exactly the amount HR enters — no PF / ESI / attendance deductions', async () => {
+  const saved: any[] = [];
+  const slip: any = {
+    payslipNumber: 'PS-INTERN-1',
+    status: 'Pending',
+    isIntern: true,
+    internConfiguredAmount: 1000000, // ₹10,000 configured
+    internAmount: null,
+    reviewStatus: 'needs_review',
+    salaryStructureSnapshot: { basicSalary: 1000000, grossSalary: 1000000, netSalary: 1000000, pfEnabled: false, esiEnabled: false },
+    attendance: { workingDays: 25, notEmployedDays: 0, presentDays: 18, halfDays: 2, lateDays: 3, lateMinutes: 90, absentDays: 5, paidLeaveDays: 0, unpaidLeaveDays: 0, holidays: 1, upcomingDays: 0 },
+    employeeId: '507f1f77bcf86cd799439011',
+    save: async function () { saved.push(true); return this; },
+  };
+  const orig = PayrollService.resolvePayroll;
+  (PayrollService as any).resolvePayroll = async () => slip;
+  try {
+    await assert.rejects(PayrollService.reviewPayroll('x', {}), /amount to pay this intern/);
+    // Absent/half/late values sent by mistake are ignored for interns
+    const out = await PayrollService.reviewPayroll('x', { internAmount: 800000, absentDaysCounted: 5, lateDeduction: 50000 });
+    assert.equal(out.netPayable, 800000);
+    assert.equal(out.deductions, 0);
+    assert.equal(out.breakdown?.pfAmount, 0);
+    assert.equal(out.breakdown?.absentDeduction, 0);
+    assert.equal(out.reviewStatus, 'reviewed');
+  } finally {
+    (PayrollService as any).resolvePayroll = orig;
+  }
+});
+
+test('generatePayslipPdf: intern slip shows only the stipend line', async () => {
+  const origFindById = Payroll.findById;
+  (Payroll as any).findById = () => ({
+    populate: async () => ({
+      payslipNumber: 'PS-INTERN-PDF',
+      periodLabel: 'November 2026',
+      status: 'Pending',
+      isIntern: true,
+      grossSalary: 800000,
+      deductions: 0,
+      netPayable: 800000,
+      breakdown: { perDayRate: 0, absentDaysCounted: 0, absentDeduction: 0, notEmployedDeduction: 0, halfDaysCounted: 0, halfDayDeduction: 0, lateDaysCounted: 0, lateMinutesCounted: 0, lateDeduction: 0, earnedSalary: 800000, pfAmount: 0, esiAmount: 0 },
+      salaryStructureSnapshot: { basicSalary: 1000000, hra: 200000, grossSalary: 1200000, pfEnabled: false, esiEnabled: false },
+      employeeId: { fullName: 'Ira Intern', employeeCode: 'EMP-099', department: 'Marketing', designation: 'Intern', dateOfJoining: new Date('2026-09-01') },
+    }),
+  });
+  try {
+    const text = extractPdfText(await PayrollService.generatePayslipPdf('mock-intern'));
+    assert.ok(text.includes('Internship Stipend'), 'stipend line');
+    assert.ok(!text.includes('Basic Salary'), 'no salary components for interns');
+    assert.ok(!text.includes('House Rent'), 'no HRA');
+    assert.ok(!text.includes('Total Deductions'), 'no deductions');
+  } finally {
+    Payroll.findById = origFindById;
+  }
+});

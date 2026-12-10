@@ -73,6 +73,10 @@ export interface EmployeeDto {
   probationMonths: number | null;
   probationEndDate: string | null;
   probationEndedAt: string | null;
+  onInternship: boolean;
+  internshipMonths: number | null;
+  internshipEndDate: string | null;
+  internshipEndedAt: string | null;
   emergencyContact?: { name?: string; relationship?: string; mobile?: string };
   address?: string;
   createdAt: string;
@@ -239,6 +243,10 @@ function toDto(employee: IEmployee, includeSensitive: boolean): EmployeeDto {
     probationMonths: employee.probationMonths ?? null,
     probationEndDate: iso(employee.probationEndDate),
     probationEndedAt: iso(employee.probationEndedAt),
+    onInternship: Boolean(employee.onInternship),
+    internshipMonths: employee.internshipMonths ?? null,
+    internshipEndDate: iso(employee.internshipEndDate),
+    internshipEndedAt: iso(employee.internshipEndedAt),
     emergencyContact: employee.emergencyContact,
     address: employee.address,
     documents: (employee.documents || []).map((d: any) => ({
@@ -369,6 +377,52 @@ function applyProbation(
   employee.probationEndedAt = null;
   employee.probationEndedBy = null;
   if (endChanged) employee.probationReminderSentAt = null;
+}
+
+/**
+ * Applies the intern checkbox / months from the form (mirrors applyProbation).
+ *   onInternship true  → (re)start: end date = joining date (or today) + months; employment type = Intern
+ *   onInternship false → if they were an intern, the internship ends now
+ * An intern can't also be on probation.
+ */
+function applyInternship(
+  employee: IEmployee,
+  input: { onInternship?: boolean; internshipMonths?: number | null; employmentTypeAfter?: string },
+  ctx: RequestContext,
+): void {
+  const wantsInternship = input.onInternship ?? employee.onInternship ?? false;
+
+  if (!wantsInternship) {
+    if (employee.onInternship) {
+      employee.onInternship = false;
+      employee.internshipEndedAt = new Date();
+      employee.internshipEndedBy = toObjectId(ctx.user.id);
+      if (employee.employmentType === 'Intern') {
+        employee.employmentType = (input.employmentTypeAfter ?? 'Full-time') as IEmployee['employmentType'];
+      }
+    }
+    return;
+  }
+
+  if (employee.onProbation) {
+    throw new ValidationError('Choose either intern or probation, not both');
+  }
+  const months = input.internshipMonths ?? employee.internshipMonths;
+  if (!months || months < 1) {
+    throw new ValidationError('Enter the internship length in months');
+  }
+
+  const start = employee.dateOfJoining ? new Date(employee.dateOfJoining) : new Date();
+  const endDate = addMonths(start, months);
+  const endChanged = !employee.internshipEndDate || employee.internshipEndDate.getTime() !== endDate.getTime();
+
+  employee.onInternship = true;
+  employee.employmentType = 'Intern';
+  employee.internshipMonths = months;
+  employee.internshipEndDate = endDate;
+  employee.internshipEndedAt = null;
+  employee.internshipEndedBy = null;
+  if (endChanged) employee.internshipReminderSentAt = null;
 }
 
 /** Empty strings from the form mean "not provided", not "set to empty". */
@@ -614,7 +668,7 @@ export const employeeService = {
   },
 
   async create(input: CreateEmployeeInput, ctx: RequestContext): Promise<EmployeeDto> {
-    const { login, onProbation, probationMonths, ...rest } = input;
+    const { login, onProbation, probationMonths, onInternship, internshipMonths, ...rest } = input;
     const payload = dropBlanks(stripSensitiveInput({ ...rest }, ctx));
 
     const existing = await Employee.findOne({ workEmail: payload.workEmail });
@@ -657,6 +711,7 @@ export const employeeService = {
       updatedBy: toObjectId(ctx.user.id),
     });
     if (onProbation) applyProbation(created, { onProbation, probationMonths }, ctx);
+    if (onInternship) applyInternship(created, { onInternship, internshipMonths }, ctx);
     await created.save();
 
     // Login account, created after the employee so registerUser links it by work email.
@@ -721,11 +776,47 @@ export const employeeService = {
     return toDto(employee, canSeeSensitive(ctx));
   },
 
+  /** HR / admin / GM: end someone's internship now, and let them know. */
+  async endInternship(
+    id: string,
+    input: { note?: string; employmentType?: string },
+    ctx: RequestContext,
+  ): Promise<EmployeeDto> {
+    if (ctx.user.role !== 'hr' && !isAdminLike(ctx.user.role)) {
+      throw new ForbiddenError('Only HR or an administrator can end an internship.');
+    }
+    const employee = await Employee.findOne({ _id: id, deletedAt: null });
+    if (!employee) throw new NotFoundError('Employee not found');
+    if (!employee.onInternship) throw new ValidationError(`${employee.fullName} is not an intern.`);
+
+    applyInternship(employee, { onInternship: false, employmentTypeAfter: input.employmentType }, ctx);
+    employee.updatedBy = toObjectId(ctx.user.id);
+    await employee.save();
+
+    if (employee.userId && String(employee.userId) !== ctx.user.id) {
+      try {
+        const { notify } = await import('../../core/notifications/index.js');
+        await notify({
+          userId: String(employee.userId),
+          type: 'employees.internship_ended',
+          title: 'Your internship is complete 🎉',
+          body: `${ctx.user.name} marked your internship as complete.${input.note?.trim() ? ` Note: ${input.note.trim()}` : ''}`,
+          link: '/profile',
+        });
+      } catch (err) {
+        console.error('[employees] failed to notify employee about internship end', err);
+      }
+    }
+
+    await employee.populate('reportingManagerId', 'fullName designation');
+    return toDto(employee, canSeeSensitive(ctx));
+  },
+
   async update(id: string, input: UpdateEmployeeInput, ctx: RequestContext): Promise<EmployeeDto> {
     const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
     if (!employee) throw new NotFoundError('Employee not found');
 
-    const { onProbation, probationMonths, loginRole, ...rest } = input;
+    const { onProbation, probationMonths, onInternship, internshipMonths, loginRole, ...rest } = input;
     const payload = dropBlanks(stripSensitiveInput({ ...rest }, ctx));
 
     // The linked login account — this one form edits both.
@@ -812,6 +903,15 @@ export const employeeService = {
         throw new ForbiddenError('Only HR or an administrator can change probation.');
       }
       applyProbation(employee, { onProbation, probationMonths }, ctx);
+    }
+
+    // Internship: same rules (HR / admin / GM only; end date follows the joining date).
+    const internshipTouched = onInternship !== undefined || internshipMonths !== undefined;
+    if (internshipTouched || (payload.dateOfJoining && employee.onInternship)) {
+      if (internshipTouched && ctx.user.role !== 'hr' && !isAdminLike(ctx.user.role)) {
+        throw new ForbiddenError('Only HR or an administrator can change internship.');
+      }
+      applyInternship(employee, { onInternship, internshipMonths }, ctx);
     }
 
     employee.isProfileComplete = hasHrFields(employee);

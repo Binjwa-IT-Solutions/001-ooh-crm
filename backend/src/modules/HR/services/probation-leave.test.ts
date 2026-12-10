@@ -47,3 +47,23 @@ test('after probation ends: credit starts from the month it ended', () => {
   const b = computeBalance({ policy: monthly, year: 2026, asOf, joinedOn: from, usedThisYear: 0, usedLastYear: 0 });
   assert.equal(b.balance, 5, 'Aug–Dec = 5 monthly credits, not May–Dec = 8');
 });
+
+/** Interns follow the same leave rules as probation. */
+
+test('intern: leave during the internship is outside the pool; no balance until it ends', () => {
+  const e = { onInternship: true, internshipEndDate: new Date(Date.UTC(2027, 2, 1)), dateOfJoining: new Date(2026, 8, 1) };
+  assert.equal(isProbationLeave(e, new Date(Date.UTC(2026, 11, 10))), true);
+  assert.equal(isProbationLeave(e, new Date(Date.UTC(2027, 2, 1))), false, 'on the end date it counts normally');
+  const b = computeBalance({ policy: monthly, year: 2026, asOf, joinedOn: leaveEligibleFrom(e), usedThisYear: 0, usedLastYear: 0 });
+  assert.equal(b.balance, 0, 'nothing credited while an intern');
+});
+
+test('intern converted: credit starts from the day the internship ended', () => {
+  const from = leaveEligibleFrom({
+    dateOfJoining: new Date(2026, 1, 1),
+    onInternship: false,
+    internshipEndedAt: new Date(2026, 8, 5), // ended 5 Sep
+  });
+  const b = computeBalance({ policy: monthly, year: 2026, asOf, joinedOn: from, usedThisYear: 0, usedLastYear: 0 });
+  assert.equal(b.balance, 4, 'Sep–Dec = 4 monthly credits');
+});

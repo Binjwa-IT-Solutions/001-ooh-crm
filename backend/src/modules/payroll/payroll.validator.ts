@@ -47,6 +47,8 @@ export const reviewPayrollSchema = z.object({
   lateMinutesCounted: z.coerce.number().min(0).optional(),
   lateDeduction: paise.optional(),
   reviewNote: z.string().trim().max(500).optional(),
+  /** Intern slips only: the amount to pay, in paise (no deductions are applied). */
+  internAmount: paise.optional(),
   /** Re-read attendance for the month before applying the numbers above. */
   refreshAttendance: z.boolean().optional(),
 });

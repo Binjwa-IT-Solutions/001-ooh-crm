@@ -1,6 +1,10 @@
 import { api } from "@/shared/api/client";
 
 import type {
+  ConvertToPurchaseInvoiceInput,
+  POPayment,
+  PurchaseOrder,
+  RecordPOPaymentInput,
   CampaignOption,
   PurchaseOrderFilters,
   PurchaseOrderFormData,
@@ -31,6 +35,10 @@ export async function getPurchaseOrders(
 
   if (filters?.vendorId?.trim()) {
     params.set("vendorId", filters.vendorId.trim());
+  }
+
+  if (filters?.documentType) {
+    params.set("documentType", filters.documentType);
   }
 
   const queryString = params.toString();
@@ -65,6 +73,29 @@ export async function getVendorOptionsForPO(): Promise<{
     success: boolean;
     data: VendorOption[];
   }>("/api/purchase-orders/vendor-options");
+}
+
+/**
+ * "Add vendor" from the PO form (works with finance.manage as well as vendors.manage).
+ */
+export async function createVendorForPO(
+  data: Record<string, unknown>,
+): Promise<{ success: boolean; data: { _id: string; name: string; state?: string; citiesServed?: string[]; gstNumber?: string } }> {
+  return api.post("/api/purchase-orders/vendors", data);
+}
+
+export async function uploadVendorDocumentsForPO(
+  id: string,
+  files: Array<{ file: File; type: string }>,
+) {
+  for (let i = 0; i < files.length; i += 10) {
+    const form = new FormData();
+    for (const { file, type } of files.slice(i, i + 10)) {
+      form.append("files", file);
+      form.append("types", type);
+    }
+    await api.post(`/api/purchase-orders/vendors/${id}/documents`, form);
+  }
 }
 
 /**
@@ -126,6 +157,16 @@ export async function cancelPurchaseOrder(
 }
 
 /**
+ * Convert an issued PO into a Purchase Invoice (in place; payments stay with it).
+ */
+export async function convertToPurchaseInvoice(
+  id: string,
+  data: ConvertToPurchaseInvoiceInput = {},
+): Promise<PurchaseOrderResponse> {
+  return api.post<PurchaseOrderResponse>(`/api/purchase-orders/${id}/convert`, data);
+}
+
+/**
  * Update payment and invoice tracking (Step 5)
  */
 export async function updatePurchaseOrderPayment(
@@ -135,6 +176,25 @@ export async function updatePurchaseOrderPayment(
   return api.patch<PurchaseOrderResponse>(
     `/api/purchase-orders/${id}/payment`,
     data,
+  );
+}
+
+/* Payments to the vendor — saved as Vendor Payments linked to the PO. Rupees. */
+
+export async function getPurchaseOrderPayments(id: string) {
+  return api.get<{ success: boolean; data: POPayment[] }>(`/api/purchase-orders/${id}/payments`);
+}
+
+export async function recordPurchaseOrderPayment(id: string, data: RecordPOPaymentInput) {
+  return api.post<{ success: boolean; data: { order: PurchaseOrder; payments: POPayment[] } }>(
+    `/api/purchase-orders/${id}/payments`,
+    data,
+  );
+}
+
+export async function deletePurchaseOrderPayment(id: string, paymentId: string) {
+  return api.delete<{ success: boolean; data: { order: PurchaseOrder; payments: POPayment[] } }>(
+    `/api/purchase-orders/${id}/payments/${paymentId}`,
   );
 }
 

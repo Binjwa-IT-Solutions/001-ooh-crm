@@ -8,7 +8,6 @@ import {
   Check,
   Building2,
   Calendar,
-  CreditCard,
   MapPin,
   ExternalLink,
 } from "lucide-react";
@@ -17,7 +16,8 @@ import { gstBillingLabel, gstTotalLabel } from "../tax";
 import { quotationsApi } from "../api";
 import ShareProposalModal from "./ShareProposalModal";
 import { useCompanySignature } from "@/shared/document-signature";
-import { useCompanyAddressLines } from '@/shared/company-profile';
+import { useCompanyAddressLines, useDocumentBank } from '@/shared/company-profile';
+import { DocumentBankBlock, resolveDocumentBank } from '@/shared/document-bank-block';
 
 function PrinterIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
   return (
@@ -102,6 +102,7 @@ function numberToWordsINR(amountInPaise: number): string {
 export default function QuotationDocument({ quotation, onBack, onNext, onRefresh }: Props) {
   const companySignature = useCompanySignature();
   const companyAddressLines = useCompanyAddressLines();
+  const companyBank = useDocumentBank();
   const [downloading, setDownloading] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
@@ -395,20 +396,7 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
             </ul>
           </div>
 
-          {/* Bank Details */}
-          <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-            <div className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300 mb-1.5 flex items-center gap-1.5">
-              <CreditCard className="h-3.5 w-3.5 text-[#8B2424]" />
-              <span>Bank Payment Details:</span>
-            </div>
-            <div className="space-y-0.5 text-[11px] text-gray-600 dark:text-gray-400 font-mono">
-              <div>Bank: <span className="font-bold text-gray-800 dark:text-gray-200">{quotation.bankDetails?.bankName || "HDFC Bank"}</span></div>
-              <div>A/C Name: {quotation.bankDetails?.accountName || "Media Octus Private Limited"}</div>
-              <div>A/C Number: <span className="font-bold text-gray-900 dark:text-white">{quotation.bankDetails?.accountNumber || "50200012345678"}</span></div>
-              <div>IFSC Code: <span className="font-bold text-gray-900 dark:text-white">{quotation.bankDetails?.ifscCode || "HDFC0001234"}</span></div>
-              <div>Branch: {quotation.bankDetails?.branch || "Indore Branch, M.P."}</div>
-            </div>
-          </div>
+          <DocumentBankBlock bank={resolveDocumentBank(companyBank, quotation.bankDetails)} className="dark:border-slate-800 dark:bg-slate-950/40" />
         </div>
 
         {/* Signatures */}

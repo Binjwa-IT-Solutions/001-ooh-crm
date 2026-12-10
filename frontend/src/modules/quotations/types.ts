@@ -203,6 +203,8 @@ export interface PublicProposalView {
   status: QuotationStatus;
   terms?: string[];
   bankDetails?: BankDetails;
+  /** The admin-set company bank + UPI QR (null when not set). */
+  documentBank?: import('@/shared/company-profile').DocumentBank | null;
   signatoryName?: string;
   signatoryDesignation?: string;
   viewedAt?: string | null;

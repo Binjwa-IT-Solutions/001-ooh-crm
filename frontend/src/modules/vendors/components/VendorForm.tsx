@@ -17,13 +17,23 @@ import {
   type VendorFormData,
 } from '../types';
 import { getEmptyVendorForm, vendorToForm } from '../format';
-import { FIELD_HINTS, FIELD_LABELS, validateVendor } from '../validation';
+import { CLIENT_FIELD_LABELS, FIELD_HINTS, FIELD_LABELS, validateVendor, type PartyFormVariant } from '../validation';
 import { MultiSearchSelect, SearchSelect } from '@/shared/ui/search-select';
 
 /** What the form hands to the page when saving. */
 export interface VendorFormExtras {
   files: PendingVendorFile[];
   removedDocumentIds: string[];
+  /** Client ("Create party") form only. */
+  address?: ClientAddress;
+}
+
+/** A client's addresses: the permanent (GST) one, and where invoices are billed. */
+export interface ClientAddress {
+  permanentAddress: string;
+  /** Ticked: billing address = the permanent (GST) address. */
+  billingSameAsPermanent: boolean;
+  billingAddress: string;
 }
 
 interface Props {
@@ -33,6 +43,11 @@ interface Props {
   onClose: () => void;
   /** Throw (e.g. an ApiError) to keep the form open and show the errors. */
   onSubmit: (data: VendorFormData, extras: VendorFormExtras) => Promise<boolean | void>;
+  /**
+   * "client" turns this into the Finance "Create Party Name" form: same fields,
+   * but Client Name / Client Type wording. Default "vendor".
+   */
+  variant?: PartyFormVariant;
 }
 
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx';
@@ -57,8 +72,17 @@ function fileSize(bytes: number): string {
 
 const fieldId = (key: string) => `vendor-field-${key.replace(/\./g, '-')}`;
 
-export default function VendorForm({ vendor, saving, loading, onClose, onSubmit }: Props) {
+export default function VendorForm({ vendor, saving, loading, onClose, onSubmit, variant = 'vendor' }: Props) {
   const isSubmitting = saving ?? loading ?? false;
+  const isClient = variant === 'client';
+  const labels = isClient ? CLIENT_FIELD_LABELS : FIELD_LABELS;
+  const title = isClient ? 'Create Party Name' : vendor ? 'Edit Vendor' : 'Add Vendor';
+  const subtitle = isClient
+    ? 'Add a client you bill — it is saved for future invoices'
+    : vendor
+      ? 'Update vendor information'
+      : 'Manage vendor information';
+  const submitLabel = isClient ? 'Create Party' : vendor ? 'Update Vendor' : 'Create Vendor';
 
   const [form, setForm] = useState<VendorFormData>(() => (vendor ? vendorToForm(vendor) : getEmptyVendorForm()));
   const [existingDocs, setExistingDocs] = useState<VendorDocument[]>(() => vendor?.documents ?? []);
@@ -66,6 +90,11 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
   const [files, setFiles] = useState<PendingVendorFile[]>([]);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [typingCity, setTypingCity] = useState('');
+  const [address, setAddress] = useState<ClientAddress>({
+    permanentAddress: '',
+    billingSameAsPermanent: true,
+    billingAddress: '',
+  });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -149,17 +178,38 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
     }
     const data: VendorFormData = { ...form, citiesServed, documents: existingDocs };
 
-    const clientErrors = validateVendor(data);
+    const clientErrors = validateVendor(data, variant);
+    if (isClient) {
+      if (!address.permanentAddress.trim()) {
+        clientErrors.permanentAddress = "Enter the client's permanent address (as on their GST registration)";
+      }
+    }
     if (Object.keys(clientErrors).length > 0) {
       showErrors(clientErrors, 'Please correct the highlighted fields.');
       return;
     }
 
     try {
-      const ok = await onSubmit(data, { files, removedDocumentIds });
+      const ok = await onSubmit(data, {
+        files,
+        removedDocumentIds,
+        address: isClient
+          ? {
+              permanentAddress: address.permanentAddress.trim(),
+              // Billing is chosen on the invoice ("Same as permanent address" or a new one).
+              billingSameAsPermanent: true,
+              billingAddress: address.permanentAddress.trim(),
+            }
+          : undefined,
+      });
       if (ok !== false) onClose();
     } catch (err) {
-      const fieldErrors = err instanceof ApiError ? err.fieldErrors() : {};
+      const fieldErrors: Record<string, string> = err instanceof ApiError ? { ...err.fieldErrors() } : {};
+      // The party API calls the type field "clientType"; it is the same input here.
+      if (fieldErrors.clientType) {
+        fieldErrors.vendorType = fieldErrors.clientType;
+        delete fieldErrors.clientType;
+      }
       // Server paths like "primaryContact.email" match our field keys directly.
       if (Object.keys(fieldErrors).length > 0) {
         showErrors(fieldErrors, 'The server rejected some fields — see the messages below each one.');
@@ -179,10 +229,8 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
         {/* HEADER */}
         <div className="flex shrink-0 items-start justify-between border-b border-[#E8EAF0] px-7 py-5">
           <div>
-            <h2 className="text-[22px] font-bold leading-7 text-[#172033]">{vendor ? 'Edit Vendor' : 'Add Vendor'}</h2>
-            <p className="mt-1 text-[15px] text-[#667085]">
-              {vendor ? 'Update vendor information' : 'Manage vendor information'}
-            </p>
+            <h2 className="text-[22px] font-bold leading-7 text-[#172033]">{title}</h2>
+            <p className="mt-1 text-[15px] text-[#667085]">{subtitle}</p>
           </div>
 
           <button
@@ -210,7 +258,7 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
                         className="text-left underline-offset-2 hover:underline"
                         onClick={() => document.getElementById(fieldId(key))?.focus()}
                       >
-                        <span className="font-semibold">{FIELD_LABELS[key] ?? key}:</span> {message}
+                        <span className="font-semibold">{labels[key] ?? key}:</span> {message}
                       </button>
                     </li>
                   ))}
@@ -222,18 +270,18 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
           <div className="grid grid-cols-1 gap-x-6 gap-y-5 px-7 py-7 md:grid-cols-2">
             <Input
               field="name"
-              label="Vendor Name *"
+              label={isClient ? 'Client Name *' : 'Vendor Name *'}
               value={form.name}
-              placeholder="Enter vendor name"
+              placeholder={isClient ? 'Enter client name' : 'Enter vendor name'}
               error={errors.name}
               onChange={(v) => setField('name', v)}
             />
 
             <Select
-              label="Vendor Type *"
+              label={isClient ? 'Client Type *' : 'Vendor Type *'}
               value={form.vendorType}
               options={[...VENDOR_TYPES]}
-              placeholder="Select vendor type"
+              placeholder={isClient ? 'Select client type' : 'Select vendor type'}
               error={errors.vendorType}
               onChange={(v) => setField('vendorType', v as VendorFormData['vendorType'])}
             />
@@ -279,6 +327,34 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
                 onTypingChange={setTypingCity}
               />
             </Labeled>
+
+            {/* ADDRESSES — client (party) only */}
+            {isClient && (
+              <div className="space-y-4 md:col-span-2">
+                <Labeled
+                  field="permanentAddress"
+                  label="Permanent Address (as per GST) *"
+                  error={errors.permanentAddress}
+                  hint="The client's registered address — the invoice can use it as the Billing Address"
+                >
+                  <textarea
+                    id={fieldId('permanentAddress')}
+                    rows={2}
+                    maxLength={500}
+                    value={address.permanentAddress}
+                    placeholder="Building, street, area, city, state, PIN"
+                    aria-invalid={Boolean(errors.permanentAddress)}
+                    onChange={(e) => {
+                      setAddress((a) => ({ ...a, permanentAddress: e.target.value }));
+                      clearError('permanentAddress');
+                    }}
+                    className={`w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-[#8B2424] ${
+                      errors.permanentAddress ? 'border-red-500 bg-red-50/40' : 'border-[#D0D5DD]'
+                    }`}
+                  />
+                </Labeled>
+              </div>
+            )}
 
             <Input
               field="primaryContact.name"
@@ -377,7 +453,11 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
               field="paymentTerms"
               label="Payment Terms"
               error={errors.paymentTerms}
-              hint="How many days after their invoice we pay this vendor"
+              hint={
+                isClient
+                  ? 'How many days after our invoice this client pays us'
+                  : 'How many days after their invoice we pay this vendor'
+              }
             >
               <select
                 id={fieldId('paymentTerms')}
@@ -600,9 +680,7 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit 
                 ? files.length
                   ? 'Saving & uploading...'
                   : 'Saving...'
-                : vendor
-                  ? 'Update Vendor'
-                  : 'Create Vendor'}
+                : submitLabel}
             </button>
           </div>
         </form>

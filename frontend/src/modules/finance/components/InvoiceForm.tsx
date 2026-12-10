@@ -17,8 +17,16 @@ import {
   Clock,
   Sparkles,
   CreditCard,
+  Pencil,
 } from 'lucide-react';
-import { invoicesApi, bankAccountsApi } from '../api';
+import { invoicesApi, bankAccountsApi, partiesApi, type FinanceParty } from '../api';
+import { PartyPicker, type PickedParty } from './PartyPicker';
+import { AddSiteModal, type SiteInvoiceLine, type SiteLine } from './AddSiteModal';
+import { taxBreakdown, taxLabel, taxSplitText, type InvoiceTaxType } from '../tax';
+import VendorForm, { type VendorFormExtras } from '@/modules/vendors/components/VendorForm';
+import { toVendorPayload } from '@/modules/vendors/validation';
+import type { VendorFormData } from '@/modules/vendors/types';
+import { useAuth } from '@/shared/auth/auth-context';
 import type { Invoice, InvoiceType, InvoiceStatus, BankAccount } from '../types';
 import { RecentPricesWidget } from './RecentPricesWidget';
 import { BankAccountModal } from './BankAccountModal';
@@ -31,10 +39,18 @@ interface LineItemState {
   description: string;
   hsn: string;
   quantity: number;
+  /** Not shown in the form any more; kept so older invoices keep their saved unit. */
   unit: string;
   discountRupees?: number;
   rateRupees: number;
   taxPercent: number | string;
+  /** GST = CGST + SGST (half each); IGST = one inter-state tax. */
+  taxType?: InvoiceTaxType;
+  /**
+   * Set when the line came from the "Add Site" popup. Such rows are read-only in
+   * the table and are changed through the same popup (Edit action).
+   */
+  site?: SiteLine;
 }
 
 interface InvoiceFormProps {
@@ -43,19 +59,11 @@ interface InvoiceFormProps {
   isEdit?: boolean;
 }
 
-const COMMON_OOH_ITEMS = [
-  { name: 'Billboard Hoarding Display', hsn: '998361', unit: 'Month', tax: 18, rate: 50000 },
-  { name: 'Digital LED Screen Slot', hsn: '998362', unit: 'Month', tax: 18, rate: 75000 },
-  { name: 'Bus Shelter Branding', hsn: '998361', unit: 'Nos', tax: 18, rate: 25000 },
-  { name: 'Metro Pillar Advertising', hsn: '998361', unit: 'Nos', tax: 18, rate: 35000 },
-  { name: 'Mall Kiosk / Facade Branding', hsn: '998361', unit: 'Month', tax: 18, rate: 60000 },
-  { name: 'Vinyl Printing & Mounting Services', hsn: '9988', unit: 'Sq Ft', tax: 18, rate: 45 },
-  { name: 'Flex Banner Fabrication & Installation', hsn: '9988', unit: 'Sq Ft', tax: 18, rate: 65 },
-  { name: 'Site Maintenance & Illumination Charge', hsn: '9987', unit: 'Month', tax: 18, rate: 10000 },
-];
 
 export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isEdit = false }: InvoiceFormProps) {
   const router = useRouter();
+  const { hasPermission } = useAuth();
+  const canCreateParty = hasPermission('finance.manage');
 
   // Invoice basic info
   const [type, setType] = useState<InvoiceType>(initialInvoice?.type || defaultType);
@@ -70,6 +78,17 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
   const [partyName, setPartyName] = useState(initialInvoice?.partyName || '');
   const [billingAddress, setBillingAddress] = useState(initialInvoice?.billingAddress || '');
   const [shippingAddress, setShippingAddress] = useState(initialInvoice?.shippingAddress || '');
+  // The selected party's permanent (GST) address — a lead's company address — for "Same as permanent address".
+  const [permanentAddress, setPermanentAddress] = useState('');
+  const [billingSameAsPermanent, setBillingSameAsPermanent] = useState(false);
+
+  /** Point Billing Address at the party's permanent address, or let the user type a new one. */
+  const applyBillingFromPermanent = (permanent: string, same: boolean, otherBilling = '') => {
+    setPermanentAddress(permanent);
+    const useSame = same && Boolean(permanent.trim());
+    setBillingSameAsPermanent(useSame);
+    setBillingAddress(useSame ? permanent : otherBilling);
+  };
   const [gstin, setGstin] = useState(initialInvoice?.gstin || '');
   const [placeOfSupply, setPlaceOfSupply] = useState(initialInvoice?.placeOfSupply || DEFAULT_PLACE_OF_SUPPLY);
   const [contactPerson, setContactPerson] = useState(initialInvoice?.contactPerson || '');
@@ -95,25 +114,16 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       ? initialInvoice.items.map((i) => ({
           name: i.name,
           description: i.description || '',
-          hsn: i.hsn || '998361',
+          hsn: i.hsn || '',
           quantity: i.quantity || 1,
           unit: i.unit || 'Nos',
           discountRupees: (i.discount || 0) / 100,
           rateRupees: (i.rate || 0) / 100,
           taxPercent: i.taxPercent ?? 18,
+          taxType: i.taxType === 'IGST' ? 'IGST' : 'GST',
         }))
-      : [
-          {
-            name: '',
-            description: '',
-            hsn: '998361',
-            quantity: 1,
-            unit: 'Nos',
-            discountRupees: 0,
-            rateRupees: 0,
-            taxPercent: 18,
-          },
-        ]
+      : // A new invoice starts with no lines: "No site is selected yet" until Add Item is used.
+        []
   );
 
   // Active item index for recent prices widget
@@ -170,11 +180,19 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
   const [editNote, setEditNote] = useState('');
 
   // Dropdown lists
-  const [leads, setLeads] = useState<Array<{ id: string; _id?: string; companyName: string; companyAddress?: string; gstin?: string; contactPerson?: string; mobile?: string; email?: string; city?: string }>>([]);
   const [campaigns, setCampaigns] = useState<Array<{ id: string; _id?: string; name: string; campaignCode?: string }>>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('');
   const [bankModalOpen, setBankModalOpen] = useState(false);
+  // "Create party" popup; bumping the version reloads the client search list
+  const [partyListVersion, setPartyListVersion] = useState(0);
+  // "Add Site" popup in Items & Bill of Services
+  // null = closed; 'add' = Quick Add (new sites); 'edit' = Edit action (all site rows)
+  const [siteModalMode, setSiteModalMode] = useState<'add' | 'edit' | null>(null);
+  const [siteNotice, setSiteNotice] = useState<string | null>(null);
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [creatingParty, setCreatingParty] = useState(false);
+  const [partyNotice, setPartyNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -198,15 +216,9 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       .catch(() => {});
   };
 
-  // Fetch leads, campaigns, and bank accounts for auto-population
+  // Fetch campaigns and bank accounts (clients are searched in PartyPicker)
   useEffect(() => {
     fetchBankAccounts();
-
-    api.get<{ leads?: any[]; data?: any[] }>('/api/leads?limit=100')
-      .then((res) => {
-        setLeads(res.leads || res.data || []);
-      })
-      .catch(() => {});
 
     api.get<{ campaigns?: any[]; data?: any[] }>('/api/campaigns?limit=100')
       .then((res) => {
@@ -227,30 +239,70 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     }
   };
 
-  // Handle party selection and auto-fill
-  const handleSelectParty = (selectedPartyId: string) => {
-    if (!selectedPartyId) {
-      setPartyId(null);
+  /** Fill the invoice's customer fields from a saved party. */
+  const applyParty = (party: FinanceParty) => {
+    setPartyId(party._id);
+    setPartyName(party.name || '');
+    // Billing Address follows the party's choice (same as GST address, or its own billing address).
+    // Shipping / Site Address is separate and is not filled from it.
+    applyBillingFromPermanent(
+      party.permanentAddress || '',
+      party.billingSameAsPermanent !== false,
+      party.billingSameAsPermanent === false ? party.billingAddress || '' : ''
+    );
+    if (party.gstNumber) setGstin(party.gstNumber);
+    if (party.primaryContact?.name) setContactPerson(party.primaryContact.name);
+    if (party.primaryContact?.phone) setContactMobile(party.primaryContact.phone);
+    if (party.primaryContact?.email) setContactEmail(party.primaryContact.email);
+    // Place of supply = the client's state; the GSTIN's first two digits are the most reliable source.
+    const fromGstin = placeOfSupplyFromGstin(party.gstNumber);
+    if (fromGstin) setPlaceOfSupply(fromGstin);
+    else if (party.state) setPlaceOfSupply(party.state);
+  };
+
+  /** "Create party" popup submit: save the party, upload its documents, then select it. */
+  const handleCreateParty = async (
+    data: VendorFormData,
+    extras: VendorFormExtras
+  ) => {
+    setCreatingParty(true);
+    try {
+      const { vendorType, ...rest } = toVendorPayload(data);
+      const res = await partiesApi.create({ ...rest, ...extras.address, clientType: vendorType });
+      const party = res.data;
+      let notice = `Party "${party.name}" created and selected.`;
+      if (extras.files.length) {
+        try {
+          await partiesApi.uploadDocuments(party._id, extras.files);
+        } catch {
+          notice += ' Its documents could not be uploaded — please try again later.';
+        }
+      }
+      setPartyListVersion((v) => v + 1);
+      applyParty(party);
+      setPartyNotice(notice);
+      return true;
+    } finally {
+      setCreatingParty(false);
+    }
+  };
+
+  // Handle party / lead selection from the search box and auto-fill
+  const handleSelectParty = (picked: PickedParty) => {
+    setPartyNotice(null);
+    if (picked.kind === 'party') {
+      applyParty(picked.party);
       return;
     }
-
-    const lead = leads.find((l) => (l._id || l.id) === selectedPartyId);
-    if (lead) {
-      setPartyId(lead._id || lead.id);
-      setPartyName(lead.companyName || '');
-      if (lead.companyAddress) {
-        setBillingAddress(lead.companyAddress);
-        setShippingAddress(lead.companyAddress);
-      }
-      if (lead.gstin) setGstin(lead.gstin);
-      if (lead.contactPerson) setContactPerson(lead.contactPerson);
-      if (lead.mobile) setContactMobile(lead.mobile);
-      if (lead.email) setContactEmail(lead.email);
-      // Place of supply = the client's state. The GSTIN's first two digits tell us which one.
-      const fromGstin = placeOfSupplyFromGstin(lead.gstin);
-      if (fromGstin) setPlaceOfSupply(fromGstin);
-      else if (lead.city) setPlaceOfSupply(lead.city);
-    }
+    const lead = picked.lead;
+    setPartyId(lead.id);
+    setPartyName(lead.companyName || '');
+    // A lead's company address is its permanent address.
+    applyBillingFromPermanent(lead.companyAddress || '', true);
+    if (lead.contactPerson) setContactPerson(lead.contactPerson);
+    if (lead.mobile) setContactMobile(lead.mobile);
+    if (lead.email) setContactEmail(lead.email);
+    if (lead.city) setPlaceOfSupply(lead.city);
   };
 
   // Line item handlers
@@ -262,44 +314,58 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     });
   };
 
-  const handleApplyPreset = (index: number, preset: typeof COMMON_OOH_ITEMS[0]) => {
-    setItems((prev) => {
-      const copy = [...prev];
-      copy[index] = {
-        ...copy[index],
-        name: preset.name,
-        hsn: preset.hsn,
-        unit: preset.unit,
-        taxPercent: preset.tax,
-        rateRupees: preset.rate,
-      };
-      return copy;
+
+  const siteRowFrom = (s: SiteInvoiceLine): LineItemState => ({
+    name: s.name,
+    description: s.description,
+    hsn: s.hsn,
+    quantity: s.quantity,
+    unit: s.unit,
+    discountRupees: s.discountRupees,
+    rateRupees: s.rateRupees,
+    taxPercent: s.taxPercent,
+    taxType: s.taxType,
+    site: s.site,
+  });
+
+  /** Set the rows and keep the "Manual %" tax flags in step with their (possibly shifted) positions. */
+  const replaceItems = (next: LineItemState[]) => {
+    const rows = next;
+    const custom: Record<number, boolean> = {};
+    rows.forEach((row, idx) => {
+      if (!row.site && ![0, 5, 12, 18, 28].includes(Number(row.taxPercent))) custom[idx] = true;
     });
-    setCustomTaxRows((prev) => ({
-      ...prev,
-      [index]: ![0, 5, 12, 18, 28].includes(preset.tax),
-    }));
+    setItems(rows);
+    setCustomTaxRows(custom);
+    setActiveItemIndex(rows.length - 1);
   };
 
-  const handleAddItem = () => {
-    setItems((prev) => [
-      ...prev,
-      {
-        name: '',
-        description: '',
-        hsn: '998361',
-        quantity: 1,
-        unit: 'Nos',
-        discountRupees: 0,
-        rateRupees: 0,
-        taxPercent: 18,
-      },
-    ]);
-    setActiveItemIndex(items.length);
+  /** Rows saved from the site popup. */
+  const handleSitesSaved = (siteLines: SiteInvoiceLine[]) => {
+    const isBlank = (i: LineItemState) => !i.site && !i.name.trim() && !Number(i.rateRupees);
+
+    if (siteModalMode === 'edit') {
+      // Swap the old site rows for the edited list, where the first site row was.
+      const firstSite = items.findIndex((i) => i.site);
+      const before = items.slice(0, Math.max(0, firstSite)).filter((i) => !i.site);
+      const after = items.slice(Math.max(0, firstSite)).filter((i) => !i.site);
+      replaceItems([...before, ...siteLines.map(siteRowFrom), ...after]);
+      setSiteNotice(
+        siteLines.length
+          ? `Sites updated — ${siteLines.length} site${siteLines.length === 1 ? '' : 's'} on the bill.`
+          : 'All sites removed from the bill.'
+      );
+      return;
+    }
+
+    // Add: fill blank rows first, then append.
+    replaceItems([...items.filter((i) => !isBlank(i)), ...siteLines.map(siteRowFrom)]);
+    setSiteNotice(`${siteLines.length} site${siteLines.length === 1 ? '' : 's'} added to the bill.`);
   };
+
+  const siteRowsForEdit = items.filter((i) => i.site).map((i) => i.site as SiteLine);
 
   const handleRemoveItem = (index: number) => {
-    if (items.length <= 1) return;
     setItems((prev) => prev.filter((_, i) => i !== index));
     setCustomTaxRows((prev) => {
       const next: Record<number, boolean> = {};
@@ -348,6 +414,15 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       };
     });
 
+    // CGST / SGST / IGST rows for the summary, grouped by rate.
+    const taxRows = taxBreakdown(
+      items.map((item, i) => ({
+        rate: item.taxPercent === '' ? 0 : Number(item.taxPercent) || 0,
+        type: item.taxType ?? 'GST',
+        tax: lineCalculations[i].tax,
+      }))
+    );
+
     const overallDisc = Number(discountRupees) || 0;
     const charges = Number(additionalChargesRupees) || 0;
     const taxableRupees = Math.max(0, subtotalRupees - totalItemDiscountRupees - overallDisc + charges);
@@ -361,6 +436,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       totalItemDiscountRupees,
       taxableRupees,
       taxAmountRupees,
+      taxRows,
       grandTotalRupees,
     };
   }, [items, discountRupees, additionalChargesRupees, tcsRupees, roundOffRupees]);
@@ -369,6 +445,11 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     e.preventDefault();
     if (!partyName.trim()) {
       setError('Please provide a Party / Customer Name.');
+      return;
+    }
+
+    if (items.length === 0) {
+      setError('No site is selected yet — use "Add Item" to add at least one site to the invoice.');
       return;
     }
 
@@ -400,12 +481,13 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
         items: items.map((i) => ({
           name: i.name.trim(),
           description: i.description.trim(),
-          hsn: i.hsn.trim() || '998361',
+          hsn: i.hsn.trim(),
           quantity: Number(i.quantity) || 1,
           unit: i.unit.trim() || 'Nos',
           discount: Math.round((Number(i.discountRupees) || 0) * 100), // convert to paise
           rate: Math.round((Number(i.rateRupees) || 0) * 100), // convert to paise
           taxPercent: i.taxPercent === '' ? 0 : Math.max(0, Math.min(100, Number(i.taxPercent) || 0)),
+          taxType: i.taxType ?? 'GST',
         })),
         discount: Math.round((Number(discountRupees) || 0) * 100),
         additionalCharges: Math.round((Number(additionalChargesRupees) || 0) * 100),
@@ -527,21 +609,42 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Existing Party Select */}
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Select Existing Client / Lead
-              </label>
-              <select
-                value={partyId || ''}
-                onChange={(e) => handleSelectParty(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#6E1D1D] focus:ring-1 focus:ring-[#6E1D1D] outline-none"
-              >
-                <option value="">-- Choose from CRM Leads or Enter Custom Below --</option>
-                {leads.map((l) => (
-                  <option key={l._id || l.id} value={l._id || l.id}>
-                    {l.companyName} {l.city ? `(${l.city})` : ''} {l.contactPerson ? `- ${l.contactPerson}` : ''}
-                  </option>
-                ))}
-              </select>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Select Existing Client / Lead
+                </label>
+                {canCreateParty && (
+                  <button
+                    type="button"
+                    onClick={() => setPartyModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#6E1D1D]/30 px-2 py-0.5 text-[11px] font-semibold text-[#6E1D1D] hover:bg-[#6E1D1D]/5"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Create party
+                  </button>
+                )}
+              </div>
+              <PartyPicker
+                selectedLabel={partyId ? partyName || 'Selected client' : null}
+                refreshKey={partyListVersion}
+                onPick={handleSelectParty}
+                onClear={() => {
+                  setPartyId(null);
+                  setPartyNotice(null);
+                  // No client = no permanent address; keep what's typed but make it editable.
+                  setPermanentAddress('');
+                  setBillingSameAsPermanent(false);
+                }}
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                Pick a saved party or CRM lead, or leave empty and type the details below.
+              </p>
+              {partyNotice && (
+                <p className="mt-1 flex items-center gap-1 text-[11px] text-emerald-700">
+                  <CheckCircle className="h-3 w-3" />
+                  {partyNotice}
+                </p>
+              )}
             </div>
 
             <div>
@@ -570,14 +673,46 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Billing Address</label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700">Billing Address</label>
+                <label
+                  className={`inline-flex items-center gap-1.5 text-[11px] ${
+                    permanentAddress.trim() ? 'cursor-pointer text-slate-600' : 'cursor-not-allowed text-slate-400'
+                  }`}
+                  title={permanentAddress.trim() ? undefined : 'Select a party that has a permanent address first'}
+                >
+                  <input
+                    type="checkbox"
+                    checked={billingSameAsPermanent}
+                    disabled={!permanentAddress.trim()}
+                    onChange={(e) => {
+                      const same = e.target.checked;
+                      setBillingSameAsPermanent(same);
+                      // Unticked: start a new address (keep it only if it was already different).
+                      setBillingAddress(same ? permanentAddress : billingAddress === permanentAddress ? '' : billingAddress);
+                    }}
+                    className="h-3.5 w-3.5 accent-[#6E1D1D]"
+                  />
+                  Same as permanent address
+                </label>
+              </div>
               <textarea
                 rows={2}
                 value={billingAddress}
+                readOnly={billingSameAsPermanent}
                 onChange={(e) => setBillingAddress(e.target.value)}
-                placeholder="Full billing address..."
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#6E1D1D] focus:ring-1 focus:ring-[#6E1D1D] outline-none"
+                placeholder={billingSameAsPermanent ? '' : 'Enter the billing address...'}
+                className={`w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#6E1D1D] focus:ring-1 focus:ring-[#6E1D1D] outline-none ${
+                  billingSameAsPermanent ? 'bg-slate-50 text-slate-600' : ''
+                }`}
               />
+              <p className="mt-0.5 text-[10px] text-slate-400">
+                {billingSameAsPermanent
+                  ? "Using the client's permanent (GST) address — untick to enter a different one."
+                  : permanentAddress.trim()
+                    ? 'Enter a new billing address, or tick "Same as permanent address".'
+                    : 'Type the billing address.'}
+              </p>
             </div>
 
             <div>
@@ -586,7 +721,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                 rows={2}
                 value={shippingAddress}
                 onChange={(e) => setShippingAddress(e.target.value)}
-                placeholder="Shipping/display location address..."
+                placeholder="Where the media is displayed / delivered (separate from billing)..."
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#6E1D1D] focus:ring-1 focus:ring-[#6E1D1D] outline-none"
               />
             </div>
@@ -725,32 +860,41 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
               <Calculator className="h-4 w-4 text-[#6E1D1D]" />
               Items & Bill of Services
             </h2>
-            <p className="text-[11px] text-slate-500">Add media display sites, printing, mounting or service charges</p>
+            <p className="text-[11px] text-slate-500">
+              Use <strong className="font-semibold text-slate-600">Add Item</strong> to add media sites (duration, rate,
+              discount, GST — like a quotation); use <strong className="font-semibold text-slate-600">Edit</strong> on a
+              row to change, delete or add more
+            </p>
           </div>
 
-          {/* Quick presets dropdown */}
-          <div className="flex items-center gap-2">
+          {/* Quick add: media site popup + OOH presets */}
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-400 font-medium hidden sm:inline">Quick Add:</span>
-            <select
-              onChange={(e) => {
-                const preset = COMMON_OOH_ITEMS.find((p) => p.name === e.target.value);
-                if (preset) {
-                  const targetIdx = activeItemIndex !== null ? activeItemIndex : items.length - 1;
-                  handleApplyPreset(targetIdx, preset);
-                }
-                e.target.value = '';
-              }}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 focus:border-[#6E1D1D] outline-none"
+            <button
+              type="button"
+              onClick={() => setSiteModalMode('add')}
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-bold text-[#6E1D1D] transition hover:bg-rose-100"
             >
-              <option value="">-- Quick OOH Preset --</option>
-              {COMMON_OOH_ITEMS.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.name} (₹{p.rate}/{p.unit})
-                </option>
-              ))}
-            </select>
+              <Plus className="h-3.5 w-3.5" />
+              Add Item
+            </button>
           </div>
         </div>
+
+        {siteNotice && (
+          <p className="flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
+            <CheckCircle className="h-3.5 w-3.5" />
+            {siteNotice}
+            <button
+              type="button"
+              onClick={() => setSiteNotice(null)}
+              className="ml-auto text-emerald-700/70 hover:text-emerald-900"
+              aria-label="Dismiss"
+            >
+              ✕
+            </button>
+          </p>
+        )}
 
         {/* Line Items Table */}
         <div className="overflow-x-auto">
@@ -759,9 +903,10 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
               <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold">
                 <th className="py-2.5 px-3 w-10 text-center">#</th>
                 <th className="py-2.5 px-3 min-w-[200px]">Item & Description</th>
-                <th className="py-2.5 px-3 w-24">HSN/SAC</th>
+                <th className="py-2.5 px-3 w-24">
+                  HSN/SAC <span className="font-normal text-slate-400">(optional)</span>
+                </th>
                 <th className="py-2.5 px-3 w-20">Qty</th>
-                <th className="py-2.5 px-3 w-24">Unit</th>
                 <th className="py-2.5 px-3 w-28 text-right">Discount (₹)</th>
                 <th className="py-2.5 px-3 w-28 text-right">Rate (₹)</th>
                 <th className="py-2.5 px-3 min-w-[140px] text-right">Tax (%)</th>
@@ -771,8 +916,72 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {items.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="px-3 py-10 text-center">
+                    <p className="text-sm font-semibold text-slate-500">No site is selected yet</p>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Click{' '}
+                      <button
+                        type="button"
+                        onClick={() => setSiteModalMode('add')}
+                        className="font-semibold text-[#6E1D1D] underline-offset-2 hover:underline"
+                      >
+                        Add Item
+                      </button>{' '}
+                      to add a media site to this invoice.
+                    </p>
+                  </td>
+                </tr>
+              )}
               {items.map((item, idx) => {
                 const calc = calculations.lineCalculations[idx] || { base: 0, discount: 0, taxable: 0, tax: 0, total: 0 };
+                const money = (n: number) =>
+                  `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+                // Site rows are read-only here — they change only through the site popup (Edit).
+                if (item.site) {
+                  return (
+                    <tr key={idx} className="bg-rose-50/20">
+                      <td className="py-3 px-3 text-center text-slate-400 font-semibold">{idx + 1}</td>
+                      <td className="py-3 px-3">
+                        <span className="mb-1 inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-[#6E1D1D]">
+                          Media Site
+                        </span>
+                        <p className="font-semibold text-slate-900">{item.name}</p>
+                        {item.description && <p className="text-[11px] text-slate-500">{item.description}</p>}
+                      </td>
+                      <td className="py-3 px-3 text-center text-slate-600">{item.hsn || '-'}</td>
+                      <td className="py-3 px-3 text-center font-medium text-slate-900">{item.quantity}</td>
+                      <td className="py-3 px-3 text-right text-slate-700">
+                        {Number(item.discountRupees) > 0 ? money(Number(item.discountRupees)) : '-'}
+                      </td>
+                      <td className="py-3 px-3 text-right font-medium text-slate-900">{money(Number(item.rateRupees) || 0)}</td>
+                      <td className="py-3 px-3 text-right">
+                        <p className="font-semibold text-slate-700">
+                          {taxLabel(Number(item.taxPercent) || 0, item.taxType ?? 'GST')}
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          {taxSplitText(Number(item.taxPercent) || 0, item.taxType ?? 'GST')}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 text-right text-slate-600 font-medium">{money(calc.tax)}</td>
+                      <td className="py-3 px-3 text-right font-bold text-slate-900">{money(calc.total)}</td>
+                      <td className="py-3 px-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setSiteModalMode('edit')}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#6E1D1D]/30 px-2 py-1 text-[11px] font-semibold text-[#6E1D1D] transition hover:bg-[#6E1D1D]/5"
+                          title="Edit, delete or add sites"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                }
+
                 return (
                   <tr
                     key={idx}
@@ -802,8 +1011,8 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                         type="text"
                         value={item.hsn}
                         onChange={(e) => handleItemChange(idx, 'hsn', e.target.value)}
-                        placeholder="998361"
-                        className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs text-slate-800 text-center focus:border-[#6E1D1D] outline-none"
+                        placeholder="Optional"
+                        className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs text-slate-800 text-center placeholder:text-slate-300 focus:border-[#6E1D1D] outline-none"
                       />
                     </td>
                     <td className="py-3 px-3">
@@ -816,20 +1025,6 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                         onChange={(e) => handleItemChange(idx, 'quantity', parseFloat(e.target.value) || 0)}
                         className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs text-slate-900 text-center font-medium focus:border-[#6E1D1D] outline-none"
                       />
-                    </td>
-                    <td className="py-3 px-3">
-                      <select
-                        value={item.unit}
-                        onChange={(e) => handleItemChange(idx, 'unit', e.target.value)}
-                        className="w-full rounded border border-slate-200 bg-white px-1.5 py-1.5 text-xs text-slate-800 focus:border-[#6E1D1D] outline-none"
-                      >
-                        <option value="Nos">Nos</option>
-                        <option value="Month">Month</option>
-                        <option value="Days">Days</option>
-                        <option value="Sq Ft">Sq Ft</option>
-                        <option value="Units">Units</option>
-                        <option value="Pkg">Pkg</option>
-                      </select>
                     </td>
                     <td className="py-3 px-3 text-right">
                       <input
@@ -936,8 +1131,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                       <button
                         type="button"
                         onClick={() => handleRemoveItem(idx)}
-                        disabled={items.length <= 1}
-                        className="text-slate-300 hover:text-red-600 transition-colors disabled:opacity-20"
+                        className="text-slate-300 hover:text-red-600 transition-colors"
                         title="Remove Item"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -950,19 +1144,10 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
           </table>
         </div>
 
-        {/* Add Row Button & Price History Helper */}
-        <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={handleAddItem}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#6E1D1D] hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Another Item
-          </button>
-
+        {/* Item count (items are added with "Add Item" at the top) */}
+        <div className="pt-2 flex items-center justify-end border-t border-slate-100">
           <span className="text-[11px] text-slate-400">
-            {items.length} item{items.length > 1 ? 's' : ''} in this invoice
+            {items.length} item{items.length === 1 ? '' : 's'} in this invoice
           </span>
         </div>
 
@@ -1141,8 +1326,18 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
               </span>
             </div>
 
+            {/* GST split half CGST + half SGST; IGST shown whole — grouped by rate */}
+            {calculations.taxRows.map((row) => (
+              <div key={row.label} className="flex justify-between text-slate-500">
+                <span className="pl-2">{row.label}:</span>
+                <span className="font-medium text-slate-700">
+                  ₹{row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
+            ))}
+
             <div className="flex justify-between text-slate-600">
-              <span>Total GST / Tax (+):</span>
+              <span>Total Tax (+):</span>
               <span className="font-semibold text-slate-900">
                 ₹{calculations.taxAmountRupees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
@@ -1190,6 +1385,25 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       </div>
 
       </form>
+
+      {/* Add Site popup — same site card as the Sales "Create Quotation" page */}
+      <AddSiteModal
+        open={siteModalMode !== null}
+        initialLines={siteModalMode === 'edit' ? siteRowsForEdit : undefined}
+        onClose={() => setSiteModalMode(null)}
+        onAdd={handleSitesSaved}
+      />
+
+      {/* Create Party popup — same fields as Add Vendor, worded for a client */}
+      {partyModalOpen && (
+        <VendorForm
+          vendor={null}
+          variant="client"
+          saving={creatingParty}
+          onClose={() => setPartyModalOpen(false)}
+          onSubmit={handleCreateParty}
+        />
+      )}
 
       {/* Bank Account Creation Modal */}
       {bankModalOpen && (

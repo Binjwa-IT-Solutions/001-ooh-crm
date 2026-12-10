@@ -244,6 +244,8 @@ export interface InvoiceItem {
   discount?: number; // in integer paise
   rate: number; // in integer paise
   taxPercent: number;
+  /** GST = CGST + SGST (half each); IGST = one inter-state tax. Older invoices: GST. */
+  taxType?: 'GST' | 'IGST';
   taxAmount: number; // in integer paise
   amount: number; // in integer paise
 }
@@ -297,6 +299,8 @@ export interface Invoice {
   balanceAmount: number; // in paise
   status: InvoiceStatus;
   bankDetails?: BankDetails;
+  /** Public share link only: the admin-set company bank + UPI QR (null when not set). */
+  documentBank?: import('@/shared/company-profile').DocumentBank | null;
   termsAndConditions?: string;
   notes?: string;
   editHistory: InvoiceEditLog[];
@@ -355,6 +359,7 @@ export interface CreateInvoicePayload {
     discount?: number; // in paise
     rate: number; // in paise
     taxPercent: number;
+    taxType?: 'GST' | 'IGST';
   }>;
   discount?: number; // in paise
   additionalCharges?: number; // in paise

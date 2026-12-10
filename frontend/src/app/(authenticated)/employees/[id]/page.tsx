@@ -61,6 +61,7 @@ function EmployeeDetail({ id }: { id: string }) {
   // Ending probation is HR / admin only (the server checks too)
   const canEndProbation = user?.role === 'hr' || user?.role === 'admin' || user?.role === 'manager';
   const [isEndingProbation, setIsEndingProbation] = useState(false);
+  const [isEndingInternship, setIsEndingInternship] = useState(false);
 
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [reports, setReports] = useState<Employee[]>([]);
@@ -224,6 +225,24 @@ function EmployeeDetail({ id }: { id: string }) {
     }
   }
 
+  async function handleEndInternship() {
+    if (!employee) return;
+    const confirmed = window.confirm(
+      `End ${employee.fullName}'s internship now? They become a Full-time employee (you can change the type in Edit) and are notified. Leave starts being credited from today.`,
+    );
+    if (!confirmed) return;
+
+    setActionError(null);
+    setIsEndingInternship(true);
+    try {
+      setEmployee(await employeesApi.endInternship(employee.id));
+    } catch (err) {
+      setActionError(toErrorMessage(err));
+    } finally {
+      setIsEndingInternship(false);
+    }
+  }
+
   if (isLoading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
@@ -280,6 +299,11 @@ function EmployeeDetail({ id }: { id: string }) {
               {employee.onProbation && (
                 <span className="inline-flex items-center rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-800 border border-violet-300">
                   On probation
+                </span>
+              )}
+              {employee.onInternship && (
+                <span className="inline-flex items-center rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-800 border border-violet-300">
+                  Intern
                 </span>
               )}
             </div>
@@ -377,6 +401,46 @@ function EmployeeDetail({ id }: { id: string }) {
         );
       })()}
 
+      {employee.onInternship && (() => {
+        const end = employee.internshipEndDate ? new Date(employee.internshipEndDate) : null;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const daysLeft = end ? Math.round((new Date(end).setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000) : null;
+        const overdue = daysLeft != null && daysLeft < 0;
+        return (
+          <div
+            className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+              overdue ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-violet-200 bg-violet-50 text-violet-900'
+            }`}
+          >
+            <p>
+              <span className="font-semibold">Intern</span>
+              {employee.internshipMonths ? ` for ${employee.internshipMonths} months` : ''}
+              {end ? ` · ends ${formatDate(employee.internshipEndDate)}` : ''}
+              {daysLeft != null &&
+                (overdue
+                  ? ` · ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} overdue — end or extend it`
+                  : daysLeft === 0
+                    ? ' · ends today'
+                    : ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left`)}
+              <span className="block text-[11px] opacity-80 mt-0.5">
+                Salary slips need HR to enter the amount (no PF / ESI / deductions). Leave is outside the allocated pool.
+              </span>
+            </p>
+            {canEndProbation && (
+              <Button
+                variant="secondary"
+                isLoading={isEndingInternship}
+                onClick={handleEndInternship}
+                className="h-8 text-xs shrink-0"
+              >
+                End internship
+              </Button>
+            )}
+          </div>
+        );
+      })()}
+
       {canManage && employee.status === 'Inactive' && (
         <Alert tone="warning" title="This employee is deactivated">
           Their login is off. To bring them back, click Activate — their login is switched back on.
@@ -468,6 +532,13 @@ function EmployeeDetail({ id }: { id: string }) {
                     ? `Completed · ended ${formatDate(employee.probationEndedAt)}`
                     : 'Not on probation'}
               </Row>
+              {(employee.onInternship || employee.internshipEndedAt) && (
+                <Row label="Internship">
+                  {employee.onInternship
+                    ? `${employee.internshipMonths ?? '—'} months · ends ${formatDate(employee.internshipEndDate)}`
+                    : `Completed · ended ${formatDate(employee.internshipEndedAt)}`}
+                </Row>
+              )}
               <Row label="Date of exit">{formatDate(employee.dateOfExit)}</Row>
               <Row label="Reports to">
                 {employee.reportingManager ? (

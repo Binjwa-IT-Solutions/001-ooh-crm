@@ -125,6 +125,12 @@ router.post(
 );
 
 router.post(
+  '/:id/end-internship',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.endInternship),
+);
+
+router.post(
   '/:id/login',
   requirePermission('employees.manage'),
   requirePermission('users.create'),
@@ -165,6 +171,12 @@ router.get(
   '/:id/work-summary',
   requirePermission('employees.manage'),
   asyncHandler(EmployeesController.workSummary),
+);
+
+router.get(
+  '/:id/transfer-targets',
+  requirePermission('employees.manage'),
+  asyncHandler(EmployeesController.transferTargets),
 );
 
 router.post(

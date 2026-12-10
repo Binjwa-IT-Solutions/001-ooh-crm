@@ -29,6 +29,28 @@ export const requirePermission =
     next();
   };
 
+/** Like requirePermission, but any one of the listed permissions is enough. */
+export const requireAnyPermission =
+  (...permissions: Permission[]) =>
+  (req: Request, _res: Response, next: NextFunction) => {
+    const user = req.ctx?.user;
+    if (!user) {
+      next(
+        new UnauthorizedError('User context missing. Use requireAuth before requireAnyPermission.'),
+      );
+      return;
+    }
+
+    if (!permissions.some((p) => roleHasPermission(user.role, p))) {
+      next(
+        new ForbiddenError(`Your role (${user.role}) cannot perform "${permissions.join('" or "')}"`),
+      );
+      return;
+    }
+
+    next();
+  };
+
 /**
  * Route guard by role. Use only where a check genuinely is about identity
  * rather than capability — prefer `requirePermission`.

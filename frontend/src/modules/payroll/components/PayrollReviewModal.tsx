@@ -5,6 +5,7 @@ import { Button, Alert } from '@/shared/ui';
 import type { Payroll } from '../types';
 import { payrollApi } from '../api';
 import { X, ClipboardCheck, RefreshCw } from 'lucide-react';
+import { InternSlipReviewModal } from './InternSlipReviewModal';
 
 interface PayrollReviewModalProps {
   payroll: Payroll;
@@ -24,7 +25,13 @@ const inputCls =
  * decides how many half days and late arrivals to deduct and how much, the
  * live preview recomputes PF / ESI on what's left, then Save (or Save & Download).
  */
-export function PayrollReviewModal({ payroll: initial, onClose, onSaved }: PayrollReviewModalProps) {
+export function PayrollReviewModal(props: PayrollReviewModalProps) {
+  // Interns: no deductions — HR just enters the amount to pay.
+  if (props.payroll.isIntern) return <InternSlipReviewModal {...props} />;
+  return <RegularSlipReviewModal {...props} />;
+}
+
+function RegularSlipReviewModal({ payroll: initial, onClose, onSaved }: PayrollReviewModalProps) {
   const [payroll, setPayroll] = useState(initial);
   const att = payroll.attendance;
   const b = payroll.breakdown;

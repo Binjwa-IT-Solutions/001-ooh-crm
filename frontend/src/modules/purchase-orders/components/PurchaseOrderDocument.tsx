@@ -1,9 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  ArrowRight,
   Download,
   Check,
 } from "lucide-react";
@@ -30,7 +29,7 @@ function ShareIcon({ className = "h-4 w-4" }: { className?: string }) {
   );
 }
 
-import type { PurchaseOrder } from "../types";
+import { isPurchaseInvoice, purchaseDocNumber, type PurchaseOrder } from "../types";
 import { useCompanySignature } from "@/shared/document-signature";
 import { useCompanyAddressLines } from '@/shared/company-profile';
 import {
@@ -42,7 +41,8 @@ import {
 interface Props {
   order: PurchaseOrder;
   onBack: () => void;
-  onNext: () => void;
+  /** Start printing as soon as the document opens (the "Print" button on the PO view). */
+  autoPrint?: boolean;
 }
 
 function numberToWordsINR(num: number): string {
@@ -117,7 +117,7 @@ function numberToWordsINR(num: number): string {
 export default function PurchaseOrderDocument({
   order,
   onBack,
-  onNext,
+  autoPrint,
 }: Props) {
   const [copied, setCopied] = useState(false);
   // Company signature from Settings → Document signature (Admin only)
@@ -188,16 +188,27 @@ export default function PurchaseOrderDocument({
           "Any damage will be vendor responsibility.",
         ];
 
+  const isPI = isPurchaseInvoice(order);
+  const docNumber = purchaseDocNumber(order) || order.pricingId || "";
+
   const handlePrint = () => {
     const originalTitle = document.title;
-    if (order.poNumber) {
-      document.title = order.poNumber;
+    if (docNumber) {
+      document.title = docNumber;
     }
     window.print();
     setTimeout(() => {
       document.title = originalTitle;
     }, 1000);
   };
+
+  useEffect(() => {
+    if (!autoPrint) return;
+    // Let the logo / signature images load first.
+    const t = setTimeout(handlePrint, 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPrint]);
 
   const handleShare = () => {
     if (typeof window !== "undefined") {
@@ -218,15 +229,15 @@ export default function PurchaseOrderDocument({
             className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-700 shadow-xs hover:bg-gray-50 transition"
           >
             <ArrowLeft className="h-4 w-4" />
-            Back to PO Details
+            {isPI ? "Back to Invoice Details" : "Back to PO Details"}
           </button>
 
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-gray-900">
-              Purchase Order Document (PDF)
+              {isPI ? "Purchase Invoice Document (PDF)" : "Purchase Order Document (PDF)"}
             </h1>
             <p className="text-xs text-gray-500">
-              Generated PO ready to download, print and share
+              {isPI ? "Purchase invoice" : "Generated PO"} ready to download, print and share
             </p>
           </div>
         </div>
@@ -268,14 +279,6 @@ export default function PurchaseOrderDocument({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={onNext}
-            className="flex items-center gap-1.5 rounded-xl bg-[#A8333B] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#8B2424] transition"
-          >
-            Proceed to Payment & Invoice Tracking
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
 
@@ -312,18 +315,43 @@ export default function PurchaseOrderDocument({
 
             {/* PO Meta */}
             <div className="text-xs text-gray-800 sm:text-right space-y-1">
-              <div className="flex sm:justify-end gap-2">
-                <span className="font-bold text-gray-500">PO No. :</span>
-                <span className="font-bold font-mono text-gray-900">
-                  {order.poNumber || order.pricingId}
-                </span>
-              </div>
-              <div className="flex sm:justify-end gap-2">
-                <span className="font-bold text-gray-500">PO Date :</span>
-                <span>
-                  {order.poDate ? formatDate(order.poDate) : formatDate(order.createdAt)}
-                </span>
-              </div>
+              <p className="text-sm font-extrabold uppercase tracking-wider text-gray-900">
+                {isPI ? "Purchase Invoice" : "Purchase Order"}
+              </p>
+              {isPI && (
+                <>
+                  <div className="flex sm:justify-end gap-2">
+                    <span className="font-bold text-gray-500">Invoice No. :</span>
+                    <span className="font-bold font-mono text-gray-900">{docNumber}</span>
+                  </div>
+                  <div className="flex sm:justify-end gap-2">
+                    <span className="font-bold text-gray-500">Invoice Date :</span>
+                    <span>{formatDate(order.purchaseInvoiceDate || order.convertedAt)}</span>
+                  </div>
+                  {order.vendorInvoiceNumber && (
+                    <div className="flex sm:justify-end gap-2">
+                      <span className="font-bold text-gray-500">Vendor Invoice No. :</span>
+                      <span className="font-mono">{order.vendorInvoiceNumber}</span>
+                    </div>
+                  )}
+                </>
+              )}
+              {(!isPI || order.convertedAt) && (
+                <>
+                  <div className="flex sm:justify-end gap-2">
+                    <span className="font-bold text-gray-500">PO No. :</span>
+                    <span className={isPI ? "font-mono" : "font-bold font-mono text-gray-900"}>
+                      {order.poNumber || order.pricingId}
+                    </span>
+                  </div>
+                  <div className="flex sm:justify-end gap-2">
+                    <span className="font-bold text-gray-500">PO Date :</span>
+                    <span>
+                      {order.poDate ? formatDate(order.poDate) : formatDate(order.createdAt)}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex sm:justify-end gap-2">
                 <span className="font-bold text-gray-500">Campaign :</span>
                 <span className="font-semibold">{campaignName}</span>
@@ -346,8 +374,13 @@ export default function PurchaseOrderDocument({
               </p>
               <p className="pt-1 text-gray-700">
                 <span className="font-semibold">GSTIN :</span>{" "}
-                {order.companyGstin || "230RHPS3516P1ZZ"}
+                {order.companyGstin || "—"}
               </p>
+              {order.companyPan && (
+                <p className="text-gray-700">
+                  <span className="font-semibold">PAN :</span> {order.companyPan}
+                </p>
+              )}
             </div>
 
             {/* Ship From */}
@@ -572,14 +605,6 @@ export default function PurchaseOrderDocument({
           ← Back to PO Details
         </button>
 
-        <button
-          type="button"
-          onClick={onNext}
-          className="flex items-center gap-1.5 rounded-xl bg-[#A8333B] px-6 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#8B2424] transition"
-        >
-          Proceed to Payment & Invoice Tracking
-          <ArrowRight className="h-4 w-4" />
-        </button>
       </div>
     </div>
   );

@@ -32,22 +32,27 @@ import {
 } from 'lucide-react';
 import { invoicesApi } from '@/modules/finance/api';
 import type { Invoice, InvoiceEditLog } from '@/modules/finance/types';
-import { formatCurrency, formatDate } from '@/modules/finance/utils/formatters';
+import { formatCurrency, formatDate, formatPaiseAmount } from '@/modules/finance/utils/formatters';
 import { InvoiceEditHistoryModal } from '@/modules/finance/components/InvoiceEditHistoryModal';
 import QuotationForm from '@/modules/quotations/components/QuotationForm';
 import PurchaseOrderForm from '@/modules/purchase-orders/components/PurchaseOrderForm';
 import { quotationsApi } from '@/modules/quotations/api';
 import {
+  convertToPurchaseInvoice,
   createPurchaseOrder,
   getPurchaseOrders,
   issuePurchaseOrder,
   updatePurchaseOrder,
 } from '@/modules/purchase-orders/api';
 import { getVendorName, getCampaignName } from '@/modules/purchase-orders/format';
-import type { PurchaseOrder, PurchaseOrderFormData } from '@/modules/purchase-orders/types';
+import {
+  isPurchaseInvoice,
+  type PurchaseOrder,
+  type PurchaseOrderFormData,
+} from '@/modules/purchase-orders/types';
 import type { Quotation } from '@/modules/quotations/types';
 
-type InvoiceTab = 'sales' | 'proforma' | 'quotations' | 'purchase_orders';
+type InvoiceTab = 'sales' | 'proforma' | 'quotations' | 'purchase_orders' | 'purchase_invoices';
 
 function InvoicesManagementContent() {
   const router = useRouter();
@@ -70,6 +75,8 @@ function InvoicesManagementContent() {
       ? 'quotations'
       : tabParam === 'purchase_orders' || tabParam === 'purchase-orders'
       ? 'purchase_orders'
+      : tabParam === 'purchase_invoices' || tabParam === 'purchase-invoices'
+      ? 'purchase_invoices'
       : 'sales';
 
   const [activeTab, setActiveTab] = useState<InvoiceTab>(initialTab);
@@ -99,6 +106,7 @@ function InvoicesManagementContent() {
   const [proformaCount, setProformaCount] = useState(0);
   const [quotationsCount, setQuotationsCount] = useState(0);
   const [poCount, setPoCount] = useState(0);
+  const [piCount, setPiCount] = useState(0);
 
   // Filter & Pagination state
   const [search, setSearch] = useState('');
@@ -110,7 +118,9 @@ function InvoicesManagementContent() {
   const [createDropdownOpen, setCreateDropdownOpen] = useState(false);
 
   // Reused Creation Form State
-  const [activeCreationForm, setActiveCreationForm] = useState<'quotation' | 'purchase_order' | null>(null);
+  const [activeCreationForm, setActiveCreationForm] = useState<
+    'quotation' | 'purchase_order' | 'purchase_invoice' | null
+  >(null);
   const [savingPO, setSavingPO] = useState(false);
   const [creationNotification, setCreationNotification] = useState<{
     type: 'quotation' | 'purchase_order';
@@ -134,6 +144,9 @@ function InvoicesManagementContent() {
     } else if (action === 'create-po' && canCreatePO) {
       setEditingPO(null);
       setActiveCreationForm('purchase_order');
+    } else if (action === 'create-pi' && canCreatePO) {
+      setEditingPO(null);
+      setActiveCreationForm('purchase_invoice');
     }
   }, [searchParams, canCreateQuotation, canCreatePO]);
 
@@ -155,7 +168,12 @@ function InvoicesManagementContent() {
       .catch(() => {});
 
     getPurchaseOrders()
-      .then((res) => setPoCount(res.data ? res.data.length : 0))
+      .then((res) => {
+        const list = res.data || [];
+        const pis = list.filter((po) => isPurchaseInvoice(po)).length;
+        setPiCount(pis);
+        setPoCount(list.length - pis);
+      })
       .catch(() => {});
   }, []);
 
@@ -185,15 +203,16 @@ function InvoicesManagementContent() {
   };
 
   const handlePOSuccess = (savedOrder?: any) => {
+    const savedPI = isPurchaseInvoice(savedOrder);
     handleCloseCreationForm();
-    handleTabChange('purchase_orders');
+    handleTabChange(savedPI ? 'purchase_invoices' : 'purchase_orders');
     fetchPurchaseOrders();
-    const poNum = savedOrder?.poNumber || '';
+    const poNum = (savedPI ? savedOrder?.purchaseInvoiceNumber : savedOrder?.poNumber) || '';
     const poId = savedOrder?._id || '';
     setCreationNotification({
       type: 'purchase_order',
-      title: 'Purchase Order Created',
-      message: `Purchase Order ${poNum} saved successfully from Invoices.`,
+      title: savedPI ? 'Purchase Invoice Saved' : 'Purchase Order Created',
+      message: `${savedPI ? 'Purchase Invoice' : 'Purchase Order'} ${poNum} saved successfully from Invoices.`,
       viewHref: poId ? `/purchase-orders?id=${poId}&step=3` : '/purchase-orders',
       docNumber: poNum,
     });
@@ -297,7 +316,9 @@ function InvoicesManagementContent() {
       const res = await getPurchaseOrders();
       const list = res.data || [];
       setPurchaseOrders(list);
-      setPoCount(list.length);
+      const pis = list.filter((po) => isPurchaseInvoice(po)).length;
+      setPiCount(pis);
+      setPoCount(list.length - pis);
     } catch (err) {
       console.error('Failed to load purchase orders:', err);
     } finally {
@@ -310,7 +331,7 @@ function InvoicesManagementContent() {
       fetchInvoices();
     } else if (activeTab === 'quotations') {
       fetchQuotations();
-    } else if (activeTab === 'purchase_orders') {
+    } else if (activeTab === 'purchase_orders' || activeTab === 'purchase_invoices') {
       fetchPurchaseOrders();
     }
   }, [activeTab, fetchInvoices, fetchQuotations, fetchPurchaseOrders]);
@@ -381,11 +402,18 @@ function InvoicesManagementContent() {
     };
   }, [quotations]);
 
-  // Purchase Orders Filter & Pagination
+  // Purchase Orders / Purchase Invoices: one list, split by documentType
+  // (a PO converted to a Purchase Invoice leaves the PO tab, like Proforma → Sales Invoice).
+  const isPITab = activeTab === 'purchase_invoices';
+  const purchaseList = useMemo(
+    () => purchaseOrders.filter((po) => isPurchaseInvoice(po) === isPITab),
+    [purchaseOrders, isPITab],
+  );
+
   const filteredPOs = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return purchaseOrders.filter((po) => {
-      const poNum = (po.poNumber || '').toLowerCase();
+    return purchaseList.filter((po) => {
+      const poNum = `${po.poNumber || ''} ${po.purchaseInvoiceNumber || ''} ${po.vendorInvoiceNumber || ''}`.toLowerCase();
       const vendorName = getVendorName(po.vendorId, po.vendorName).toLowerCase();
       const campaignName = getCampaignName(po.campaignId, po.campaignName).toLowerCase();
       const city = (po.city || '').toLowerCase();
@@ -401,7 +429,7 @@ function InvoicesManagementContent() {
       if (statusFilter !== 'all' && po.status !== statusFilter) return false;
       return true;
     });
-  }, [purchaseOrders, search, statusFilter]);
+  }, [purchaseList, search, statusFilter]);
 
   const totalPOPages = Math.max(1, Math.ceil(filteredPOs.length / 20));
   const paginatedPOs = useMemo(() => {
@@ -410,17 +438,17 @@ function InvoicesManagementContent() {
   }, [filteredPOs, page]);
 
   const poMetrics = useMemo(() => {
-    const totalCount = purchaseOrders.length;
-    const totalSpend = purchaseOrders.reduce(
+    const totalCount = purchaseList.length;
+    const totalSpend = purchaseList.reduce(
       (sum, po) => sum + (po.totalAmount || po.negotiatedRate || 0),
       0,
     );
-    const totalPaid = purchaseOrders.reduce(
+    const totalPaid = purchaseList.reduce(
       (sum, po) => sum + (po.paidAmount || 0),
       0,
     );
     const totalBalance = Math.max(0, totalSpend - totalPaid);
-    const activeCount = purchaseOrders.filter(
+    const activeCount = purchaseList.filter(
       (po) => po.status === 'Issued' || po.status === 'Accepted',
     ).length;
     const settlementRate =
@@ -434,7 +462,32 @@ function InvoicesManagementContent() {
       activeCount,
       settlementRate,
     };
-  }, [purchaseOrders]);
+  }, [purchaseList]);
+
+  /** 1-click, like Convert to Tax Invoice on a proforma: today's date, no vendor bill no. */
+  const handleConvertToPurchaseInvoice = async (po: PurchaseOrder) => {
+    if (
+      !confirm(
+        `Convert ${po.poNumber} to a Purchase Invoice? It moves to Purchase Invoices with its payments. This can't be undone.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await convertToPurchaseInvoice(po._id);
+      handleTabChange('purchase_invoices');
+      await fetchPurchaseOrders();
+      setCreationNotification({
+        type: 'purchase_order',
+        title: 'Converted to Purchase Invoice',
+        message: `${po.poNumber} is now Purchase Invoice ${res.data?.purchaseInvoiceNumber || ''}.`,
+        viewHref: `/purchase-orders?id=${po._id}&step=3`,
+        docNumber: res.data?.purchaseInvoiceNumber,
+      });
+    } catch (err: any) {
+      alert(err?.message || 'Failed to convert purchase order');
+    }
+  };
 
   const handleDuplicate = async (id: string) => {
     try {
@@ -536,7 +589,8 @@ function InvoicesManagementContent() {
     );
   }
 
-  if (activeCreationForm === 'purchase_order') {
+  if (activeCreationForm === 'purchase_order' || activeCreationForm === 'purchase_invoice') {
+    const formIsPI = editingPO ? isPurchaseInvoice(editingPO) : activeCreationForm === 'purchase_invoice';
     return (
       <div className="space-y-6 max-w-7xl mx-auto pb-16">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -553,14 +607,16 @@ function InvoicesManagementContent() {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-bold text-slate-900">
-                  {editingPO ? 'Edit Purchase Order' : 'Create Purchase Order'}
+                  {editingPO ? 'Edit' : 'Create'} {formIsPI ? 'Purchase Invoice' : 'Purchase Order'}
                 </h2>
                 <span className="rounded-full bg-[#F8E6E6] px-2.5 py-0.5 text-[10px] font-bold text-[#6E1D1D] border border-[#F0C7C7]">
-                  Operations Module
+                  {formIsPI ? 'Finance Module' : 'Operations Module'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Procurement purchase order with vendor details, line items, and payment terms
+                {formIsPI
+                  ? "Vendor's bill with vendor details, line items and tax: saved straight as a Purchase Invoice"
+                  : 'Procurement purchase order with vendor details, line items, and payment terms'}
               </p>
             </div>
           </div>
@@ -575,6 +631,7 @@ function InvoicesManagementContent() {
 
         <PurchaseOrderForm
           order={editingPO}
+          kind={formIsPI ? 'purchase_invoice' : 'purchase_order'}
           saving={savingPO}
           onBack={handleCloseCreationForm}
           onClose={handleCloseCreationForm}
@@ -617,7 +674,7 @@ function InvoicesManagementContent() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Invoices</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Unified billing management for Tax Invoices, Proforma Invoices, Quotations, and Purchase Orders with live tracking.
+            Unified billing management for Tax Invoices, Proforma Invoices, Quotations, Purchase Orders and Purchase Invoices with live tracking.
           </p>
         </div>
 
@@ -644,18 +701,18 @@ function InvoicesManagementContent() {
                     Read-Only Access
                   </span>
                 )
-              ) : activeTab === 'purchase_orders' ? (
+              ) : activeTab === 'purchase_orders' || activeTab === 'purchase_invoices' ? (
                 canCreatePO ? (
                   <button
                     type="button"
                     onClick={() => {
                       setEditingPO(null);
-                      setActiveCreationForm('purchase_order');
+                      setActiveCreationForm(activeTab === 'purchase_invoices' ? 'purchase_invoice' : 'purchase_order');
                     }}
                     className="inline-flex items-center gap-2 rounded-l-lg bg-[#6E1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#581717] transition-all cursor-pointer"
                   >
                     <Plus className="h-4 w-4" />
-                    Create Purchase Order
+                    {activeTab === 'purchase_invoices' ? 'Create Purchase Invoice' : 'Create Purchase Order'}
                   </button>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-l-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
@@ -760,6 +817,24 @@ function InvoicesManagementContent() {
                       </div>
                     </button>
                   )}
+
+                  {canCreatePO && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateDropdownOpen(false);
+                        setEditingPO(null);
+                        setActiveCreationForm('purchase_invoice');
+                      }}
+                      className="w-full text-left flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-700 hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors cursor-pointer"
+                    >
+                      <FileText className="h-4 w-4 text-rose-700 flex-shrink-0" />
+                      <div>
+                        <p className="font-semibold">Create Purchase Invoice</p>
+                        <p className="text-[10px] text-slate-500">Vendor&apos;s bill, without a PO first</p>
+                      </div>
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -840,6 +915,24 @@ function InvoicesManagementContent() {
             </span>
           )}
         </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange('purchase_invoices')}
+          className={`flex items-center gap-2 px-6 py-3 text-xs font-bold transition-all border-b-2 -mb-px whitespace-nowrap ${
+            activeTab === 'purchase_invoices'
+              ? 'border-[#6E1D1D] text-[#6E1D1D] bg-[#F8E6E6]/40'
+              : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <FileText className="h-4 w-4" />
+          <span>Purchase Invoices</span>
+          {piCount > 0 && (
+            <span className="ml-1.5 rounded-full bg-[#6E1D1D] px-2 py-0.5 text-[10px] text-white">
+              {piCount}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Dynamic Summary Cards */}
@@ -852,7 +945,7 @@ function InvoicesManagementContent() {
                 <FileText className="h-4 w-4" />
               </span>
             </div>
-            <p className="mt-2 text-xl font-bold text-slate-900">{formatCurrency(totalStats.totalAmount)}</p>
+            <p className="mt-2 text-xl font-bold text-slate-900">{formatPaiseAmount(totalStats.totalAmount)}</p>
             <p className="mt-1 text-[11px] text-slate-400">across {totalStats.total} sales invoices</p>
           </div>
 
@@ -863,7 +956,7 @@ function InvoicesManagementContent() {
                 <CheckCircle className="h-4 w-4" />
               </span>
             </div>
-            <p className="mt-2 text-xl font-bold text-emerald-600">{formatCurrency(totalStats.totalReceived)}</p>
+            <p className="mt-2 text-xl font-bold text-emerald-600">{formatPaiseAmount(totalStats.totalReceived)}</p>
             <p className="mt-1 text-[11px] text-emerald-600 font-medium">collected & settled</p>
           </div>
 
@@ -874,7 +967,7 @@ function InvoicesManagementContent() {
                 <Clock className="h-4 w-4" />
               </span>
             </div>
-            <p className="mt-2 text-xl font-bold text-[#6E1D1D]">{formatCurrency(totalStats.totalBalance)}</p>
+            <p className="mt-2 text-xl font-bold text-[#6E1D1D]">{formatPaiseAmount(totalStats.totalBalance)}</p>
             <p className="mt-1 text-[11px] text-amber-600 font-medium">pending receivable</p>
           </div>
 
@@ -902,7 +995,7 @@ function InvoicesManagementContent() {
                 <FileText className="h-4 w-4" />
               </span>
             </div>
-            <p className="mt-2 text-xl font-bold text-slate-900">{formatCurrency(totalStats.totalAmount)}</p>
+            <p className="mt-2 text-xl font-bold text-slate-900">{formatPaiseAmount(totalStats.totalAmount)}</p>
             <p className="mt-1 text-[11px] text-slate-400">{totalStats.total} proforma estimates</p>
           </div>
 
@@ -978,13 +1071,15 @@ function InvoicesManagementContent() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Total Committed Spend</span>
+              <span className="text-xs font-medium text-slate-500">{isPITab ? 'Total Billed by Vendors' : 'Total Committed Spend'}</span>
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
                 <Building2 className="h-4 w-4" />
               </span>
             </div>
             <p className="mt-2 text-xl font-bold text-slate-900">{formatCurrency(poMetrics.totalSpend)}</p>
-            <p className="mt-1 text-[11px] text-slate-400">across {poMetrics.totalCount} purchase orders</p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              across {poMetrics.totalCount} {isPITab ? 'purchase invoices' : 'purchase orders'}
+            </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -1011,13 +1106,15 @@ function InvoicesManagementContent() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Active Procurements</span>
+              <span className="text-xs font-medium text-slate-500">{isPITab ? 'Open Invoices' : 'Active Procurements'}</span>
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
                 <TrendingUp className="h-4 w-4" />
               </span>
             </div>
             <p className="mt-2 text-xl font-bold text-slate-900">{poMetrics.activeCount}</p>
-            <p className="mt-1 text-[11px] text-slate-400">issued &amp; accepted orders</p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              {isPITab ? 'not cancelled' : 'issued & accepted orders'}
+            </p>
           </div>
         </div>
       )}
@@ -1035,6 +1132,8 @@ function InvoicesManagementContent() {
                 ? 'Search by proforma #, party...'
                 : activeTab === 'quotations'
                 ? 'Search by quote #, client, contact, city...'
+                : isPITab
+                ? 'Search by invoice #, PO #, vendor bill #, vendor...'
                 : 'Search by PO #, vendor, campaign, city...'
             }
             value={search}
@@ -1163,16 +1262,16 @@ function InvoicesManagementContent() {
                       </td>
                       <td className="py-3 px-3 text-slate-500">{formatDate(inv.dueDate)}</td>
                       <td className="py-3 px-3 text-right font-bold text-slate-900">
-                        {formatCurrency(inv.totalAmount)}
+                        {formatPaiseAmount(inv.totalAmount)}
                       </td>
                       {activeTab === 'sales' && (
                         <>
                           <td className="py-3 px-3 text-right font-semibold text-emerald-600">
-                            {formatCurrency(inv.amountReceived)}
+                            {formatPaiseAmount(inv.amountReceived)}
                           </td>
                           <td className="py-3 px-3 text-right font-bold">
                             <span className={inv.balanceAmount > 0 ? 'text-[#6E1D1D]' : 'text-slate-400'}>
-                              {formatCurrency(inv.balanceAmount)}
+                              {formatPaiseAmount(inv.balanceAmount)}
                             </span>
                           </td>
                         </>
@@ -1485,18 +1584,24 @@ function InvoicesManagementContent() {
         </div>
       )}
 
-      {/* Purchase Orders Table */}
-      {activeTab === 'purchase_orders' && (
+      {/* Purchase Orders / Purchase Invoices Table */}
+      {(activeTab === 'purchase_orders' || activeTab === 'purchase_invoices') && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
           {loadingPO ? (
-            <div className="py-16 text-center text-xs text-slate-500">Loading purchase orders...</div>
+            <div className="py-16 text-center text-xs text-slate-500">
+              {isPITab ? 'Loading purchase invoices...' : 'Loading purchase orders...'}
+            </div>
           ) : paginatedPOs.length === 0 ? (
             <div className="py-16 text-center space-y-3">
               <Building2 className="h-8 w-8 text-slate-300 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700">No purchase orders found</p>
+              <p className="text-sm font-semibold text-slate-700">
+                {isPITab ? 'No purchase invoices found' : 'No purchase orders found'}
+              </p>
               <p className="text-xs text-slate-400">
                 {search || statusFilter !== 'all'
                   ? 'Try adjusting your search terms or filter.'
+                  : isPITab
+                  ? 'Create a purchase invoice, or convert an issued purchase order when the vendor bills you.'
                   : 'Create your first purchase order to get started.'}
               </p>
               {canCreatePO && (
@@ -1504,12 +1609,12 @@ function InvoicesManagementContent() {
                   type="button"
                   onClick={() => {
                     setEditingPO(null);
-                    setActiveCreationForm('purchase_order');
+                    setActiveCreationForm(isPITab ? 'purchase_invoice' : 'purchase_order');
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#6E1D1D] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#581717]"
                 >
                   <Plus className="h-4 w-4" />
-                  Create Purchase Order
+                  {isPITab ? 'Create Purchase Invoice' : 'Create Purchase Order'}
                 </button>
               )}
             </div>
@@ -1520,7 +1625,7 @@ function InvoicesManagementContent() {
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
                     <th className="py-3 px-3 w-10 text-center">#</th>
                     <th className="py-3 px-3">Date</th>
-                    <th className="py-3 px-3">PO Number</th>
+                    <th className="py-3 px-3">{isPITab ? 'Invoice Number' : 'PO Number'}</th>
                     <th className="py-3 px-3">Vendor Name</th>
                     <th className="py-3 px-3">Campaign</th>
                     <th className="py-3 px-3 text-right">Total Amount</th>
@@ -1537,7 +1642,10 @@ function InvoicesManagementContent() {
                     const totalAmt = po.totalAmount || po.negotiatedRate || 0;
                     const paidAmt = po.paidAmount || 0;
                     const balanceAmt = Math.max(0, totalAmt - paidAmt);
-                    const poDate = po.poDate || po.createdAt;
+                    const poDate = isPITab
+                      ? po.purchaseInvoiceDate || po.convertedAt || po.createdAt
+                      : po.poDate || po.createdAt;
+                    const convertible = !isPITab && (po.status === 'Issued' || po.status === 'Accepted');
 
                     return (
                       <tr key={po._id || idx} className="hover:bg-slate-50/60 transition-colors">
@@ -1552,8 +1660,15 @@ function InvoicesManagementContent() {
                             href={`/purchase-orders?id=${po._id}&step=3`}
                             className="font-bold text-[#6E1D1D] hover:underline font-mono"
                           >
-                            {po.poNumber || 'Draft PO'}
+                            {isPITab ? po.purchaseInvoiceNumber || po.poNumber : po.poNumber || 'Draft PO'}
                           </Link>
+                          {isPITab && (po.convertedAt || po.vendorInvoiceNumber) && (
+                            <p className="text-[10px] text-slate-400">
+                              {[po.convertedAt ? `PO ${po.poNumber}` : '', po.vendorInvoiceNumber ? `Bill ${po.vendorInvoiceNumber}` : '']
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 px-3">
                           <p className="font-semibold text-slate-900">{vendorName}</p>
@@ -1594,21 +1709,33 @@ function InvoicesManagementContent() {
                             <Link
                               href={`/purchase-orders?id=${po._id}&step=3`}
                               className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
-                              title="View Purchase Order Details"
+                              title={isPITab ? 'View Purchase Invoice' : 'View Purchase Order Details'}
                             >
                               <Eye className="h-4 w-4" />
                             </Link>
 
-                            {/* Edit */}
-                            {canCreatePO && (
+                            {/* Convert to Purchase Invoice (for issued POs) */}
+                            {canCreatePO && convertible && (
+                              <button
+                                type="button"
+                                onClick={() => handleConvertToPurchaseInvoice(po)}
+                                className="p-1 text-slate-400 hover:text-[#6E1D1D] rounded hover:bg-[#F8E6E6]"
+                                title="Convert to Purchase Invoice"
+                              >
+                                <ArrowRight className="h-4 w-4" />
+                              </button>
+                            )}
+
+                            {/* Edit (drafts only; issued POs are locked) */}
+                            {canCreatePO && po.status === 'Draft' && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   setEditingPO(po);
-                                  setActiveCreationForm('purchase_order');
+                                  setActiveCreationForm(isPITab ? 'purchase_invoice' : 'purchase_order');
                                 }}
                                 className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
-                                title="Edit Purchase Order"
+                                title={isPITab ? 'Edit Purchase Invoice' : 'Edit Purchase Order'}
                               >
                                 <Edit className="h-4 w-4" />
                               </button>
@@ -1618,7 +1745,7 @@ function InvoicesManagementContent() {
                             <Link
                               href={`/purchase-orders?id=${po._id}&step=4`}
                               className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
-                              title="View / Download PO Document"
+                              title={isPITab ? 'View / Download Invoice Document' : 'View / Download PO Document'}
                             >
                               <Download className="h-4 w-4" />
                             </Link>

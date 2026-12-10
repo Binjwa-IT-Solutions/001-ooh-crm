@@ -106,8 +106,37 @@ function slipStructureOf(snapshot: IPayroll['salaryStructureSnapshot']): SlipStr
   };
 }
 
+/**
+ * Intern slip: the amount HR entered is paid as-is — no tax regime, PF / ESI or
+ * attendance deductions. Until HR enters it the net payable is 0.
+ */
+function applyInternAmount(payroll: IPayroll): void {
+  const amount = Math.max(0, Math.round(payroll.internAmount ?? 0));
+  payroll.breakdown = {
+    perDayRate: 0,
+    absentDaysCounted: 0,
+    absentDeduction: 0,
+    notEmployedDeduction: 0,
+    halfDaysCounted: 0,
+    halfDayDeduction: 0,
+    lateDaysCounted: 0,
+    lateMinutesCounted: 0,
+    lateDeduction: 0,
+    earnedSalary: amount,
+    pfAmount: 0,
+    esiAmount: 0,
+  };
+  payroll.grossSalary = amount;
+  payroll.deductions = 0;
+  payroll.netPayable = amount;
+}
+
 /** Writes a computed breakdown onto a payroll record. */
 function applyBreakdown(payroll: IPayroll, adj: SlipAdjustments): void {
+  if (payroll.isIntern) {
+    applyInternAmount(payroll);
+    return;
+  }
   const attendance = payroll.attendance!;
   const b = computeSlip(slipStructureOf(payroll.salaryStructureSnapshot), attendance, adj);
   payroll.breakdown = {
@@ -580,12 +609,14 @@ export class PayrollService {
         continue;
       }
 
-      // 2. Fetch salary structure
+      // 2. Fetch salary structure. Interns get a slip even without one — HR enters the amount on review.
+      const isIntern = Boolean(employee.onInternship);
       const salaryStructure = await SalaryStructure.findOne({ employeeId: employee._id });
-      if (!salaryStructure) {
+      if (!salaryStructure && !isIntern) {
         notConfigured++;
         continue;
       }
+      const configured = salaryStructure?.grossSalary ?? 0;
 
       // 3. Generate unique sequential payslip number: e.g. PS-2026-10-001
       const payslipNumber = await formattedSequence(
@@ -597,7 +628,8 @@ export class PayrollService {
       // 4. Count the month's attendance and work out the slip.
       //    Absent days are deducted automatically; half days and late arrivals wait for HR's review.
       const attendance = await loadAttendanceSummary(employee, year, month);
-      const toReview = needsReview(attendance);
+      // Intern slips always wait for HR to enter the amount.
+      const toReview = isIntern || needsReview(attendance);
 
       const payroll = new Payroll({
         payslipNumber,
@@ -605,23 +637,29 @@ export class PayrollService {
         salaryMonth: month,
         salaryYear: year,
         periodLabel,
-        salaryStructureSnapshot: {
-          basicSalary: salaryStructure.basicSalary,
-          hra: salaryStructure.hra,
-          conveyance: salaryStructure.conveyance,
-          otherAllowances: salaryStructure.otherAllowances,
-          bonus: salaryStructure.bonus,
-          grossSalary: salaryStructure.grossSalary,
-          deductions: salaryStructure.deductions,
-          netSalary: salaryStructure.netSalary,
-          pfEnabled: salaryStructure.pfEnabled,
-          pfPercent: salaryStructure.pfPercent,
-          esiEnabled: salaryStructure.esiEnabled,
-          esiPercent: salaryStructure.esiPercent,
-        },
+        salaryStructureSnapshot: salaryStructure
+          ? {
+              basicSalary: salaryStructure.basicSalary,
+              hra: salaryStructure.hra,
+              conveyance: salaryStructure.conveyance,
+              otherAllowances: salaryStructure.otherAllowances,
+              bonus: salaryStructure.bonus,
+              grossSalary: salaryStructure.grossSalary,
+              deductions: salaryStructure.deductions,
+              netSalary: salaryStructure.netSalary,
+              // Interns: no PF / ESI, whatever the structure says
+              pfEnabled: isIntern ? false : salaryStructure.pfEnabled,
+              pfPercent: isIntern ? 0 : salaryStructure.pfPercent,
+              esiEnabled: isIntern ? false : salaryStructure.esiEnabled,
+              esiPercent: isIntern ? 0 : salaryStructure.esiPercent,
+            }
+          : { basicSalary: 0, grossSalary: 0, netSalary: 0, pfEnabled: false, esiEnabled: false },
         attendance,
         reviewStatus: toReview ? 'needs_review' : 'ready',
-        grossSalary: salaryStructure.grossSalary,
+        isIntern,
+        internConfiguredAmount: isIntern ? configured : 0,
+        internAmount: null,
+        grossSalary: isIntern ? 0 : configured,
         deductions: 0,
         netPayable: 0,
         status: 'Pending',
@@ -668,12 +706,27 @@ export class PayrollService {
     }
 
     // Re-sync only (no decisions sent): start again from the fresh attendance, still awaiting review.
-    const { refreshAttendance, reviewNote, ...decisions } = input;
-    if (refreshAttendance && Object.values(decisions).every((v) => v === undefined) && reviewNote === undefined) {
-      applyBreakdown(payroll, {});
-      payroll.reviewStatus = needsReview(payroll.attendance!) ? 'needs_review' : 'ready';
+    const { refreshAttendance, reviewNote, internAmount, ...decisions } = input;
+    if (
+      refreshAttendance &&
+      Object.values(decisions).every((v) => v === undefined) &&
+      reviewNote === undefined &&
+      internAmount === undefined
+    ) {
+      if (!payroll.isIntern) {
+        applyBreakdown(payroll, {});
+        payroll.reviewStatus = needsReview(payroll.attendance!) ? 'needs_review' : 'ready';
+      }
+      // Intern: attendance is for reference only — the amount and review status stay as they are.
       await payroll.save();
       return payroll;
+    }
+
+    if (payroll.isIntern) {
+      if (internAmount === undefined && payroll.internAmount == null) {
+        throw new ValidationError('Enter the amount to pay this intern.');
+      }
+      if (internAmount !== undefined) payroll.internAmount = internAmount;
     }
 
     const prev = payroll.breakdown;
@@ -716,7 +769,9 @@ export class PayrollService {
     }
     if (payroll.reviewStatus === 'needs_review') {
       throw new ValidationError(
-        'This slip has half days or late arrivals to review. Open Edit, set the deductions and save before paying.',
+        payroll.isIntern
+          ? 'Enter the amount for this intern (Review) and save before paying.'
+          : 'This slip has half days or late arrivals to review. Open Edit, set the deductions and save before paying.',
       );
     }
 
@@ -960,25 +1015,29 @@ export class PayrollService {
         }
 
         const salaryRows: Array<{ label: string; amountPaise: number }> = [];
+        const isInternSlip = Boolean(payroll.isIntern);
 
-        if (typeof snapshot?.basicSalary === 'number' && snapshot.basicSalary > 0) {
+        if (isInternSlip) {
+          // Intern: one stipend line, nothing else (no tax regime, PF / ESI or deductions)
+          salaryRows.push({ label: 'Internship Stipend', amountPaise: payroll.netPayable });
+        } else if (typeof snapshot?.basicSalary === 'number' && snapshot.basicSalary > 0) {
           salaryRows.push({ label: 'Basic Salary', amountPaise: snapshot.basicSalary });
         }
-        if (typeof snapshot?.hra === 'number' && snapshot.hra > 0) {
+        if (!isInternSlip && typeof snapshot?.hra === 'number' && snapshot.hra > 0) {
           salaryRows.push({ label: 'House Rent Allowance (HRA)', amountPaise: snapshot.hra });
         }
-        if (typeof snapshot?.conveyance === 'number' && snapshot.conveyance > 0) {
+        if (!isInternSlip && typeof snapshot?.conveyance === 'number' && snapshot.conveyance > 0) {
           salaryRows.push({ label: 'Travel Allowance', amountPaise: snapshot.conveyance });
         }
-        if (typeof snapshot?.otherAllowances === 'number' && snapshot.otherAllowances > 0) {
+        if (!isInternSlip && typeof snapshot?.otherAllowances === 'number' && snapshot.otherAllowances > 0) {
           salaryRows.push({ label: 'Other Allowances', amountPaise: snapshot.otherAllowances });
         }
-        if (typeof snapshot?.bonus === 'number' && snapshot.bonus > 0) {
+        if (!isInternSlip && typeof snapshot?.bonus === 'number' && snapshot.bonus > 0) {
           salaryRows.push({ label: 'Bonus / Incentives', amountPaise: snapshot.bonus });
         }
 
         // Include any additional dynamic positive allowances from snapshot
-        if (snapshot && typeof snapshot === 'object') {
+        if (!isInternSlip && snapshot && typeof snapshot === 'object') {
           const standardKeys = new Set([
             'basicSalary',
             'hra',
@@ -1054,8 +1113,8 @@ export class PayrollService {
           currentY += 17;
         }
 
-        // Gross Salary Row (ONLY if > 0)
-        if (typeof payroll.grossSalary === 'number' && payroll.grossSalary > 0) {
+        // Gross Salary Row (ONLY if > 0; an intern slip is just the stipend line)
+        if (!isInternSlip && typeof payroll.grossSalary === 'number' && payroll.grossSalary > 0) {
           if (ensureSpace(20)) {
             drawTableHeader();
           }

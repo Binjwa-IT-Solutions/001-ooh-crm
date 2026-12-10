@@ -16,7 +16,7 @@ import { notify, sendEmail } from '../../core/notifications/index.js';
 import { config } from '../../config/index.js';
 import { employeeService } from '../employees/employees.service.js';
 import { getDocumentSignature } from '../settings/document-signature.js';
-import { getCompanyBrand } from '../settings/company-profile.js';
+import { getCompanyBrand, getCompanyProfile, getDocumentBank } from '../settings/company-profile.js';
 
 /**
  * The signature printed on a quote: its own upload/name if set, otherwise the
@@ -499,11 +499,45 @@ export class QuotationsService {
     }
 
     let pdfBuffer: Buffer;
-    const companyBrand = await getCompanyBrand();
+    const [companyBrand, companyProfile, companyBank] = await Promise.all([
+      getCompanyBrand(),
+      getCompanyProfile(),
+      getDocumentBank(),
+    ]);
+    const details = companyProfile.details;
+    // Bank: admin-set company account (Settings → Company settings) first; else the quote's own.
+    const quoteBank = quotation.bankDetails;
+    const bankDetails = companyBank
+      ? {
+          bankName: companyBank.bankName,
+          accountName: companyBank.accountHolder,
+          accountNumber: companyBank.accountNumber,
+          ifsc: companyBank.ifsc,
+          branch: companyBank.branch,
+          upiId: companyBank.upiId,
+          upiQrImage: companyBank.upiQrImage,
+        }
+      : quoteBank?.accountNumber
+        ? {
+            bankName: quoteBank.bankName,
+            accountName: quoteBank.accountName,
+            accountNumber: quoteBank.accountNumber,
+            ifsc: quoteBank.ifscCode,
+            branch: quoteBank.branch,
+          }
+        : undefined;
     try {
       pdfBuffer = await renderQuotationBillBookPdf({
-        // Address of the default office (Settings → Company settings)
-        seller: { addressLines: companyBrand.addressLines },
+        // Default office + company details (Settings → Company settings)
+        seller: {
+          addressLines: companyBrand.addressLines,
+          ...(details.legalName ? { companyName: details.legalName } : {}),
+          ...(details.gstin ? { gstin: details.gstin } : {}),
+          ...(details.pan ? { pan: details.pan } : {}),
+          ...(details.email ? { email: details.email } : {}),
+          ...(details.phone ? { phone: details.phone } : {}),
+          ...(details.website ? { website: details.website } : {}),
+        },
         quotationNumber: quotation.quoteNumber,
         date: quotation.createdAt,
         validUntil: quotation.validUntil,
@@ -529,13 +563,7 @@ export class QuotationsService {
           isInterState: quotation.isInterState ?? false,
         },
         terms: (quotation.terms && quotation.terms.length > 0) ? quotation.terms : undefined,
-        bankDetails: quotation.bankDetails ? {
-          bankName: quotation.bankDetails.bankName,
-          accountName: quotation.bankDetails.accountName,
-          accountNumber: quotation.bankDetails.accountNumber,
-          ifsc: quotation.bankDetails.ifscCode,
-          branch: quotation.bankDetails.branch,
-        } : undefined,
+        bankDetails,
         signature: await resolveQuotationSignature(quotation),
       });
     } catch (renderErr) {
@@ -820,6 +848,8 @@ export class QuotationsService {
       status: quotation.status,
       terms: quotation.terms || [],
       bankDetails: quotation.bankDetails,
+      // Admin-set company bank + UPI QR (Settings → Company settings); shown in place of bankDetails when set.
+      documentBank: await getDocumentBank(),
       ...(await (async () => {
         const sig = await resolveQuotationSignature(quotation);
         return {

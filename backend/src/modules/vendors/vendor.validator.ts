@@ -77,7 +77,8 @@ const documentSchema = z.object({
   fileKey: z.string().optional(),
 });
 
-const vendorShape = z.object({
+/** Shared with finance "parties" (clients), which use the same fields. */
+export const vendorShape = z.object({
   name: z.string().trim().min(1, "Vendor name is required").max(150, "Vendor name is too long"),
 
   vendorType: z.enum(VENDOR_TYPES, {
@@ -133,7 +134,7 @@ const vendorShape = z.object({
 type VendorShape = Partial<z.infer<typeof vendorShape>>;
 
 /** Rules that compare two fields. */
-function crossCheck(data: VendorShape, ctx: z.RefinementCtx) {
+export function crossCheck(data: VendorShape, ctx: z.RefinementCtx) {
   // The PAN is embedded in the GSTIN (characters 3–12); they must agree.
   if (
     data.gstNumber &&

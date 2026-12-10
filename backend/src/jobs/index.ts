@@ -5,7 +5,7 @@ import { withJobLock } from './job-runner.js';
 import { escalationJob } from './escalation.job.js';
 import { leadSlaReleaseJob } from './lead-sla.job.js';
 import { attendanceAutoCloseJob } from './attendance-autoclose.job.js';
-import { probationReminderJob } from './probation-reminder.job.js';
+import { internshipReminderJob, probationReminderJob } from './probation-reminder.job.js';
 import { employeePurgeJob } from './employee-purge.job.js';
 import { proofPurgeJob } from './proof-purge.job.js';
 
@@ -71,6 +71,14 @@ const JOBS: JobDefinition[] = [
     lockTtlSeconds: 5 * 60,
     description: 'Notify HR about probation periods ending soon',
     run: probationReminderJob,
+  },
+  {
+    name: 'internship-reminder',
+    // 09:35 daily. Tells HR when someone's internship ends within 7 days (once per end date).
+    schedule: '35 9 * * *',
+    lockTtlSeconds: 5 * 60,
+    description: 'Notify HR about internships ending soon',
+    run: internshipReminderJob,
   },
   {
     name: 'employee-purge',

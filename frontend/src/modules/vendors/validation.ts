@@ -51,12 +51,29 @@ function phoneDigits(v: string): string {
     .replace(/^0(?=\d{10}$)/, '');
 }
 
-export function validateVendor(form: VendorFormData): Record<string, string> {
-  const e: Record<string, string> = {};
+/**
+ * The same form is used for vendors and for Finance "parties" (clients).
+ * Only the wording of a few fields differs.
+ */
+export type PartyFormVariant = 'vendor' | 'client';
 
-  if (!form.name.trim()) e.name = 'Vendor name is required';
-  if (!form.vendorType) e.vendorType = 'Pick a vendor type';
-  if (!form.state.trim()) e.state = "Select the vendor's state";
+/** Field labels for the client ("Create party") form. */
+export const CLIENT_FIELD_LABELS: Record<string, string> = {
+  ...FIELD_LABELS,
+  name: 'Client Name',
+  vendorType: 'Client Type',
+  clientType: 'Client Type',
+  permanentAddress: 'Permanent Address',
+  billingAddress: 'Billing Address',
+};
+
+export function validateVendor(form: VendorFormData, variant: PartyFormVariant = 'vendor'): Record<string, string> {
+  const e: Record<string, string> = {};
+  const who = variant === 'client' ? 'client' : 'vendor';
+
+  if (!form.name.trim()) e.name = `${who === 'client' ? 'Client' : 'Vendor'} name is required`;
+  if (!form.vendorType) e.vendorType = `Pick a ${who} type`;
+  if (!form.state.trim()) e.state = `Select the ${who}'s state`;
   if (!form.primaryContact.name.trim()) e['primaryContact.name'] = 'Person name is required';
 
   const email = form.primaryContact.email.trim();

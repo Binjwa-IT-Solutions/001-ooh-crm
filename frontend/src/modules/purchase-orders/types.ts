@@ -25,6 +25,19 @@ export interface PurchaseOrderLineItem {
   rate?: number;
   discount?: number;
   tax?: number;
+  taxType?: "GST" | "IGST";
+  /** The Add Item card as entered, for editing again. */
+  site?: Record<string, unknown> | null;
+}
+
+/** A campaign typed in the PO form that doesn't exist yet (created with the PO). */
+export interface NewCampaignInput {
+  name: string;
+  clientName: string;
+  city: string;
+  state?: string;
+  startDate: string;
+  endDate: string;
 }
 
 export interface BankDetails {
@@ -43,9 +56,27 @@ export interface CompanyProfile {
   companyPhone?: string;
 }
 
+/** A PO becomes a Purchase Invoice in place (like Proforma → Sales Invoice). */
+export type PurchaseDocumentType = "purchase_order" | "purchase_invoice";
+
+export function isPurchaseInvoice(order: Pick<PurchaseOrder, "documentType"> | null | undefined): boolean {
+  return order?.documentType === "purchase_invoice";
+}
+
+/** MO-PI-… once converted, else the PO number. */
+export function purchaseDocNumber(order: Pick<PurchaseOrder, "documentType" | "purchaseInvoiceNumber" | "poNumber">): string {
+  return (isPurchaseInvoice(order) && order.purchaseInvoiceNumber) || order.poNumber;
+}
+
 export interface PurchaseOrder {
   _id: string;
   poNumber: string;
+  documentType?: PurchaseDocumentType;
+  purchaseInvoiceNumber?: string;
+  purchaseInvoiceDate?: string;
+  /** The vendor's own bill number. */
+  vendorInvoiceNumber?: string;
+  convertedAt?: string;
   pricingId?: string;
   campaignId?:
     | string
@@ -105,6 +136,7 @@ export interface PurchaseOrder {
   companyGstin?: string;
   companyEmail?: string;
   companyPhone?: string;
+  companyPan?: string;
   notes?: string;
   termsAndConditions?: string[];
   bankDetails?: BankDetails | null;
@@ -119,8 +151,11 @@ export interface PurchaseOrder {
   invoiceNumber?: string;
   invoiceDate?: string;
   paymentStatus?: "Pending" | "Partial" | "Paid";
+  /** Rupees, worked out from the Vendor Payments linked to this PO. */
   paidAmount?: number;
+  balanceAmount?: number;
   paymentDate?: string;
+  createdBy?: string | { _id: string; name?: string; email?: string } | null;
 
   lineItems: PurchaseOrderLineItem[];
   totalAmount: number;
@@ -132,6 +167,9 @@ export interface PurchaseOrder {
 }
 
 export interface PurchaseOrderFormData {
+  /** "purchase_invoice" on create = a Purchase Invoice straight away, no PO first. */
+  documentType?: PurchaseDocumentType;
+  vendorInvoiceNumber?: string;
   poNumber?: string;
   pricingId?: string;
   vendorId?: string;
@@ -176,6 +214,7 @@ export interface PurchaseOrderFormData {
   termsAndConditions?: string[];
   bankDetails?: BankDetails | null;
   status?: PurchaseOrderStatus;
+  newCampaign?: NewCampaignInput;
 
   totalAmount?: number;
   lineItems?: PurchaseOrderLineItem[];
@@ -202,6 +241,8 @@ export interface CampaignOption {
   status?: string;
   startDate?: string;
   endDate?: string;
+  state?: string;
+  clientName?: string;
 }
 
 export interface VendorOption {
@@ -222,6 +263,14 @@ export interface PurchaseOrderFilters {
   campaignId?: string;
   vendorId?: string;
   city?: string;
+  /** Leave out for both kinds. */
+  documentType?: PurchaseDocumentType;
+}
+
+export interface ConvertToPurchaseInvoiceInput {
+  vendorInvoiceNumber?: string;
+  /** yyyy-mm-dd */
+  invoiceDate?: string;
 }
 
 export interface PurchaseOrdersResponse {
@@ -232,4 +281,28 @@ export interface PurchaseOrdersResponse {
 export interface PurchaseOrderResponse {
   data: PurchaseOrder;
   message?: string;
+}
+export type POPaymentMethod = "bank_transfer" | "cheque" | "cash" | "upi";
+
+/** A payment made to the vendor against a PO (a Vendor Payment). Rupees. */
+export interface POPayment {
+  _id: string;
+  amount: number;
+  paidAt: string;
+  method: POPaymentMethod;
+  transactionId?: string;
+  vendorInvoice?: string;
+  notes?: string;
+  reconciled?: boolean;
+  recordedByName?: string;
+  createdAt?: string;
+}
+
+export interface RecordPOPaymentInput {
+  amount: number;
+  paidAt: string;
+  method: POPaymentMethod;
+  transactionId?: string;
+  vendorInvoice?: string;
+  notes?: string;
 }

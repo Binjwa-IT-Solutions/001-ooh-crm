@@ -8,6 +8,7 @@ import {
   createEmployeeSchema,
   createTeamSchema,
   endProbationSchema,
+  endInternshipSchema,
   employeeIdSchema,
   grantLoginSchema,
   listEmployeesSchema,
@@ -184,6 +185,14 @@ export class EmployeesController {
     res.status(200).json({ message: 'Probation ended', employee });
   }
 
+  /** POST /api/employees/:id/end-internship — HR / admin / GM end an internship. */
+  static async endInternship(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const input = endInternshipSchema.parse(req.body ?? {});
+    const employee = await employeeService.endInternship(id, input, context(req));
+    res.status(200).json({ message: 'Internship ended', employee });
+  }
+
   /** POST /api/employees/:id/login — give an existing employee a CRM login. */
   static async grantLogin(req: Request, res: Response) {
     const { id } = employeeIdSchema.parse(req.params);
@@ -204,6 +213,13 @@ export class EmployeesController {
     const { id } = employeeIdSchema.parse(req.params);
     const summary = await workTransferService.summary(id, context(req));
     res.status(200).json({ summary });
+  }
+
+  /** GET /api/employees/:id/transfer-targets — who may receive this person's work. */
+  static async transferTargets(req: Request, res: Response) {
+    const { id } = employeeIdSchema.parse(req.params);
+    const targets = await workTransferService.targets(id, context(req));
+    res.status(200).json({ targets });
   }
 
   /** POST /api/employees/:id/transfer-work — hand their work to another employee. */
