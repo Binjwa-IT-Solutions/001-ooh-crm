@@ -5,7 +5,8 @@ import { useParams } from 'next/navigation';
 import { quotationsApi } from '@/modules/quotations/api';
 import { clientFullAddress, type PublicProposalView } from '@/modules/quotations/types';
 import { gstTotalLabel } from '@/modules/quotations/tax';
-import { AlertTriangle, CheckCircle, XCircle, Building2, CreditCard, Clock, Calendar, Download } from 'lucide-react';
+import { DocumentBankBlock, resolveDocumentBank } from '@/shared/document-bank-block';
+import { AlertTriangle, CheckCircle, XCircle, Building2, Clock, Calendar, Download } from 'lucide-react';
 
 export default function PublicProposalPage() {
   const params = useParams<{ token?: string | string[] }>();
@@ -279,23 +280,7 @@ export default function PublicProposalPage() {
 
         {/* Bank Details & Terms Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-          {proposal.bankDetails && proposal.bankDetails.accountNumber && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs text-xs space-y-2">
-              <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-400">
-                <CreditCard className="h-3.5 w-3.5 text-[#8B2424]" />
-                <span>Bank Payment Information</span>
-              </div>
-              <div className="mt-2 space-y-1 text-slate-700">
-                <p><span className="font-semibold">Bank:</span> {proposal.bankDetails.bankName || 'HDFC Bank'}</p>
-                <p><span className="font-semibold">Account Name:</span> {proposal.bankDetails.accountName}</p>
-                <p><span className="font-semibold font-mono">A/C Number:</span> {proposal.bankDetails.accountNumber}</p>
-                <p><span className="font-semibold font-mono">IFSC Code:</span> {proposal.bankDetails.ifscCode}</p>
-                {proposal.bankDetails.branch && (
-                  <p><span className="font-semibold">Branch:</span> {proposal.bankDetails.branch}</p>
-                )}
-              </div>
-            </div>
-          )}
+          <DocumentBankBlock bank={resolveDocumentBank(proposal.documentBank, proposal.bankDetails)} className="shadow-xs" />
 
           {proposal.terms && proposal.terms.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs text-xs space-y-2">

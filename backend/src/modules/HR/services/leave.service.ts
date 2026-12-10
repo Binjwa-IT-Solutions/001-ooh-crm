@@ -225,13 +225,18 @@ async function usedBeforeCarryExpiry(
 }
 
 /** Employee fields the leave rules need. */
-const LEAVE_ELIGIBILITY_FIELDS = 'fullName dateOfJoining onProbation probationEndDate probationEndedAt';
+const LEAVE_ELIGIBILITY_FIELDS =
+  'fullName dateOfJoining onProbation probationEndDate probationEndedAt onInternship internshipEndDate internshipEndedAt';
 
 type LeaveEligibilityFields = {
   dateOfJoining?: Date | null;
   onProbation?: boolean;
   probationEndDate?: Date | null;
   probationEndedAt?: Date | null;
+  /** Interns follow the same leave rules as probation. */
+  onInternship?: boolean;
+  internshipEndDate?: Date | null;
+  internshipEndedAt?: Date | null;
 };
 
 /** Far-future date: "never credited" for someone on probation with no end date set. */
@@ -245,7 +250,10 @@ const NEVER = new Date(9999, 0, 1);
 export function leaveEligibleFrom(e: LeaveEligibilityFields | null | undefined): Date | null {
   if (!e) return null;
   if (e.onProbation) return e.probationEndDate ?? NEVER;
-  if (e.probationEndedAt) return e.probationEndedAt;
+  if (e.onInternship) return e.internshipEndDate ?? NEVER;
+  // Credit starts from whichever ended last (probation or internship)
+  const ended = [e.probationEndedAt, e.internshipEndedAt].filter((d): d is Date => Boolean(d));
+  if (ended.length) return new Date(Math.max(...ended.map((d) => d.getTime())));
   return e.dateOfJoining ?? null;
 }
 
@@ -258,9 +266,15 @@ export function isProbationLeave(
   e: LeaveEligibilityFields | null | undefined,
   fromDate: Date,
 ): boolean {
-  if (!e?.onProbation) return false;
-  const end = e.probationEndDate ? day(e.probationEndDate) : null;
-  return !end || day(fromDate) < end;
+  if (e?.onProbation) {
+    const end = e.probationEndDate ? day(e.probationEndDate) : null;
+    return !end || day(fromDate) < end;
+  }
+  if (e?.onInternship) {
+    const end = e.internshipEndDate ? day(e.internshipEndDate) : null;
+    return !end || day(fromDate) < end;
+  }
+  return false;
 }
 
 async function computeFor(

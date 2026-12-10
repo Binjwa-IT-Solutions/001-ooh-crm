@@ -12,10 +12,18 @@ import type {
   CreatePurchaseOrderInput,
   UpdatePurchaseOrderInput,
   PurchaseOrderListQuery,
+  RecordPOPaymentInput,
+  ConvertToPurchaseInvoiceInput,
 } from "./purchase-order.validator.js";
 
 import { findActiveVendorById } from "../vendors/vendor.service.js";
+import { CampaignStatus } from "../campaigns/campaign.model.js";
+import { generateCampaignCode } from "../campaigns/campaign.service.js";
+import { getCompanyProfile } from "../settings/company-profile.js";
 import { getSitesByIds } from "../sites/site.service.js";
+import { PaymentOut } from "../finance/models/paymentOut.model.js";
+import { paymentOutService } from "../finance/services/paymentOut.service.js";
+import { ValidationError } from "../../core/errors/index.js";
 
 type RequestContext = NonNullable<Request["ctx"]>;
 
@@ -64,6 +72,10 @@ function calculateDays(
   );
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function buildLineItems(
   items?: CreatePurchaseOrderInput["lineItems"],
 ): IPurchaseOrderLineItem[] {
@@ -80,10 +92,7 @@ function buildLineItems(
       days = calculateDays(from, to);
     }
 
-    const rate = Number(item.negotiatedRatePerDay) || 0;
-    const amount = item.amount ?? rate * days;
-
-    return {
+    const base = {
       siteId: item.siteId && mongoose.isValidObjectId(item.siteId)
         ? new mongoose.Types.ObjectId(item.siteId)
         : undefined,
@@ -91,11 +100,106 @@ function buildLineItems(
       spaceType: item.spaceType,
       from,
       to,
-      negotiatedRatePerDay: rate,
       days,
-      amount,
+    };
+
+    // Invoice-style line (Add Item popup): qty × rate − discount, taxed per line.
+    if (item.rate !== undefined) {
+      const qty = item.qty ?? 1;
+      const rate = item.rate;
+      const discount = item.discount ?? 0;
+      return {
+        ...base,
+        item: item.item ?? "",
+        description: item.description ?? "",
+        hsn: item.hsn ?? "",
+        qty,
+        rate,
+        discount,
+        tax: item.tax ?? 0,
+        taxType: item.taxType ?? "GST",
+        site: item.site ?? null,
+        negotiatedRatePerDay: days > 0 ? round2(rate / days) : rate,
+        amount: round2(Math.max(0, qty * rate - discount)),
+      };
+    }
+
+    // Legacy pricing line (rate per day × days), untaxed.
+    const rate = Number(item.negotiatedRatePerDay) || 0;
+    return {
+      ...base,
+      negotiatedRatePerDay: rate,
+      amount: item.amount ?? rate * days,
     };
   });
+}
+
+/** Rupee totals. GST lines split CGST / SGST in half (odd paisa to SGST); IGST is one rate. */
+export function purchaseOrderTotals(items: IPurchaseOrderLineItem[]) {
+  let subtotal = 0;
+  let tax = 0;
+  for (const it of items) {
+    const amount = it.amount || 0;
+    subtotal += amount;
+    tax += round2((amount * (it.tax || 0)) / 100);
+  }
+  subtotal = round2(subtotal);
+  tax = round2(tax);
+  return { subtotal, gstAmount: tax, totalAmount: round2(subtotal + tax) };
+}
+
+/** "Bill From" — always from Company settings, never from the request. */
+async function companySnapshot() {
+  const profile = await getCompanyProfile();
+  return {
+    companyName: profile.details.legalName || profile.name,
+    companyAddress: profile.defaultOffice.addressLines.join("\n"),
+    companyGstin: profile.details.gstin,
+    companyPan: profile.details.pan,
+    companyEmail: profile.details.email,
+    companyPhone: profile.details.phone,
+  };
+}
+
+/** A campaign typed in the PO form that doesn't exist yet, created by whoever saves the PO. */
+async function createCampaignFromPO(
+  input: NonNullable<CreatePurchaseOrderInput["newCampaign"]>,
+  userId: mongoose.Types.ObjectId | undefined,
+) {
+  const existing = await Campaign.findOne({
+    name: new RegExp(`^${escapeRegex(input.name)}$`, "i"),
+    deletedAt: null,
+  }).lean();
+  if (existing) return existing;
+
+  const campaign = await Campaign.create({
+    campaignCode: await generateCampaignCode(),
+    name: input.name,
+    clientName: input.clientName,
+    city: input.city,
+    state: input.state ?? "",
+    startDate: input.startDate,
+    endDate: input.endDate,
+    siteIds: [],
+    contractedValue: 0,
+    status: CampaignStatus.IN_PROGRESS_UI,
+    createdBy: userId ?? null,
+    updatedBy: userId ?? null,
+  });
+  return campaign.toObject();
+}
+
+/** Document fields the PO form sends (vendor snapshot, bank, terms…). */
+function documentFields(input: CreatePurchaseOrderInput | UpdatePurchaseOrderInput) {
+  const out: Record<string, unknown> = {};
+  if (input.poDate !== undefined) out.poDate = input.poDate ? new Date(input.poDate) : undefined;
+  if (input.placeOfSupply !== undefined) out.placeOfSupply = input.placeOfSupply;
+  if (input.vendorAddress !== undefined) out.vendorAddress = input.vendorAddress;
+  if (input.vendorGstin !== undefined) out.vendorGstin = input.vendorGstin;
+  if (input.bankDetails !== undefined) out.bankDetails = input.bankDetails;
+  if (input.termsAndConditions !== undefined) out.termsAndConditions = input.termsAndConditions;
+  if (input.vendorInvoiceNumber !== undefined) out.vendorInvoiceNumber = input.vendorInvoiceNumber;
+  return out;
 }
 
 function calculateTotal(
@@ -148,6 +252,13 @@ export async function listPurchaseOrders(
     query.city = { $regex: filters.city.trim(), $options: "i" };
   }
 
+  // Older POs have no documentType: they are all purchase orders.
+  if (filters.documentType === "purchase_invoice") {
+    query.documentType = "purchase_invoice";
+  } else if (filters.documentType === "purchase_order") {
+    query.documentType = { $ne: "purchase_invoice" };
+  }
+
   if (filters.search?.trim()) {
     const searchRegex = new RegExp(filters.search.trim(), "i");
 
@@ -177,6 +288,8 @@ export async function listPurchaseOrders(
 
     const orConditions: any[] = [
       { poNumber: searchRegex },
+      { purchaseInvoiceNumber: searchRegex },
+      { vendorInvoiceNumber: searchRegex },
       { pricingId: searchRegex },
       { city: searchRegex },
       { spaceType: searchRegex },
@@ -207,10 +320,12 @@ export async function listPurchaseOrders(
       "lineItems.siteId",
       "mediaPlanNo code name city mediaType type baseCostPerDay",
     )
+    .populate("createdBy", "name email")
     .sort({
       createdAt: -1,
     })
-    .lean();
+    .lean()
+    .then(withPaymentSummary);
 }
 
 /* =========================================================
@@ -240,6 +355,7 @@ export async function getPurchaseOrderById(
         "lineItems.siteId",
         "mediaPlanNo code name city mediaType type baseCostPerDay",
       )
+      .populate("createdBy", "name email")
       .lean();
 
   if (!po) {
@@ -248,7 +364,123 @@ export async function getPurchaseOrderById(
     );
   }
 
-  return po;
+  const [withPaid] = await withPaymentSummary([po]);
+  return withPaid;
+}
+
+/* =========================================================
+   PAYMENTS — recorded as Vendor Payments (PaymentOut, paise)
+   linked by poId, so the PO and the Vendor Payments page agree.
+   PO amounts are rupees.
+========================================================= */
+
+export type POPaymentStatus = "Pending" | "Partial" | "Paid";
+
+/** Adds paidAmount / balanceAmount / paymentStatus (rupees) from the linked vendor payments. */
+async function withPaymentSummary<T extends { _id: unknown; totalAmount?: number }>(orders: T[]) {
+  if (!orders.length) return orders as Array<T & { paidAmount: number; balanceAmount: number; paymentStatus: POPaymentStatus }>;
+  const sums = await PaymentOut.aggregate<{ _id: mongoose.Types.ObjectId; paise: number; last: Date }>([
+    { $match: { poId: { $in: orders.map((o) => o._id) }, deletedAt: null } },
+    { $group: { _id: "$poId", paise: { $sum: "$amount" }, last: { $max: "$paidAt" } } },
+  ]);
+  const byId = new Map(sums.map((s) => [String(s._id), s]));
+  return orders.map((o) => {
+    const s = byId.get(String(o._id));
+    const total = o.totalAmount || 0;
+    const paid = s ? round2(s.paise / 100) : 0;
+    const balance = round2(Math.max(0, total - paid));
+    const paymentStatus: POPaymentStatus =
+      paid <= 0 ? "Pending" : paid + 0.005 >= total ? "Paid" : "Partial";
+    return { ...o, paidAmount: paid, balanceAmount: balance, paymentStatus, paymentDate: s?.last ?? null };
+  });
+}
+
+export async function listPurchaseOrderPayments(id: string) {
+  if (!mongoose.isValidObjectId(id)) throw new Error("Invalid purchase order ID");
+  const payments = await PaymentOut.find({ poId: new mongoose.Types.ObjectId(id), deletedAt: null })
+    .sort({ paidAt: -1, createdAt: -1 })
+    .populate("recordedBy", "fullName workEmail")
+    .lean();
+  return payments.map((p: any) => ({
+    _id: String(p._id),
+    amount: round2((p.amount || 0) / 100),
+    paidAt: p.paidAt,
+    method: p.method,
+    transactionId: p.transactionId || "",
+    vendorInvoice: p.vendorInvoice || "",
+    notes: p.notes || "",
+    reconciled: Boolean(p.reconciled),
+    recordedByName: p.recordedBy?.fullName || "",
+    createdAt: p.createdAt,
+  }));
+}
+
+export async function recordPurchaseOrderPayment(
+  id: string,
+  input: RecordPOPaymentInput,
+  ctx: RequestContext,
+) {
+  const po = await getPurchaseOrderById(id);
+  // Like a proforma: a PO is paid through its Purchase Invoice.
+  if (po.documentType !== "purchase_invoice") {
+    throw new ValidationError(
+      "Payments can't be recorded on a purchase order. Convert it to a Purchase Invoice first.",
+    );
+  }
+  if (po.status === "Draft") {
+    throw new ValidationError("Issue the purchase invoice before recording a payment");
+  }
+  if (po.status === "Cancelled") {
+    throw new ValidationError("A cancelled purchase order can't be paid");
+  }
+  const campaignId = po.campaignId && typeof po.campaignId === "object" ? (po.campaignId as any)._id : po.campaignId;
+  if (!campaignId) {
+    throw new ValidationError("Link this purchase order to a campaign before recording a payment");
+  }
+  if (input.amount > po.balanceAmount + 0.005) {
+    throw new ValidationError(
+      `Amount is more than the balance due (₹${po.balanceAmount.toLocaleString("en-IN")})`,
+    );
+  }
+
+  const vendorId = po.vendorId && typeof po.vendorId === "object" ? (po.vendorId as any)._id : po.vendorId;
+  await paymentOutService.createPaymentOut(
+    {
+      campaignId: String(campaignId),
+      vendorId: String(vendorId),
+      poId: id,
+      amount: Math.round(input.amount * 100),
+      paidAt: input.paidAt,
+      method: input.method,
+      category: "media_cost",
+      vendorInvoice: input.vendorInvoice || "",
+      transactionId: input.transactionId || "",
+      notes: input.notes || `Payment for ${po.purchaseInvoiceNumber || po.poNumber}`,
+    },
+    ctx as any,
+  );
+
+  return {
+    order: await getPurchaseOrderById(id),
+    payments: await listPurchaseOrderPayments(id),
+  };
+}
+
+export async function deletePurchaseOrderPayment(id: string, paymentId: string, ctx: RequestContext) {
+  if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(paymentId)) {
+    throw new ValidationError("Invalid payment");
+  }
+  const linked = await PaymentOut.exists({
+    _id: new mongoose.Types.ObjectId(paymentId),
+    poId: new mongoose.Types.ObjectId(id),
+    deletedAt: null,
+  });
+  if (!linked) throw new ValidationError("This payment isn't on this purchase order");
+  await paymentOutService.deletePaymentOut(paymentId, ctx as any);
+  return {
+    order: await getPurchaseOrderById(id),
+    payments: await listPurchaseOrderPayments(id),
+  };
 }
 
 /* =========================================================
@@ -256,21 +488,47 @@ export async function getPurchaseOrderById(
 ========================================================= */
 
 export async function listCampaignOptionsForPO() {
-  return Campaign.find(
-    {},
-    "_id name campaignCode city status startDate endDate",
+  const campaigns = await Campaign.find(
+    { deletedAt: null },
+    "_id name campaignCode city state status startDate endDate clientName leadId",
   )
+    .populate("leadId", "companyName")
     .sort({ createdAt: -1 })
+    .limit(500)
     .lean();
+
+  return campaigns.map((c: any) => ({
+    _id: String(c._id),
+    name: c.name,
+    campaignCode: c.campaignCode,
+    city: c.city,
+    state: c.state || "",
+    status: c.status,
+    startDate: c.startDate,
+    endDate: c.endDate,
+    clientName: c.leadId?.companyName || c.clientName || "",
+  }));
 }
 
 export async function listVendorOptionsForPO() {
-  return Vendor.find(
-    { status: "Active" },
-    "_id name city state status contactPerson mobile",
+  const vendors = await Vendor.find(
+    { status: "Active", deletedAt: null },
+    "_id name citiesServed state status gstNumber primaryContact",
   )
     .sort({ name: 1 })
     .lean();
+
+  return vendors.map((v: any) => ({
+    _id: String(v._id),
+    name: v.name,
+    city: v.citiesServed?.[0] || "",
+    state: v.state || "",
+    address: [v.citiesServed?.[0], v.state].filter(Boolean).join(", "),
+    gstin: v.gstNumber || "",
+    status: v.status,
+    contactPerson: v.primaryContact?.name || "",
+    mobile: v.primaryContact?.phone || "",
+  }));
 }
 
 /* =========================================================
@@ -317,9 +575,19 @@ export async function createPurchaseOrder(
      CAMPAIGN (OPTIONAL)
   ------------------------------------------------------- */
 
+  const userId = getUserId(ctx);
+
   let campaignObjectId: mongoose.Types.ObjectId | null = null;
+  let campaignName = "";
   if (input.campaignId && mongoose.isValidObjectId(input.campaignId)) {
-    campaignObjectId = new mongoose.Types.ObjectId(input.campaignId);
+    const existing = await Campaign.findById(input.campaignId, "name").lean();
+    if (!existing) throw new Error("Campaign not found");
+    campaignObjectId = existing._id as mongoose.Types.ObjectId;
+    campaignName = existing.name;
+  } else if (input.newCampaign) {
+    const created = await createCampaignFromPO(input.newCampaign, userId);
+    campaignObjectId = created._id as mongoose.Types.ObjectId;
+    campaignName = created.name;
   }
 
   /* -------------------------------------------------------
@@ -390,7 +658,11 @@ export async function createPurchaseOrder(
     }
   }
 
-  let totalAmount = Number(input.totalAmount) || 0;
+  // Invoice-style lines: totals are worked out here (subtotal + per-line tax).
+  const taxedLines = lineItems.length > 0 && input.lineItems!.some((li) => li.rate !== undefined);
+  const totals = taxedLines ? purchaseOrderTotals(lineItems) : null;
+
+  let totalAmount = totals?.totalAmount ?? (Number(input.totalAmount) || 0);
   if (!totalAmount) {
     if (lineItems.length > 0) {
       totalAmount = calculateTotal(lineItems);
@@ -399,18 +671,32 @@ export async function createPurchaseOrder(
     }
   }
 
-  const poNumber = await generatePONumber();
+  // A Purchase Invoice made directly (no PO first) uses its MO-PI number as poNumber too,
+  // so the unique index holds; convertedAt stays empty ("not from a PO").
+  const direct = input.documentType === "purchase_invoice";
+  const poNumber = direct ? await generatePurchaseInvoiceNumber() : await generatePONumber();
   const pricingId =
     input.pricingId ||
-    `PR-${poNumber.replace(/^MO-PO-/i, "")}`;
-
-  const userId = getUserId(ctx);
+    `PR-${poNumber.replace(/^MO-P[OI]-/i, "")}`;
 
   const po = await PurchaseOrder.create({
     poNumber,
     pricingId,
+    ...(direct
+      ? {
+          documentType: "purchase_invoice",
+          purchaseInvoiceNumber: poNumber,
+          purchaseInvoiceDate: input.poDate ? new Date(input.poDate) : new Date(),
+        }
+      : {}),
     campaignId: campaignObjectId,
+    campaignName,
     vendorId: new mongoose.Types.ObjectId(input.vendorId),
+    vendorName: vendor.name,
+    ...documentFields(input),
+    ...(await companySnapshot()),
+    subtotal: totals?.subtotal ?? totalAmount,
+    gstAmount: totals?.gstAmount ?? 0,
 
     city: input.city || (vendor as any).city || vendor.citiesServed?.[0] || "",
     spaceType: input.spaceType || "Billboard",
@@ -486,14 +772,29 @@ export async function updatePurchaseOrder(
     }
 
     existing.vendorId = new mongoose.Types.ObjectId(input.vendorId);
+    existing.vendorName = vendor.name;
   }
 
-  if (input.campaignId !== undefined) {
-    existing.campaignId =
-      input.campaignId && mongoose.isValidObjectId(input.campaignId)
-        ? new mongoose.Types.ObjectId(input.campaignId)
-        : null;
+  if (input.campaignId && mongoose.isValidObjectId(input.campaignId)) {
+    const campaign = await Campaign.findById(input.campaignId, "name").lean();
+    if (!campaign) throw new Error("Campaign not found");
+    existing.campaignId = campaign._id as mongoose.Types.ObjectId;
+    existing.campaignName = campaign.name;
+  } else if (input.newCampaign) {
+    const created = await createCampaignFromPO(input.newCampaign, getUserId(ctx));
+    existing.campaignId = created._id as mongoose.Types.ObjectId;
+    existing.campaignName = created.name;
+  } else if (input.campaignId !== undefined) {
+    existing.campaignId = null;
+    existing.campaignName = "";
   }
+
+  existing.set(documentFields(input));
+  if (existing.documentType === "purchase_invoice" && input.poDate) {
+    existing.purchaseInvoiceDate = new Date(input.poDate);
+  }
+  // Drafts pick up the latest Company settings for "Bill From".
+  existing.set(await companySnapshot());
 
   if (input.city !== undefined) existing.city = input.city;
   if (input.spaceType !== undefined) existing.spaceType = input.spaceType;
@@ -535,7 +836,16 @@ export async function updatePurchaseOrder(
 
   if (input.lineItems) {
     existing.lineItems = buildLineItems(input.lineItems);
-    existing.totalAmount = calculateTotal(existing.lineItems);
+    if (input.lineItems.some((li) => li.rate !== undefined)) {
+      const totals = purchaseOrderTotals(existing.lineItems);
+      existing.subtotal = totals.subtotal;
+      existing.gstAmount = totals.gstAmount;
+      existing.totalAmount = totals.totalAmount;
+    } else {
+      existing.totalAmount = calculateTotal(existing.lineItems);
+      existing.subtotal = existing.totalAmount;
+      existing.gstAmount = 0;
+    }
   } else if (input.totalAmount !== undefined) {
     existing.totalAmount = Number(input.totalAmount) || 0;
   } else if (!existing.totalAmount) {
@@ -620,6 +930,67 @@ export async function cancelPurchaseOrder(
   po.updatedBy = getUserId(ctx);
 
   await po.save();
+
+  return getPurchaseOrderById(id);
+}
+/* =========================================================
+   CONVERT TO PURCHASE INVOICE
+   In place, like Proforma → Sales Invoice: the record, its lines and
+   its vendor payments stay; it leaves the PO list for Purchase Invoices.
+========================================================= */
+
+async function generatePurchaseInvoiceNumber(): Promise<string> {
+  const year = new Date().getFullYear();
+  const prefix = `MO-PI-${year}-`;
+  const last = await PurchaseOrder.findOne(
+    { purchaseInvoiceNumber: { $regex: `^${prefix}` } },
+    "purchaseInvoiceNumber",
+  )
+    .sort({ purchaseInvoiceNumber: -1 })
+    .lean();
+  const lastSeq = Number(last?.purchaseInvoiceNumber?.slice(prefix.length)) || 0;
+  return `${prefix}${String(lastSeq + 1).padStart(4, "0")}`;
+}
+
+export async function convertToPurchaseInvoice(
+  id: string,
+  input: ConvertToPurchaseInvoiceInput,
+  ctx: RequestContext,
+) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new ValidationError("Invalid purchase order ID");
+  }
+
+  const po = await PurchaseOrder.findById(id);
+  if (!po) {
+    throw new ValidationError("Purchase order not found");
+  }
+  if (po.documentType === "purchase_invoice") {
+    throw new ValidationError(`${po.poNumber} is already Purchase Invoice ${po.purchaseInvoiceNumber}`);
+  }
+  if (po.status === "Draft") {
+    throw new ValidationError("Issue the purchase order before converting it to a Purchase Invoice");
+  }
+  if (po.status === "Cancelled") {
+    throw new ValidationError("A cancelled purchase order can't be converted");
+  }
+
+  // Two people converting at once could pick the same number: retry on the unique index.
+  for (let attempt = 0; ; attempt += 1) {
+    po.documentType = "purchase_invoice";
+    po.purchaseInvoiceNumber = await generatePurchaseInvoiceNumber();
+    po.purchaseInvoiceDate = input.invoiceDate ? new Date(input.invoiceDate) : new Date();
+    po.vendorInvoiceNumber = input.vendorInvoiceNumber || "";
+    po.convertedAt = new Date();
+    po.convertedBy = getUserId(ctx);
+    po.updatedBy = getUserId(ctx);
+    try {
+      await po.save();
+      break;
+    } catch (err: any) {
+      if (err?.code !== 11000 || attempt >= 4) throw err;
+    }
+  }
 
   return getPurchaseOrderById(id);
 }

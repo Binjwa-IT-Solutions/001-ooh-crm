@@ -49,6 +49,11 @@ export interface HrDashboardData {
     total: number;
     endingSoon: { id: string; name: string; department: string | null; endDate: string; daysLeft: number }[];
   };
+  /** Everyone on an internship; endingSoon = within 30 days or overdue. */
+  internship?: {
+    total: number;
+    endingSoon: { id: string; name: string; department: string | null; endDate: string; daysLeft: number }[];
+  };
   today: {
     date: string;
     isSunday: boolean;

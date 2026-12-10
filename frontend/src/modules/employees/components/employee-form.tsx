@@ -17,6 +17,8 @@ import {
   EMPLOYEE_STATUSES,
   EMPLOYMENT_TYPES,
   MIN_PROBATION_MONTHS,
+  MIN_INTERNSHIP_MONTHS,
+  MAX_INTERNSHIP_MONTHS,
   type Department,
   type Employee,
   type EmployeeDocument,
@@ -59,6 +61,8 @@ const EMPTY: EmployeeFormValues = {
   address: '',
   onProbation: false,
   probationMonths: String(MIN_PROBATION_MONTHS),
+  onInternship: false,
+  internshipMonths: '6',
   createLogin: true,
   loginRole: 'employee',
   loginPassword: '',
@@ -92,6 +96,8 @@ function fromEmployee(employee: Employee): EmployeeFormValues {
     address: employee.address ?? '',
     onProbation: Boolean(employee.onProbation),
     probationMonths: String(employee.probationMonths ?? MIN_PROBATION_MONTHS),
+    onInternship: Boolean(employee.onInternship),
+    internshipMonths: String(employee.internshipMonths ?? 6),
     // Creating a login is only offered on the create form; on edit this is their current role
     createLogin: false,
     loginRole: employee.login?.role ?? 'employee',
@@ -100,10 +106,10 @@ function fromEmployee(employee: Employee): EmployeeFormValues {
   };
 }
 
-/** Joining date + months, as a readable date (preview of the probation end). */
-function probationEndPreview(dateOfJoining: string, months: string): string | null {
+/** Joining date + months, as a readable date (preview of the probation / internship end). */
+function probationEndPreview(dateOfJoining: string, months: string, minMonths = MIN_PROBATION_MONTHS): string | null {
   const m = Number(months);
-  if (!dateOfJoining || !Number.isInteger(m) || m < MIN_PROBATION_MONTHS) return null;
+  if (!dateOfJoining || !Number.isInteger(m) || m < minMonths) return null;
   const start = new Date(`${dateOfJoining}T00:00:00`);
   if (Number.isNaN(start.getTime())) return null;
   const day = start.getDate();
@@ -329,6 +335,15 @@ export function EmployeeForm({
         errors.probationMonths = 'Probation cannot be longer than 24 months';
       }
     }
+    if (canManageProbation && values.onInternship) {
+      const m = Number(values.internshipMonths);
+      if (!Number.isInteger(m) || m < MIN_INTERNSHIP_MONTHS) {
+        errors.internshipMonths = 'Enter the internship length in whole months';
+      } else if (m > MAX_INTERNSHIP_MONTHS) {
+        errors.internshipMonths = `Internship cannot be longer than ${MAX_INTERNSHIP_MONTHS} months`;
+      }
+      if (values.onProbation) errors.internshipMonths = 'Choose either intern or probation, not both';
+    }
     if (canCreateLogin && values.createLogin) {
       if (!values.loginRole) errors['login.role'] = 'Pick a role';
       if (values.loginPassword.length < 8) errors['login.password'] = 'Password must be at least 8 characters';
@@ -357,6 +372,7 @@ export function EmployeeForm({
       const toSend: EmployeeFormValues = {
         ...values,
         onProbation: canManageProbation ? values.onProbation : undefined,
+        onInternship: canManageProbation ? values.onInternship : undefined,
         createLogin: canCreateLogin && values.createLogin,
       };
       if (isSelfCompletion) {
@@ -640,7 +656,10 @@ export function EmployeeForm({
               <input
                 type="checkbox"
                 checked={Boolean(values.onProbation)}
-                onChange={(e) => set('onProbation', e.target.checked)}
+                onChange={(e) => {
+                  set('onProbation', e.target.checked);
+                  if (e.target.checked) set('onInternship', false);
+                }}
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#6E1D1D] cursor-pointer"
               />
               <span>
@@ -684,6 +703,73 @@ export function EmployeeForm({
                   <span className="text-slate-500">Probation ends on</span>
                   <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {probationEndPreview(values.dateOfJoining, values.probationMonths) ??
+                      (values.dateOfJoining ? '—' : 'Set the date of joining first')}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {canManageProbation && (
+        <Section
+          title="Internship"
+          description="Interns get leave like probation (outside the allocated pool). Their salary slips are always marked Needs review: HR enters the amount to pay — no PF, ESI or attendance deductions."
+        >
+          <div className="sm:col-span-2 space-y-3">
+            <label className="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(values.onInternship)}
+                onChange={(e) => {
+                  set('onInternship', e.target.checked);
+                  if (e.target.checked) {
+                    set('onProbation', false);
+                    set('employmentType', 'Intern' as EmploymentType);
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#6E1D1D] cursor-pointer"
+              />
+              <span>
+                <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">This person is an intern</span>
+                {isEdit && employee?.onInternship && !values.onInternship && (
+                  <span className="block text-xs text-amber-700 mt-0.5">
+                    Saving will end their internship now (they become Full-time).
+                  </span>
+                )}
+                {isEdit && !employee?.onInternship && employee?.internshipEndedAt && (
+                  <span className="block text-xs text-emerald-700 mt-0.5">
+                    Internship ended on{' '}
+                    {new Date(employee.internshipEndedAt).toLocaleDateString('en-IN', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                    .
+                  </span>
+                )}
+              </span>
+            </label>
+
+            {values.onInternship && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="Internship length (months)"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_INTERNSHIP_MONTHS}
+                  max={MAX_INTERNSHIP_MONTHS}
+                  value={values.internshipMonths}
+                  error={fieldErrors.internshipMonths}
+                  hint="HR is reminded 7 days before it ends."
+                  onChange={(e) => set('internshipMonths', e.target.value.replace(/\D/g, '').slice(0, 2))}
+                  required
+                />
+                <div className="flex flex-col justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+                  <span className="text-slate-500">Internship ends on</span>
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {probationEndPreview(values.dateOfJoining, values.internshipMonths, MIN_INTERNSHIP_MONTHS) ??
                       (values.dateOfJoining ? '—' : 'Set the date of joining first')}
                   </span>
                 </div>

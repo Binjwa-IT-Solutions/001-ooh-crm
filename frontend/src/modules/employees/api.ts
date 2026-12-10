@@ -34,6 +34,15 @@ export interface WorkSummary {
   totalOpen: number;
 }
 
+export interface TransferTarget {
+  id: string;
+  fullName: string;
+  designation: string;
+  employeeCode: string;
+  department: string | null;
+  role: string;
+}
+
 export interface TransferWorkResult {
   toEmployeeId: string;
   toName: string;
@@ -126,6 +135,14 @@ function toPayload(values: EmployeeFormValues): Record<string, unknown> {
     payload.onProbation = values.onProbation;
     if (values.onProbation && values.probationMonths?.trim()) {
       payload.probationMonths = Number(values.probationMonths);
+    }
+  }
+
+  // Internship: same idea — unticking it on edit ends the internship.
+  if (typeof values.onInternship === 'boolean') {
+    payload.onInternship = values.onInternship;
+    if (values.onInternship && values.internshipMonths?.trim()) {
+      payload.internshipMonths = Number(values.internshipMonths);
     }
   }
 
@@ -261,6 +278,12 @@ export const employeesApi = {
       })
       .then((res) => res.employee),
 
+  /** HR / admin / GM: end someone's internship (they become Full-time unless another type is given). */
+  endInternship: (id: string, data: { note?: string; employmentType?: 'Full-time' | 'Part-time' | 'Contract' } = {}) =>
+    api
+      .post<{ employee: Employee }>(`/api/employees/${id}/end-internship`, data)
+      .then((res) => res.employee),
+
   /** HR / admin: end someone's probation now (confirm them). */
   endProbation: (id: string, note?: string) =>
     api
@@ -296,6 +319,12 @@ export const employeesApi = {
   /** What this person currently holds (leads, quotations, tasks, reports). */
   workSummary: (id: string) =>
     api.get<{ summary: WorkSummary }>(`/api/employees/${id}/work-summary`).then((r) => r.summary),
+
+  /** Who may receive this person's work: Admin, GM, or the same department. */
+  transferTargets: (id: string) =>
+    api
+      .get<{ targets: TransferTarget[] }>(`/api/employees/${id}/transfer-targets`)
+      .then((r) => r.targets),
 
   /** Hand this person's work to another active employee. */
   transferWork: (id: string, toEmployeeId: string, includeClosedLeads: boolean) =>

@@ -59,6 +59,12 @@ export interface Employee {
   probationEndDate?: string | null;
   /** When probation was ended / confirmed. */
   probationEndedAt?: string | null;
+  /** Intern (set by HR / admin / GM): stipend slips, leave outside the pool like probation. */
+  onInternship?: boolean;
+  internshipMonths?: number | null;
+  /** ISO date the internship ends (joining date + months). */
+  internshipEndDate?: string | null;
+  internshipEndedAt?: string | null;
   emergencyContact?: { name?: string; relationship?: string; mobile?: string };
   address?: string;
   documents?: EmployeeDocument[];
@@ -259,6 +265,9 @@ export interface EmployeeFormValues {
   /** Probation (HR / admin only; undefined = don't send). Months is a string while typing; minimum 3. */
   onProbation?: boolean;
   probationMonths: string;
+  /** Internship (HR / admin only; undefined = don't send). */
+  onInternship?: boolean;
+  internshipMonths: string;
   /** Create form only: also create a login account with this role and password. */
   createLogin: boolean;
   loginRole: string;
@@ -268,3 +277,7 @@ export interface EmployeeFormValues {
 
 /** Shortest probation HR can set (matches the server). */
 export const MIN_PROBATION_MONTHS = 3;
+
+/** Internship length limits (match the server). */
+export const MIN_INTERNSHIP_MONTHS = 1;
+export const MAX_INTERNSHIP_MONTHS = 24;

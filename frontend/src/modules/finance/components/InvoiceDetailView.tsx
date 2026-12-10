@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { taxBreakdown, taxLabel } from '@/modules/finance/tax';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   Download,
   Printer,
@@ -15,7 +16,6 @@ import {
   CheckCircle,
   Clock,
   Building2,
-  CreditCard,
   FileText,
   AlertTriangle,
   ArrowLeft,
@@ -25,12 +25,13 @@ import {
 } from 'lucide-react';
 import type { Invoice } from '../types';
 import { invoicesApi } from '../api';
-import { formatCurrency, formatDate } from '../utils/formatters';
+import { formatPaiseAmount, formatDate } from '../utils/formatters';
 import { InvoiceEditHistoryModal } from './InvoiceEditHistoryModal';
 import { PaymentInModal } from './PaymentInModal';
 import { COMPANY, DEFAULT_PLACE_OF_SUPPLY } from '@/shared/company';
 import { useCompanySignature } from '@/shared/document-signature';
-import { useCompanyAddressLines } from '@/shared/company-profile';
+import { useCompanyAddressLines, useDocumentBank } from '@/shared/company-profile';
+import { DocumentBankBlock, resolveDocumentBank } from '@/shared/document-bank-block';
 import { SignatureBlock } from '@/shared/signature-block';
 
 interface InvoiceDetailViewProps {
@@ -41,7 +42,9 @@ interface InvoiceDetailViewProps {
 export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps) {
   const companySignature = useCompanySignature();
   const companyAddressLines = useCompanyAddressLines();
+  const companyBank = useDocumentBank();
   const router = useRouter();
+  const pathname = usePathname();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -72,15 +75,20 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
   };
 
   const handleConvert = async () => {
+    if (converting) return;
     setConverting(true);
     setActionError(null);
     try {
       const res = await invoicesApi.convertToSalesInvoice(invoice.id);
-      if (res.invoice?.id) {
-        router.push(`/finance/invoices/${res.invoice.id}`);
-      }
+      const target = `/finance/invoices/${res.invoice?.id || invoice.id}`;
+      // The proforma is converted in place (same id). When we're already on that
+      // URL, navigating does nothing — reload the data instead, or the button
+      // would stay on "Converting..." forever.
+      if (pathname === target) onRefresh?.();
+      else router.push(target);
     } catch (err: any) {
       setActionError(err?.message || 'Failed to convert to Sales Invoice');
+    } finally {
       setConverting(false);
     }
   };
@@ -164,8 +172,9 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
             </button>
           )}
 
-          {/* Record Payment In (if not fully paid and not cancelled) */}
-          {!isFullyPaid && invoice.status !== 'Cancelled' && (
+          {/* Record Payment In — sales invoices only (a proforma is just a reference
+              estimate; payments go on the tax invoice it is converted into) */}
+          {!isProforma && !isFullyPaid && invoice.status !== 'Cancelled' && (
             <button
               type="button"
               onClick={() => setPaymentModalOpen(true)}
@@ -280,13 +289,22 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
         </button>
       </div>
 
-      {/* Payment & Balance Status Card */}
+      {/* Proforma = reference only: no payments are taken against it */}
+      {isProforma && (
+        <div className="print:hidden rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-800">
+          <strong>Proforma invoice — for reference only.</strong> Payments can&apos;t be recorded here. Use{' '}
+          <strong>Convert to Tax Invoice</strong> when the client confirms, then record payments on the tax invoice.
+        </div>
+      )}
+
+      {/* Payment & Balance Status Card (sales invoices only) */}
+      {!isProforma && (
       <div className="print:hidden rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-3">
           <div>
             <h3 className="text-xs font-bold tracking-wider text-slate-500 uppercase">Payment Summary</h3>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-xl font-bold text-slate-900">{formatCurrency(invoice.totalAmount)}</span>
+              <span className="text-xl font-bold text-slate-900">{formatPaiseAmount(invoice.totalAmount)}</span>
               <span className="text-xs text-slate-500">total invoice value</span>
             </div>
           </div>
@@ -294,12 +312,12 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
           <div className="flex items-center gap-6 text-right">
             <div>
               <span className="text-[11px] text-slate-500 block">Received Amount</span>
-              <span className="text-base font-bold text-emerald-600">{formatCurrency(invoice.amountReceived)}</span>
+              <span className="text-base font-bold text-emerald-600">{formatPaiseAmount(invoice.amountReceived)}</span>
             </div>
             <div>
               <span className="text-[11px] text-slate-500 block">Balance Pending</span>
               <span className={`text-base font-bold ${invoice.balanceAmount > 0 ? 'text-[#6E1D1D]' : 'text-slate-900'}`}>
-                {formatCurrency(invoice.balanceAmount)}
+                {formatPaiseAmount(invoice.balanceAmount)}
               </span>
             </div>
           </div>
@@ -319,6 +337,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
           <span>Due date: {formatDate(invoice.dueDate)}</span>
         </div>
       </div>
+      )}
 
       {/* Actual Printable Invoice Document Layout */}
       <div className="invoice-document rounded-2xl border border-slate-200 bg-white p-8 sm:p-12 shadow-sm print:shadow-none print:border-none print:p-0">
@@ -433,19 +452,19 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
                             <p className="text-[11px] text-slate-500 whitespace-pre-line mt-0.5">{item.description}</p>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-center text-slate-600 font-mono">{item.hsn || '998361'}</td>
+                        <td className="py-3 px-3 text-center text-slate-600 font-mono">{item.hsn || '-'}</td>
                         <td className="py-3 px-3 text-center text-slate-800 font-medium">
-                          {item.quantity} {item.unit}
+                          {item.quantity} {item.unit && item.unit !== 'Nos' ? item.unit : ''}
                         </td>
                         {hasDiscount && (
                           <td className="py-3 px-3 text-right text-emerald-700 font-medium">
-                            {(item.discount || 0) > 0 ? `-${formatCurrency(item.discount || 0)}` : '—'}
+                            {(item.discount || 0) > 0 ? `-${formatPaiseAmount(item.discount || 0)}` : '—'}
                           </td>
                         )}
-                        <td className="py-3 px-3 text-right text-slate-800 font-medium">{formatCurrency(item.rate)}</td>
-                        <td className="py-3 px-3 text-right text-slate-600 font-medium">{item.taxPercent}%</td>
-                        <td className="py-3 px-3 text-right text-slate-600">{formatCurrency(item.taxAmount)}</td>
-                        <td className="py-3 px-3 text-right font-bold text-slate-900">{formatCurrency(item.amount)}</td>
+                        <td className="py-3 px-3 text-right text-slate-800 font-medium">{formatPaiseAmount(item.rate)}</td>
+                        <td className="py-3 px-3 text-right text-slate-600 font-medium">{taxLabel(item.taxPercent, item.taxType ?? 'GST')}</td>
+                        <td className="py-3 px-3 text-right text-slate-600">{formatPaiseAmount(item.taxAmount)}</td>
+                        <td className="py-3 px-3 text-right font-bold text-slate-900">{formatPaiseAmount(item.amount)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -459,42 +478,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 pt-4 border-t border-slate-200">
           {/* Bank Details & Terms */}
           <div className="space-y-4 text-xs text-slate-600">
-            {invoice.bankDetails?.accountNumber && (
-              <div className="rounded-lg bg-slate-50 p-3.5 border border-slate-200/80">
-                <h4 className="font-bold text-slate-900 mb-1.5 flex items-center gap-1.5">
-                  <CreditCard className="h-3.5 w-3.5 text-[#6E1D1D]" />
-                  Bank Account for RTGS / NEFT / IMPS
-                </h4>
-                <div className="grid grid-cols-2 gap-y-1 text-[11px]">
-                  {invoice.bankDetails.bankName && (
-                    <>
-                      <span className="text-slate-500">Bank Name:</span>
-                      <span className="font-semibold text-slate-800">{invoice.bankDetails.bankName}</span>
-                    </>
-                  )}
-                  {invoice.bankDetails.accountHolderName && (
-                    <>
-                      <span className="text-slate-500">A/C Holder:</span>
-                      <span className="font-semibold text-slate-800">{invoice.bankDetails.accountHolderName}</span>
-                    </>
-                  )}
-                  <span className="text-slate-500">Account No:</span>
-                  <span className="font-mono font-bold text-slate-900">{invoice.bankDetails.accountNumber}</span>
-                  {invoice.bankDetails.ifsc && (
-                    <>
-                      <span className="text-slate-500">IFSC Code:</span>
-                      <span className="font-mono font-semibold text-slate-800">{invoice.bankDetails.ifsc}</span>
-                    </>
-                  )}
-                  {invoice.bankDetails.branch && (
-                    <>
-                      <span className="text-slate-500">Branch:</span>
-                      <span className="text-slate-800">{invoice.bankDetails.branch}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
+            <DocumentBankBlock bank={resolveDocumentBank(companyBank, invoice.bankDetails)} />
 
             {invoice.termsAndConditions && (
               <div>
@@ -519,7 +503,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
           <div className="space-y-2 text-xs">
             <div className="flex justify-between text-slate-600">
               <span>Subtotal (Base Value):</span>
-              <span className="font-semibold text-slate-900">{formatCurrency(invoice.subtotal)}</span>
+              <span className="font-semibold text-slate-900">{formatPaiseAmount(invoice.subtotal)}</span>
             </div>
 
             {(() => {
@@ -527,7 +511,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
               return totalItemDiscount > 0 ? (
                 <div className="flex justify-between text-emerald-700">
                   <span>Item Discount (-):</span>
-                  <span>-{formatCurrency(totalItemDiscount)}</span>
+                  <span>-{formatPaiseAmount(totalItemDiscount)}</span>
                 </div>
               ) : null;
             })()}
@@ -535,57 +519,75 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
             {invoice.discount > 0 && (
               <div className="flex justify-between text-emerald-700">
                 <span>Discount:</span>
-                <span>-{formatCurrency(invoice.discount)}</span>
+                <span>-{formatPaiseAmount(invoice.discount)}</span>
               </div>
             )}
 
             {invoice.additionalCharges > 0 && (
               <div className="flex justify-between text-slate-600">
                 <span>Additional Charges:</span>
-                <span>+{formatCurrency(invoice.additionalCharges)}</span>
+                <span>+{formatPaiseAmount(invoice.additionalCharges)}</span>
               </div>
             )}
 
             <div className="flex justify-between border-t border-slate-100 pt-1.5 font-medium text-slate-700">
               <span>Taxable Amount:</span>
-              <span>{formatCurrency(invoice.taxableAmount)}</span>
+              <span>{formatPaiseAmount(invoice.taxableAmount)}</span>
             </div>
 
+            {/* GST split half CGST + half SGST; IGST whole — grouped by rate */}
+
+            {taxBreakdown(invoice.items.map((it) => ({ rate: it.taxPercent, type: it.taxType ?? 'GST', tax: it.taxAmount }))).map((row) => (
+
+              <div key={row.label} className="flex justify-between text-slate-500">
+
+                <span className="pl-2">{row.label}:</span>
+
+                <span>{formatPaiseAmount(Math.round(row.amount))}</span>
+
+              </div>
+
+            ))}
+
             <div className="flex justify-between text-slate-600">
-              <span>GST Total:</span>
-              <span className="font-semibold text-slate-900">{formatCurrency(invoice.taxAmount)}</span>
+              <span>Total Tax:</span>
+              <span className="font-semibold text-slate-900">{formatPaiseAmount(invoice.taxAmount)}</span>
             </div>
 
             {invoice.tcs > 0 && (
               <div className="flex justify-between text-slate-600">
                 <span>TCS (+):</span>
-                <span>+{formatCurrency(invoice.tcs)}</span>
+                <span>+{formatPaiseAmount(invoice.tcs)}</span>
               </div>
             )}
 
             {invoice.roundOff !== 0 && (
               <div className="flex justify-between text-slate-500">
                 <span>Round Off:</span>
-                <span>{invoice.roundOff > 0 ? `+${formatCurrency(invoice.roundOff)}` : formatCurrency(invoice.roundOff)}</span>
+                <span>{invoice.roundOff > 0 ? `+${formatPaiseAmount(invoice.roundOff)}` : formatPaiseAmount(invoice.roundOff)}</span>
               </div>
             )}
 
             <div className="flex justify-between border-t-2 border-slate-300 pt-2 text-sm font-bold text-slate-900">
               <span>Grand Total:</span>
-              <span className="text-base text-[#6E1D1D]">{formatCurrency(invoice.totalAmount)}</span>
+              <span className="text-base text-[#6E1D1D]">{formatPaiseAmount(invoice.totalAmount)}</span>
             </div>
 
-            <div className="flex justify-between text-emerald-600 font-semibold border-t border-slate-100 pt-1.5">
-              <span>Amount Received:</span>
-              <span>{formatCurrency(invoice.amountReceived)}</span>
-            </div>
+            {!isProforma && (
+              <>
+                <div className="flex justify-between text-emerald-600 font-semibold border-t border-slate-100 pt-1.5">
+                  <span>Amount Received:</span>
+                  <span>{formatPaiseAmount(invoice.amountReceived)}</span>
+                </div>
 
-            <div className="flex justify-between text-slate-900 font-bold border-t border-slate-200 pt-1.5">
-              <span>Balance Due:</span>
-              <span className={invoice.balanceAmount > 0 ? 'text-[#6E1D1D]' : 'text-emerald-700'}>
-                {formatCurrency(invoice.balanceAmount)}
-              </span>
-            </div>
+                <div className="flex justify-between text-slate-900 font-bold border-t border-slate-200 pt-1.5">
+                  <span>Balance Due:</span>
+                  <span className={invoice.balanceAmount > 0 ? 'text-[#6E1D1D]' : 'text-emerald-700'}>
+                    {formatPaiseAmount(invoice.balanceAmount)}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -599,7 +601,8 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
         </div>
       </div>
 
-      {/* Payment History Section (Hidden in Print) */}
+      {/* Payment History Section (Hidden in Print; sales invoices only) */}
+      {!isProforma && (
       <div className="print:hidden rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -634,7 +637,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
                     <td className="py-2.5 px-3 font-mono text-slate-600">{p.transactionId || '—'}</td>
                     <td className="py-2.5 px-3 text-slate-500 max-w-xs truncate">{p.notes || '—'}</td>
                     <td className="py-2.5 px-3 text-right font-bold text-emerald-600">
-                      {formatCurrency(p.amount)}
+                      {formatPaiseAmount(p.amount)}
                     </td>
                     <td className="py-2.5 px-3 text-center">
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800">
@@ -663,6 +666,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
           </div>
         )}
       </div>
+      )}
 
       {/* Audit History Modal */}
       <InvoiceEditHistoryModal

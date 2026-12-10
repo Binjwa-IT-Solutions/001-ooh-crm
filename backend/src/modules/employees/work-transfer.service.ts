@@ -71,6 +71,59 @@ function heldBy(userId: Types.ObjectId) {
   return { $or: [{ assignedTo: userId }, { claimedBy: userId }] };
 }
 
+/**
+ * Who may receive someone's work (decided 2026-12-09): Admin, the General Manager,
+ * or an employee of the SAME department (its manager or executives) — never another
+ * department (Sales leads must not land with HR). The receiver must be active and
+ * have an active CRM login, since leads and tasks belong to a login.
+ */
+export interface TransferTarget {
+  id: string;
+  fullName: string;
+  designation: string;
+  employeeCode: string;
+  department: string | null;
+  role: string;
+}
+
+async function eligibleTargets(source: {
+  _id: Types.ObjectId;
+  department?: string | null;
+}): Promise<TransferTarget[]> {
+  const candidates = await Employee.find({
+    _id: { $ne: source._id },
+    status: 'Active',
+    deletedAt: null,
+    userId: { $ne: null },
+  }).select('fullName designation employeeCode department userId');
+  if (!candidates.length) return [];
+
+  const users = await AuthUser.find({
+    _id: { $in: candidates.map((c) => c.userId).filter((v): v is Types.ObjectId => Boolean(v)) },
+    deletedAt: null,
+    status: 'Active',
+  }).select('role');
+  const roleByUser = new Map(users.map((u) => [String(u._id), u.role as string]));
+
+  const sourceDept = source.department ?? null;
+  return candidates
+    .filter((c) => {
+      const role = roleByUser.get(String(c.userId));
+      if (!role) return false; // no active login
+      if (isAdminLike(role)) return true;
+      return Boolean(sourceDept) && c.department === sourceDept;
+    })
+    .map((c) => ({
+      id: String(c._id),
+      fullName: c.fullName,
+      designation: c.designation ?? '',
+      employeeCode: c.employeeCode,
+      department: c.department ?? null,
+      role: roleByUser.get(String(c.userId))!,
+    }))
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
+}
+
 async function loadEmployee(id: string) {
   const employee = await Employee.findOne({ _id: toObjectId(id), deletedAt: null });
   if (!employee) throw new NotFoundError('Employee not found');
@@ -83,6 +136,13 @@ export const workTransferService = {
     assertCanTransfer(ctx);
     const employee = await loadEmployee(id);
     return summaryFor(employee._id as Types.ObjectId, employee.userId ?? null);
+  },
+
+  /** The people this employee's work may be handed to (see eligibleTargets). */
+  async targets(id: string, ctx: RequestContext): Promise<TransferTarget[]> {
+    assertCanTransfer(ctx);
+    const employee = await loadEmployee(id);
+    return eligibleTargets(employee);
   },
 
   async transfer(
@@ -100,6 +160,13 @@ export const workTransferService = {
     const target = await loadEmployee(input.toEmployeeId);
     if (target.status !== 'Active') {
       throw new ConflictError(`${target.fullName} is not active. Transfer work to an active employee.`);
+    }
+    const allowed = await eligibleTargets(source);
+    if (!allowed.some((t) => t.id === String(target._id))) {
+      throw new ForbiddenError(
+        `${source.fullName}'s work can only go to Admin, the General Manager, or someone in the ` +
+          `${source.department ?? 'same'} department with an active login. ${target.fullName} is not one of them.`,
+      );
     }
     const targetUser = target.userId
       ? await AuthUser.findOne({ _id: target.userId, deletedAt: null, status: 'Active' })

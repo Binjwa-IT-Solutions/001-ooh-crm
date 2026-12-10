@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, Suspense } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   CreditCard,
   CheckCircle2,
@@ -21,20 +21,21 @@ import PurchaseOrderTable from "@/modules/purchase-orders/components/PurchaseOrd
 import PurchaseOrderForm from "@/modules/purchase-orders/components/PurchaseOrderForm";
 import PurchaseOrderDetails from "@/modules/purchase-orders/components/PurchaseOrderDetails";
 import PurchaseOrderDocument from "@/modules/purchase-orders/components/PurchaseOrderDocument";
-import PurchaseOrderTracking from "@/modules/purchase-orders/components/PurchaseOrderTracking";
-import FlowStepper, { type FlowStep } from "@/modules/purchase-orders/components/FlowStepper";
+import type { FlowStep } from "@/modules/purchase-orders/components/FlowStepper";
 import { useAuth } from "@/shared/auth/auth-context";
 import { formatAmount } from "@/modules/purchase-orders/format";
 
-import type {
-  PurchaseOrder,
-  PurchaseOrderFormData,
+import {
+  isPurchaseInvoice,
+  type PurchaseOrder,
+  type PurchaseOrderFormData,
 } from "@/modules/purchase-orders/types";
 
 function PurchaseOrdersContent() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("purchase_orders.manage");
+  const canManage = hasPermission("purchase_orders.manage") || hasPermission("finance.manage");
 
   // Search & Filter state
   const [search, setSearch] = useState("");
@@ -54,7 +55,7 @@ function PurchaseOrdersContent() {
   }, [search]);
 
   const {
-    orders,
+    orders: allOrders,
     loading,
     saving,
     error,
@@ -62,14 +63,19 @@ function PurchaseOrdersContent() {
     editOrder,
     issueOrder,
     cancelOrder,
+    loadOrders,
   } = usePurchaseOrders({
     search: debouncedSearch,
     status: status || undefined,
   });
 
+  // Converted ones are Purchase Invoices now (Invoices → Purchase Invoices), not POs.
+  const orders = useMemo(() => allOrders.filter((o) => !isPurchaseInvoice(o)), [allOrders]);
+
   // Flow State: 1 = Dashboard, 2 = Create, 3 = Details, 4 = Document PDF, 5 = Tracking
   const [currentStep, setCurrentStep] = useState<FlowStep>(1);
   const [activeOrder, setActiveOrder] = useState<PurchaseOrder | null>(null);
+  const [printOnOpen, setPrintOnOpen] = useState(false);
 
   // Check URL query parameters for step or id
   useEffect(() => {
@@ -78,18 +84,22 @@ function PurchaseOrdersContent() {
 
     if (queryStep) {
       const stepNum = Number(queryStep);
+      // Step 5 (payment tracking) now lives on the PO view itself.
       if (stepNum >= 1 && stepNum <= 5) {
-        setCurrentStep(stepNum as FlowStep);
+        setCurrentStep((stepNum === 5 ? 3 : stepNum) as FlowStep);
       }
     }
 
-    if (queryId && orders.length > 0) {
-      const found = orders.find((o) => o._id === queryId || o.poNumber === queryId);
+    // A Purchase Invoice still opens here by id (from Invoices → Purchase Invoices).
+    if (queryId && allOrders.length > 0) {
+      const found = allOrders.find(
+        (o) => o._id === queryId || o.poNumber === queryId || o.purchaseInvoiceNumber === queryId,
+      );
       if (found) {
         setActiveOrder(found);
       }
     }
-  }, [searchParams, orders]);
+  }, [searchParams, allOrders]);
 
   // Executive Dashboard KPIs computed across all orders
   const metrics = useMemo(() => {
@@ -245,7 +255,7 @@ function PurchaseOrdersContent() {
 
   function handleTrack(order: PurchaseOrder) {
     setActiveOrder(order);
-    setCurrentStep(5);
+    setCurrentStep(3);
   }
 
   function handleEdit(order: PurchaseOrder) {
@@ -316,14 +326,6 @@ function PurchaseOrdersContent() {
   return (
     <main className="min-h-screen bg-gray-50/50 p-4 md:p-6 pb-16 print:p-0 print:m-0 print:bg-white print:min-h-0">
       <div className="mx-auto max-w-7xl space-y-6 print:max-w-none print:w-full print:space-y-0 print:m-0 print:p-0">
-        {/* Flow Stepper (Visible across all steps for clear 1-2-3-4-5 progress) */}
-        <div className="print:hidden">
-          <FlowStepper
-            currentStep={currentStep}
-            hasActiveOrder={!!activeOrder}
-            onSelectStep={(step) => setCurrentStep(step)}
-          />
-        </div>
 
         {/* STEP 1: Rich Executive Dashboard */}
         {currentStep === 1 && (
@@ -603,14 +605,26 @@ function PurchaseOrdersContent() {
         {/* STEP 3: Purchase Order Details */}
         {currentStep === 3 && activeOrder && (
           <PurchaseOrderDetails
+            key={activeOrder._id}
             order={activeOrder}
-            onBack={() => setCurrentStep(1)}
-            onEdit={() => setCurrentStep(2)}
-            onIssue={async () => {
-              const updated = await issueOrder(activeOrder._id);
-              if (updated) setActiveOrder(updated);
+            onBack={() => {
+              if (isPurchaseInvoice(activeOrder) && hasPermission("finance.view_payments")) {
+                router.push("/finance/invoices?tab=purchase_invoices");
+              } else {
+                setCurrentStep(1);
+              }
             }}
-            onNext={() => setCurrentStep(4)} // Moves to Step 4 Document PDF
+            onEdit={() => setCurrentStep(2)}
+            onIssue={() => handleIssue(activeOrder)}
+            onCancel={() => handleCancel(activeOrder)}
+            onDocument={(print) => {
+              setPrintOnOpen(Boolean(print));
+              setCurrentStep(4);
+            }}
+            onOrderUpdated={(updated) => {
+              setActiveOrder(updated);
+              void loadOrders();
+            }}
           />
         )}
 
@@ -618,18 +632,11 @@ function PurchaseOrdersContent() {
         {currentStep === 4 && activeOrder && (
           <PurchaseOrderDocument
             order={activeOrder}
-            onBack={() => setCurrentStep(3)}
-            onNext={() => setCurrentStep(5)} // Moves to Step 5 Payment Tracking
-          />
-        )}
-
-        {/* STEP 5: Payment & Invoice Tracking */}
-        {currentStep === 5 && activeOrder && (
-          <PurchaseOrderTracking
-            order={activeOrder}
-            onBack={() => setCurrentStep(4)}
-            onGoToDashboard={() => setCurrentStep(1)}
-            onOrderUpdated={(updated) => setActiveOrder(updated)}
+            autoPrint={printOnOpen}
+            onBack={() => {
+              setPrintOnOpen(false);
+              setCurrentStep(3);
+            }}
           />
         )}
       </div>

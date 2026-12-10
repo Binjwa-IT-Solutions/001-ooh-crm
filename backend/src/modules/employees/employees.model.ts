@@ -87,6 +87,18 @@ export interface IEmployee extends BaseDocument {
   probationEndedBy?: Types.ObjectId | null;
   /** When HR was reminded that probation is about to end (once per end date). */
   probationReminderSentAt?: Date | null;
+
+  // --- Internship. Set and ended by HR / admin / General Manager. ---
+  // Leave works like probation (outside the allocated pool); salary slips are a
+  // stipend HR enters by hand — no PF / ESI / attendance deductions.
+  onInternship?: boolean;
+  /** Length of the internship in months. */
+  internshipMonths?: number | null;
+  /** dateOfJoining + internshipMonths. */
+  internshipEndDate?: Date | null;
+  internshipEndedAt?: Date | null;
+  internshipEndedBy?: Types.ObjectId | null;
+  internshipReminderSentAt?: Date | null;
   /** Set when a deactivated employee is moved to the trash (deletedAt set). */
   deletedBy?: Types.ObjectId | null;
   /** When the trashed record is permanently removed by the purge job. */
@@ -147,6 +159,13 @@ const employeeSchema = new Schema<IEmployee>({
   probationEndedAt: { type: Date, default: null },
   probationEndedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   probationReminderSentAt: { type: Date, default: null },
+
+  onInternship: { type: Boolean, default: false, index: true },
+  internshipMonths: { type: Number, min: 1, default: null },
+  internshipEndDate: { type: Date, default: null },
+  internshipEndedAt: { type: Date, default: null },
+  internshipEndedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  internshipReminderSentAt: { type: Date, default: null },
 
   // Trash (soft delete). deletedAt comes from basePlugin.
   deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },

@@ -112,7 +112,7 @@ function assertValidDates(
 /* Campaign Code                                                              */
 /* -------------------------------------------------------------------------- */
 
-async function generateCampaignCode(
+export async function generateCampaignCode(
   session?: ClientSession,
 ) {
   const year = new Date().getFullYear();

@@ -107,6 +107,10 @@ export function GeneratePayrollModal({
               per-day rate. Slips with half days or late arrivals are tagged <strong>Needs review</strong> so HR can
               set those deductions; PF / ESI are then taken off what&apos;s left.
             </p>
+            <p>
+              <strong>Interns</strong> always get a <strong>Needs review</strong> slip (even without a salary setup): HR
+              enters the amount to pay — no PF, ESI or attendance deductions.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-4">

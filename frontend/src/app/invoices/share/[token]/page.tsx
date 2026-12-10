@@ -1,13 +1,15 @@
 'use client';
 
 import { useEffect, useState, use } from 'react';
-import { Download, Printer, AlertCircle, Loader2, Building2, CreditCard } from 'lucide-react';
+import { taxBreakdown, taxLabel } from '@/modules/finance/tax';
+import { Download, Printer, AlertCircle, Loader2, Building2 } from 'lucide-react';
 import { invoicesApi } from '@/modules/finance/api';
 import type { Invoice } from '@/modules/finance/types';
-import { formatCurrency, formatDate } from '@/modules/finance/utils/formatters';
+import { formatPaiseAmount, formatDate } from '@/modules/finance/utils/formatters';
 import { COMPANY, DEFAULT_PLACE_OF_SUPPLY } from '@/shared/company';
 import type { CompanySignature } from '@/shared/document-signature';
 import { SignatureBlock } from '@/shared/signature-block';
+import { DocumentBankBlock, resolveDocumentBank } from '@/shared/document-bank-block';
 
 interface PublicShareInvoicePageProps {
   params: Promise<{ token: string }>;
@@ -215,19 +217,19 @@ export default function PublicShareInvoicePage({ params }: PublicShareInvoicePag
                             <p className="text-[11px] text-slate-500 whitespace-pre-line mt-0.5">{item.description}</p>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-center text-slate-600 font-mono">{item.hsn || '998361'}</td>
+                        <td className="py-3 px-3 text-center text-slate-600 font-mono">{item.hsn || '-'}</td>
                         <td className="py-3 px-3 text-center text-slate-800 font-medium">
-                          {item.quantity} {item.unit}
+                          {item.quantity} {item.unit && item.unit !== 'Nos' ? item.unit : ''}
                         </td>
                         {hasDiscount && (
                           <td className="py-3 px-3 text-right text-emerald-700 font-medium">
-                            {(item.discount || 0) > 0 ? `-${formatCurrency(item.discount || 0)}` : '—'}
+                            {(item.discount || 0) > 0 ? `-${formatPaiseAmount(item.discount || 0)}` : '—'}
                           </td>
                         )}
-                        <td className="py-3 px-3 text-right text-slate-800 font-medium">{formatCurrency(item.rate)}</td>
-                        <td className="py-3 px-3 text-right text-slate-600 font-medium">{item.taxPercent}%</td>
-                        <td className="py-3 px-3 text-right text-slate-600">{formatCurrency(item.taxAmount)}</td>
-                        <td className="py-3 px-3 text-right font-bold text-slate-900">{formatCurrency(item.amount)}</td>
+                        <td className="py-3 px-3 text-right text-slate-800 font-medium">{formatPaiseAmount(item.rate)}</td>
+                        <td className="py-3 px-3 text-right text-slate-600 font-medium">{taxLabel(item.taxPercent, item.taxType ?? 'GST')}</td>
+                        <td className="py-3 px-3 text-right text-slate-600">{formatPaiseAmount(item.taxAmount)}</td>
+                        <td className="py-3 px-3 text-right font-bold text-slate-900">{formatPaiseAmount(item.amount)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -240,42 +242,7 @@ export default function PublicShareInvoicePage({ params }: PublicShareInvoicePag
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 pt-4 border-t border-slate-200">
             {/* Bank Details & Terms */}
             <div className="space-y-4 text-xs text-slate-600">
-              {invoice.bankDetails?.accountNumber && (
-                <div className="rounded-lg bg-slate-50 p-3.5 border border-slate-200/80">
-                  <h4 className="font-bold text-slate-900 mb-1.5 flex items-center gap-1.5">
-                    <CreditCard className="h-3.5 w-3.5 text-[#6E1D1D]" />
-                    Bank Account for RTGS / NEFT / IMPS
-                  </h4>
-                  <div className="grid grid-cols-2 gap-y-1 text-[11px]">
-                    {invoice.bankDetails.bankName && (
-                      <>
-                        <span className="text-slate-500">Bank Name:</span>
-                        <span className="font-semibold text-slate-800">{invoice.bankDetails.bankName}</span>
-                      </>
-                    )}
-                    {invoice.bankDetails.accountHolderName && (
-                      <>
-                        <span className="text-slate-500">A/C Holder:</span>
-                        <span className="font-semibold text-slate-800">{invoice.bankDetails.accountHolderName}</span>
-                      </>
-                    )}
-                    <span className="text-slate-500">Account No:</span>
-                    <span className="font-mono font-bold text-slate-900">{invoice.bankDetails.accountNumber}</span>
-                    {invoice.bankDetails.ifsc && (
-                      <>
-                        <span className="text-slate-500">IFSC Code:</span>
-                        <span className="font-mono font-semibold text-slate-800">{invoice.bankDetails.ifsc}</span>
-                      </>
-                    )}
-                    {invoice.bankDetails.branch && (
-                      <>
-                        <span className="text-slate-500">Branch:</span>
-                        <span className="text-slate-800">{invoice.bankDetails.branch}</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
+              <DocumentBankBlock bank={resolveDocumentBank(invoice.documentBank, invoice.bankDetails)} />
 
               {invoice.termsAndConditions && (
                 <div>
@@ -300,7 +267,7 @@ export default function PublicShareInvoicePage({ params }: PublicShareInvoicePag
             <div className="space-y-2 text-xs">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal (Base Value):</span>
-                <span className="font-semibold text-slate-900">{formatCurrency(invoice.subtotal)}</span>
+                <span className="font-semibold text-slate-900">{formatPaiseAmount(invoice.subtotal)}</span>
               </div>
 
               {(() => {
@@ -308,7 +275,7 @@ export default function PublicShareInvoicePage({ params }: PublicShareInvoicePag
                 return totalItemDiscount > 0 ? (
                   <div className="flex justify-between text-emerald-700">
                     <span>Item Discount (-):</span>
-                    <span>-{formatCurrency(totalItemDiscount)}</span>
+                    <span>-{formatPaiseAmount(totalItemDiscount)}</span>
                   </div>
                 ) : null;
               })()}
@@ -316,55 +283,69 @@ export default function PublicShareInvoicePage({ params }: PublicShareInvoicePag
               {invoice.discount > 0 && (
                 <div className="flex justify-between text-emerald-700">
                   <span>Discount:</span>
-                  <span>-{formatCurrency(invoice.discount)}</span>
+                  <span>-{formatPaiseAmount(invoice.discount)}</span>
                 </div>
               )}
 
               {invoice.additionalCharges > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span>Additional Charges:</span>
-                  <span>+{formatCurrency(invoice.additionalCharges)}</span>
+                  <span>+{formatPaiseAmount(invoice.additionalCharges)}</span>
                 </div>
               )}
 
               <div className="flex justify-between border-t border-slate-100 pt-1.5 font-medium text-slate-700">
                 <span>Taxable Amount:</span>
-                <span>{formatCurrency(invoice.taxableAmount)}</span>
+                <span>{formatPaiseAmount(invoice.taxableAmount)}</span>
               </div>
 
+              {/* GST split half CGST + half SGST; IGST whole — grouped by rate */}
+
+              {taxBreakdown(invoice.items.map((it) => ({ rate: it.taxPercent, type: it.taxType ?? 'GST', tax: it.taxAmount }))).map((row) => (
+
+                <div key={row.label} className="flex justify-between text-slate-500">
+
+                  <span className="pl-2">{row.label}:</span>
+
+                  <span>{formatPaiseAmount(Math.round(row.amount))}</span>
+
+                </div>
+
+              ))}
+
               <div className="flex justify-between text-slate-600">
-                <span>GST Total:</span>
-                <span className="font-semibold text-slate-900">{formatCurrency(invoice.taxAmount)}</span>
+                <span>Total Tax:</span>
+                <span className="font-semibold text-slate-900">{formatPaiseAmount(invoice.taxAmount)}</span>
               </div>
 
               {invoice.tcs > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span>TCS (+):</span>
-                  <span>+{formatCurrency(invoice.tcs)}</span>
+                  <span>+{formatPaiseAmount(invoice.tcs)}</span>
                 </div>
               )}
 
               {invoice.roundOff !== 0 && (
                 <div className="flex justify-between text-slate-500">
                   <span>Round Off:</span>
-                  <span>{invoice.roundOff > 0 ? `+${formatCurrency(invoice.roundOff)}` : formatCurrency(invoice.roundOff)}</span>
+                  <span>{invoice.roundOff > 0 ? `+${formatPaiseAmount(invoice.roundOff)}` : formatPaiseAmount(invoice.roundOff)}</span>
                 </div>
               )}
 
               <div className="flex justify-between border-t-2 border-slate-300 pt-2 text-sm font-bold text-slate-900">
                 <span>Grand Total:</span>
-                <span className="text-base text-[#6E1D1D]">{formatCurrency(invoice.totalAmount)}</span>
+                <span className="text-base text-[#6E1D1D]">{formatPaiseAmount(invoice.totalAmount)}</span>
               </div>
 
               <div className="flex justify-between text-emerald-600 font-semibold border-t border-slate-100 pt-1.5">
                 <span>Amount Received:</span>
-                <span>{formatCurrency(invoice.amountReceived)}</span>
+                <span>{formatPaiseAmount(invoice.amountReceived)}</span>
               </div>
 
               <div className="flex justify-between text-slate-900 font-bold border-t border-slate-200 pt-1.5">
                 <span>Balance Due:</span>
                 <span className={invoice.balanceAmount > 0 ? 'text-[#6E1D1D]' : 'text-emerald-700'}>
-                  {formatCurrency(invoice.balanceAmount)}
+                  {formatPaiseAmount(invoice.balanceAmount)}
                 </span>
               </div>
             </div>

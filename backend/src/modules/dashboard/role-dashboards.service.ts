@@ -337,10 +337,28 @@ export async function getHrDashboard() {
       daysLeft: Math.round((startOfDay(e.probationEndDate!).getTime() - today.getTime()) / 86_400_000),
     }));
 
+  // ---- Interns (same idea: everyone, soonest end first) -------------------
+  const interns = await Employee.find({ onInternship: true, status: { $ne: 'Inactive' }, deletedAt: null })
+    .sort({ internshipEndDate: 1 })
+    .select('fullName department designation internshipEndDate internshipMonths');
+  const internsEnding = interns
+    .filter((e) => e.internshipEndDate && e.internshipEndDate <= probationSoonCutoff)
+    .map((e) => ({
+      id: String(e._id),
+      name: e.fullName,
+      department: e.department ?? null,
+      endDate: e.internshipEndDate!.toISOString(),
+      daysLeft: Math.round((startOfDay(e.internshipEndDate!).getTime() - today.getTime()) / 86_400_000),
+    }));
+
   return {
     probation: {
       total: onProbation.length,
       endingSoon: probationEnding,
+    },
+    internship: {
+      total: interns.length,
+      endingSoon: internsEnding,
     },
     today: {
       date: today.toISOString(),

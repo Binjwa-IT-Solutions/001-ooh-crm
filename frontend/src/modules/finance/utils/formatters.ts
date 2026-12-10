@@ -37,6 +37,15 @@ export function formatCurrency(rupees?: number | null): string {
 }
 
 /**
+ * Integer paise (how invoices, payments and their totals are stored) → "₹8,26,000.00".
+ * Use this — not formatCurrency, which expects rupees — for any value from the API in paise.
+ */
+export function formatPaiseAmount(paise?: number | null): string {
+  if (paise === undefined || paise === null || isNaN(paise)) return '₹0';
+  return formatCurrency(paise / 100);
+}
+
+/**
  * Formats a decimal percentage.
  */
 export function formatPercent(value?: number | null): string {

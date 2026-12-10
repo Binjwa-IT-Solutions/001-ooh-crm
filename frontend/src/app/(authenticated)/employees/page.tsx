@@ -63,6 +63,40 @@ function ProbationTag({ employee }: { employee: Employee }) {
   );
 }
 
+/** "Intern · 40 days left" next to the name; same colours as the probation tag. */
+function InternTag({ employee }: { employee: Employee }) {
+  if (!employee.onInternship) return null;
+  const left = employee.internshipEndDate ? probationDaysLeft(employee.internshipEndDate) : null;
+  const text =
+    left == null
+      ? 'Intern'
+      : left > 1
+        ? `Intern · ${left} days left`
+        : left === 1
+          ? 'Intern · 1 day left'
+          : left === 0
+            ? 'Intern · ends today'
+            : `Intern · ended ${-left} day${left === -1 ? '' : 's'} ago`;
+  const tone =
+    left != null && left < 0
+      ? 'bg-rose-50 text-rose-700 border-rose-200'
+      : left != null && left <= 7
+        ? 'bg-amber-50 text-amber-700 border-amber-200'
+        : 'bg-violet-50 text-violet-700 border-violet-200';
+  return (
+    <span
+      className={cx('inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold border', tone)}
+      title={
+        employee.internshipEndDate
+          ? `Intern${employee.internshipMonths ? ` for ${employee.internshipMonths} months` : ''} · ends ${formatDate(employee.internshipEndDate)}${left != null && left < 0 ? ' — waiting for HR to end the internship' : ''}`
+          : 'Intern'
+      }
+    >
+      {text}
+    </span>
+  );
+}
+
 /** CRM role chip, or "No login" for HR-only records. */
 function LoginTag({ login }: { login: Employee['login'] }) {
   if (!login) {
@@ -293,6 +327,7 @@ function EmployeesMasterView() {
                           <span className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900">
                             {employee.fullName}
                             <ProbationTag employee={employee} />
+                        <InternTag employee={employee} />
                           </span>
                           <span className="block text-xs text-slate-500">
                             {employee.employeeCode}
@@ -344,6 +379,7 @@ function EmployeesMasterView() {
                       <p className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900">
                         {employee.fullName}
                         <ProbationTag employee={employee} />
+                        <InternTag employee={employee} />
                       </p>
                       <p className="text-xs text-slate-500">
                         {employee.employeeCode}

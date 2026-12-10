@@ -156,6 +156,72 @@ export function horizontalRule(doc: PDFKit.PDFDocument) {
     .stroke();
 }
 
+/** Bank details + UPI QR printed on invoices, proformas and quotations. */
+export interface PdfBankDetails {
+  bankName?: string;
+  accountHolder?: string;
+  accountNumber?: string;
+  ifsc?: string;
+  branch?: string;
+  upiId?: string;
+  /** UPI QR image as a data URL. */
+  upiQrImage?: string | null;
+}
+
+/** Printable "label: value" lines of a bank block — only the filled-in ones. */
+export function bankLines(b: PdfBankDetails | null | undefined): Array<[string, string]> {
+  if (!b) return [];
+  const rows: Array<[string, string | undefined]> = [
+    ['Bank', b.bankName],
+    ['A/C Name', b.accountHolder],
+    ['A/C No', b.accountNumber],
+    ['IFSC', b.ifsc],
+    ['Branch', b.branch],
+    ['UPI ID', b.upiId],
+  ];
+  return rows.filter((r): r is [string, string] => Boolean(r[1]?.trim())).map(([k, v]) => [k, v.trim()]);
+}
+
+/**
+ * "BANK DETAILS" block at the current position, with the UPI QR (if any) on its
+ * right. Prints nothing when there is nothing to show.
+ */
+export function drawBankBlock(doc: PDFKit.PDFDocument, bank: PdfBankDetails | null | undefined) {
+  const lines = bankLines(bank);
+  const qr = imageBuffer(bank?.upiQrImage);
+  if (!lines.length && !qr) return;
+
+  const QR = 78;
+  const height = Math.max(QR + 22, 22 + lines.length * 11);
+  doc.moveDown(1.5);
+  if (doc.y + height > doc.page.height - 60) doc.addPage();
+  const top = doc.y;
+  const left = PAGE_MARGIN;
+
+  doc.fontSize(9).font('Helvetica-Bold').fillColor(INK).text('BANK DETAILS', left, top);
+  doc.fontSize(8).font('Helvetica').fillColor(MUTED);
+  lines.forEach(([k, v], i) => {
+    doc.text(`${k}: ${v}`, left, top + 14 + i * 11, { width: 260 });
+  });
+
+  if (qr) {
+    const qrX = left + 280;
+    try {
+      doc.image(qr, qrX, top, { fit: [QR, QR] });
+      doc
+        .fontSize(7)
+        .font('Helvetica')
+        .fillColor(MUTED)
+        .text('Scan to pay (UPI)', qrX - 6, top + QR + 3, { width: QR + 12, align: 'center' });
+    } catch {
+      // a broken QR image must not stop the document from rendering
+    }
+  }
+
+  doc.x = left;
+  doc.y = top + height;
+}
+
 export interface TableColumn {
   header: string;
   /** Share of the available width. Widths should sum to roughly 1. */
@@ -355,6 +421,8 @@ export interface QuotationBillBookPdfOptions {
     ifsc?: string;
     branch?: string;
     upiId?: string;
+    /** UPI QR image (data URL), printed beside the bank details. */
+    upiQrImage?: string | null;
   };
   terms?: string[];
   signature?: {
@@ -467,14 +535,16 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
     gstin: options.client?.gstin || 'Unregistered',
   };
 
-  const bank = {
-    bankName: options.bankDetails?.bankName || 'HDFC Bank',
-    accountName: options.bankDetails?.accountName || 'Media Octus Private Limited',
-    accountNumber: options.bankDetails?.accountNumber || '50200012345678',
-    ifsc: options.bankDetails?.ifsc || 'HDFC0001234',
-    branch: options.bankDetails?.branch || 'Vijay Nagar, Indore',
-    upiId: options.bankDetails?.upiId || 'mediaoctus@hdfcbank',
-  };
+  // Only real bank details (Settings → Company settings, or the quote's own) — never made-up ones.
+  const bankRows = bankLines({
+    bankName: options.bankDetails?.bankName,
+    accountHolder: options.bankDetails?.accountName,
+    accountNumber: options.bankDetails?.accountNumber,
+    ifsc: options.bankDetails?.ifsc,
+    branch: options.bankDetails?.branch,
+    upiId: options.bankDetails?.upiId,
+  });
+  const bankQr = imageBuffer(options.bankDetails?.upiQrImage);
 
   const terms = (options.terms && options.terms.length > 0) ? options.terms : [
     'Gst applicable .',
@@ -723,14 +793,28 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
       const rightBlockWidth = 226;
       const rightBlockX = doc.page.width - pageMargin - rightBlockWidth;
 
-      // Left Box: Bank Details
-      doc.roundedRect(pageMargin, summaryY, leftBlockWidth, 76, 5).fillAndStroke(CARD_BG, BORDER_COLOR);
-      doc.fontSize(7.5).font('Helvetica-Bold').fillColor(BRAND_BURGUNDY).text('BANK DETAILS FOR NEFT / RTGS / UPI', pageMargin + 10, summaryY + 8);
-      doc.fontSize(7.5).font('Helvetica').fillColor(BRAND_DARK);
-      doc.text(`Bank Name: ${bank.bankName} · Branch: ${bank.branch}`, pageMargin + 10, summaryY + 22);
-      doc.text(`A/c Name: ${bank.accountName}`, pageMargin + 10, summaryY + 34);
-      doc.text(`Account No: ${bank.accountNumber}`, pageMargin + 10, summaryY + 46);
-      doc.text(`IFSC Code: ${bank.ifsc} · UPI ID: ${bank.upiId}`, pageMargin + 10, summaryY + 58);
+      // Left Box: Bank Details (+ UPI QR on its right) — only when there is something to show
+      const bankBoxHeight = bankQr ? 96 : Math.max(40, 22 + bankRows.length * 11);
+      if (bankRows.length || bankQr) {
+        doc.roundedRect(pageMargin, summaryY, leftBlockWidth, bankBoxHeight, 5).fillAndStroke(CARD_BG, BORDER_COLOR);
+        doc.fontSize(7.5).font('Helvetica-Bold').fillColor(BRAND_BURGUNDY).text('BANK DETAILS FOR NEFT / RTGS / UPI', pageMargin + 10, summaryY + 8);
+        doc.fontSize(7.5).font('Helvetica').fillColor(BRAND_DARK);
+        const textWidth = bankQr ? leftBlockWidth - 104 : leftBlockWidth - 20;
+        bankRows.forEach(([k, v], i) => {
+          doc.text(`${k}: ${v}`, pageMargin + 10, summaryY + 22 + i * 11, { width: textWidth, lineBreak: false, ellipsis: true });
+        });
+        if (bankQr) {
+          const qrSize = 72;
+          const qrX = pageMargin + leftBlockWidth - qrSize - 10;
+          try {
+            doc.image(bankQr, qrX, summaryY + 6, { fit: [qrSize, qrSize] });
+            doc.fontSize(6.5).font('Helvetica').fillColor(BRAND_LIGHT_MUTED)
+              .text('Scan to pay (UPI)', qrX - 4, summaryY + qrSize + 9, { width: qrSize + 8, align: 'center' });
+          } catch {
+            // a broken QR image must not stop the quotation from rendering
+          }
+        }
+      }
 
       // Right Box: Totals Summary
       const taxRate = options.pricing.taxRate ?? 0.18;
@@ -818,7 +902,7 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
       );
 
       // Terms & Conditions (Left side below bank)
-      const termsY = summaryY + 85;
+      const termsY = summaryY + Math.max(85, bankRows.length || bankQr ? bankBoxHeight + 10 : 0);
       doc.fontSize(7.5).font('Helvetica-Bold').fillColor(BRAND_BURGUNDY).text('TERMS & CONDITIONS:', pageMargin, termsY);
       doc.fontSize(6.5).font('Helvetica').fillColor(BRAND_MUTED);
       let tY = termsY + 11;

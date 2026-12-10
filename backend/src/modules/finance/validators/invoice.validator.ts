@@ -1,17 +1,19 @@
 import { z } from 'zod';
 import { COMPANY } from '../../../config/company.js';
-import { INVOICE_TYPES, INVOICE_STATUSES } from '../models/invoice.model.js';
+import { INVOICE_TYPES, INVOICE_STATUSES, INVOICE_TAX_TYPES } from '../models/invoice.model.js';
 import { PAYMENT_IN_METHODS } from '../models/paymentIn.model.js';
 
 export const invoiceItemInputSchema = z.object({
   name: z.string().min(1, 'Item name is required'),
   description: z.string().optional().default(''),
-  hsn: z.string().optional().default('998361'),
+  hsn: z.string().optional().default(''),
   quantity: z.number().min(0.001, 'Quantity must be greater than 0').default(1),
   unit: z.string().optional().default('Nos'),
   discount: z.number().min(0).optional().default(0), // in paise
   rate: z.number().min(0, 'Rate must be non-negative'), // in paise
   taxPercent: z.number().min(0).max(100).default(18),
+  /** GST = CGST + SGST (half each); IGST = one inter-state tax. */
+  taxType: z.enum(INVOICE_TAX_TYPES).optional().default('GST'),
 });
 
 export const bankDetailsInputSchema = z.object({
