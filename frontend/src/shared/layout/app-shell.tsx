@@ -14,8 +14,6 @@ import {
   Megaphone,
   ClipboardCheck,
   Camera,
-  ArrowDownToLine,
-  ArrowUpFromLine,
   ArrowUpRight,
   BarChart3,
   TrendingUp,
@@ -25,6 +23,7 @@ import {
   ShieldCheck,
   AlertTriangle,
   CreditCard,
+  Landmark,
   Search,
   Menu,
   X,
@@ -54,6 +53,8 @@ interface NavGroup {
     roles?: string[];
     /** Roles that never see this page, whatever their permissions. */
     hideForRoles?: string[];
+    /** Other pages this item is highlighted on (its tabs). */
+    activeFor?: string[];
   }>;
 }
 
@@ -154,18 +155,13 @@ export const NAV_GROUPS: NavGroup[] = [
         roles: ['admin', 'superadmin', 'manager', 'finance'],
       },
       {
-        href: '/finance/payments-in',
-        label: 'Client Payments',
-        icon: ArrowDownToLine,
+        href: '/finance/payments',
+        label: 'Payments',
+        icon: Landmark,
         permission: 'finance.view_payments',
         roles: ['admin', 'superadmin', 'manager', 'finance'],
-      },
-      {
-        href: '/finance/payments-out',
-        label: 'Vendor Payments',
-        icon: ArrowUpFromLine,
-        permission: 'finance.view_payments',
-        roles: ['admin', 'superadmin', 'manager', 'finance'],
+        // Client / Vendor Payments are tabs on the page; the item is active on both.
+        activeFor: ['/finance/payments-in', '/finance/payments-out', '/finance/expenses'],
       },
       { href: '/finance/payroll', label: 'Payroll / Salary Payments', icon: CreditCard, permission: 'payroll.view' },
     ],
@@ -319,8 +315,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   )}
                   <ul className="space-y-0.5">
                     {visibleItems.map((item) => {
-                      const isActive =
-                        pathname === item.href || pathname.startsWith(item.href + '/');
+                      const onPath = (href: string) => pathname === href || pathname.startsWith(href + '/');
+                      const isActive = onPath(item.href) || !!item.activeFor?.some(onPath);
                       const Icon = item.icon;
 
                       return (

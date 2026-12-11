@@ -39,6 +39,9 @@ export interface PaymentIn {
   amount: number; // integer paise
   receivedAt: string;
   method: PaymentMethod;
+  /** The sales invoice this payment was recorded against. */
+  invoiceId?: string | null;
+  invoiceNumber?: string;
   transactionId?: string;
   notes?: string;
   recordedBy: RecordedBy | null;

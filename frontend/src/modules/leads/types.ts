@@ -6,7 +6,9 @@ export type LeadSource =
   | 'Instagram'
   | 'Email'
   | 'Referral'
-  | 'Manual';
+  | 'Manual'
+  /** A party Finance created on the invoice form (shown as a Won lead). */
+  | 'Finance';
 
 export type LeadStatus =
   | 'New'
@@ -159,6 +161,30 @@ export interface LeadDocument {
   notes?: string;
 }
 
+/** Client bank account on a lead (same fields as a Finance party). */
+export interface LeadBankDetails {
+  accountHolder?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifsc?: string;
+  branch?: string;
+}
+
+/** The Finance party (Create Party on the invoice form) a lead mirrors. */
+export interface LeadParty {
+  _id: string;
+  name: string;
+  status?: 'Active' | 'Inactive' | 'Blacklist';
+  permanentAddress?: string;
+  billingSameAsPermanent?: boolean;
+  billingAddress?: string;
+  citiesServed?: string[];
+  primaryContact?: { name?: string; email?: string; phone?: string };
+  documents?: Array<{ _id?: string; type: string; name: string; url?: string }>;
+  createdAt?: string;
+  createdBy?: { _id: string; name?: string; email?: string } | null;
+}
+
 export interface Lead {
   id: string;
   _id?: string;
@@ -175,6 +201,21 @@ export interface Lead {
   city?: string;
   source: LeadSource;
   status: LeadStatus;
+  /** Business / billing profile — same fields as Finance "Create Party". companyAddress = GST address. */
+  clientType?: string;
+  registrationStatus?: 'Registered' | 'Unregistered' | 'Pending';
+  state?: string;
+  gstNumber?: string;
+  panNumber?: string;
+  msmeRegistered?: boolean;
+  msmeNumber?: string;
+  udyamRegistration?: string;
+  paymentTerms?: string;
+  bankDetails?: LeadBankDetails;
+  /** Set (and populated on the detail page) when this lead mirrors a Finance party. */
+  partyId?: string | LeadParty | null;
+  /** Who created the lead (populated on the detail page). */
+  createdBy?: string | { _id: string; name?: string; email?: string } | null;
   rawPayload?: Record<string, any>;
   receivedAt: string;
   assignedTo?: any;

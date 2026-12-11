@@ -282,7 +282,7 @@ export interface PurchaseOrderResponse {
   data: PurchaseOrder;
   message?: string;
 }
-export type POPaymentMethod = "bank_transfer" | "cheque" | "cash" | "upi";
+export type POPaymentMethod = "bank_transfer" | "cheque" | "cash" | "upi" | "credit_card";
 
 /** A payment made to the vendor against a PO (a Vendor Payment). Rupees. */
 export interface POPayment {
@@ -302,6 +302,8 @@ export interface RecordPOPaymentInput {
   amount: number;
   paidAt: string;
   method: POPaymentMethod;
+  /** Vendor Payment expense category; media cost when left out. */
+  category?: "media_cost" | "production_cost" | "logistics" | "other";
   transactionId?: string;
   vendorInvoice?: string;
   notes?: string;

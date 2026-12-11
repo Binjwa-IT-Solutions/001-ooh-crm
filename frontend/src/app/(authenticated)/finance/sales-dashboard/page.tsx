@@ -10,6 +10,7 @@ import { PaymentMethodsChart } from '@/modules/finance/components/PaymentMethods
 import { RecentPaymentsTable } from '@/modules/finance/components/RecentPaymentsTable';
 import { PaymentInModal } from '@/modules/finance/components/PaymentInModal';
 import { CampaignDetailModal } from '@/modules/finance/components/CampaignDetailModal';
+import { PaymentInDetailModal } from '@/modules/finance/components/PaymentInDetailModal';
 import { RefreshCw, Download, FileText, Plus } from 'lucide-react';
 import { formatPaise } from '@/modules/finance/utils/formatters';
 import type { PaymentIn } from '@/modules/finance/types';
@@ -20,6 +21,7 @@ export default function SalesDashboardPage() {
   const { data, loading, error, refresh } = useSalesDashboard();
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [selectedPayment, setSelectedPayment] = useState<PaymentIn | null>(null);
 
   const handleExportCSV = () => {
     if (!data.recentPayments || data.recentPayments.length === 0) return;
@@ -136,11 +138,7 @@ export default function SalesDashboardPage() {
       <RecentPaymentsTable
         payments={data.recentPayments}
         onNewPayment={() => setShowPaymentModal(true)}
-        onViewDetails={(payment: PaymentIn) => {
-          if (payment.campaignId && payment.campaignId !== 'undefined' && payment.campaignId !== 'null') {
-            setSelectedCampaignId(payment.campaignId);
-          }
-        }}
+        onViewDetails={(p) => setSelectedPayment(p)}
         onReconcile={handleReconcile}
         isFinanceOrAdmin={true}
       />
@@ -150,6 +148,15 @@ export default function SalesDashboardPage() {
         isOpen={showPaymentModal}
         onClose={() => setShowPaymentModal(false)}
         onSuccess={() => refresh()}
+      />
+
+      <PaymentInDetailModal
+        payment={selectedPayment}
+        onClose={() => setSelectedPayment(null)}
+        onOpenCampaign={(id) => {
+          setSelectedPayment(null);
+          setSelectedCampaignId(id);
+        }}
       />
 
       <CampaignDetailModal

@@ -751,22 +751,22 @@ export const invoiceService = {
       throw new ValidationError('This invoice is already fully paid');
     }
 
-    const payAmount = Math.min(input.amount, invoice.balanceAmount);
-
-    // Find or assign campaignId
-    let campaignId = invoice.campaignId;
-    if (!campaignId) {
-      // Look for an existing campaign with this party or create a general reference
-      const existingCamp = await Campaign.findOne({ clientId: invoice.partyId }).lean();
-      if (existingCamp) {
-        campaignId = existingCamp._id as Types.ObjectId;
-      }
+    // Refuse rather than quietly trim, so the recorded amount is what Finance entered.
+    if (input.amount > invoice.balanceAmount) {
+      throw new ValidationError(
+        `Amount is more than the balance due on ${invoice.invoiceNumber} (${formatPaise(invoice.balanceAmount)})`
+      );
     }
+    const payAmount = input.amount;
 
-    // Create payment in record
+    // The payment takes the invoice's campaign, or none. (It used to "find" one by
+    // clientId — a field campaigns don't have — which matched the first campaign.)
+    const campaignId = invoice.campaignId;
+
+    // Create payment in record, linked to the invoice
     const payment = await paymentInService.createPaymentIn(
       {
-        campaignId: campaignId ? String(campaignId) : '000000000000000000000000',
+        campaignId: campaignId ? String(campaignId) : '',
         clientId: invoice.partyId ? String(invoice.partyId) : undefined,
         amount: payAmount,
         receivedAt: typeof input.receivedAt === 'string' ? input.receivedAt : input.receivedAt.toISOString(),
@@ -775,11 +775,9 @@ export const invoiceService = {
         notes: input.notes || `Payment recorded for ${invoice.invoiceNumber}`,
         attachments: input.attachments || [],
       },
-      ctx
+      ctx,
+      { invoiceId: invoice._id as Types.ObjectId }
     );
-
-    // Update payment with invoiceId
-    await PaymentIn.findByIdAndUpdate(payment.id, { invoiceId: invoice._id });
 
     // Update invoice totals and status
     invoice.amountReceived += payAmount;

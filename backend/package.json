@@ -20,6 +20,7 @@
     "role-test-users": "tsx \"src/scripts/03 role-test-users.ts\"",
     "approve-login": "tsx src/scripts/approve-login.ts",
     "cleanup:campaigns": "tsx src/scripts/cleanup-campaigns.ts",
+    "repair:invoice-payments": "tsx src/scripts/repair-invoice-payment-campaigns.ts",
     "import:leads": "tsx src/scripts/import-leads-csv.ts",
     "test": "tsx --test --test-concurrency=1 \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",

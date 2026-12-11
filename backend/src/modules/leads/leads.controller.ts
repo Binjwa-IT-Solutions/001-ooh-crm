@@ -2,8 +2,8 @@ import { Request, Response } from 'express';
 import { UnauthorizedError, ForbiddenError } from '../../core/errors/index.js';
 import { LeadsService } from './leads.service.js';
 import {
-  createLeadSchema,
-  updateLeadSchema,
+  createLeadInputSchema,
+  updateLeadInputSchema,
   listLeadsSchema,
   leadQualificationSchema,
   intakeLeadSchema,
@@ -68,7 +68,7 @@ export class LeadsController {
   }
 
   static async create(req: Request, res: Response) {
-    const data = createLeadSchema.parse(req.body);
+    const data = createLeadInputSchema.parse(req.body);
     const lead = await LeadsService.createLead(data, req.ctx!);
     res.status(201).json(lead);
   }
@@ -133,7 +133,7 @@ export class LeadsController {
   }
 
   static async update(req: Request, res: Response) {
-    const data = updateLeadSchema.parse(req.body);
+    const data = updateLeadInputSchema.parse(req.body);
     const lead = await LeadsService.updateLead(req.params.id as string, data, req.ctx!);
     res.status(200).json(lead);
   }

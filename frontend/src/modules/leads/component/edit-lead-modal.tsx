@@ -4,7 +4,16 @@ import { useState, useEffect } from 'react';
 import { leadsApi } from '@/modules/leads/api';
 import { Lead, LeadSource } from '@/modules/leads/types';
 import { Button, Field, Alert, SelectField } from '@/shared/ui';
-import { Building2, User, Users, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { Building2, User, Users, ChevronDown, ChevronUp, X, Landmark } from 'lucide-react';
+import { citiesOfState } from '@/shared/india-locations';
+import {
+  LeadBusinessFields,
+  businessProfileFromLead,
+  businessProfilePayload,
+  emptyBusinessProfile,
+  validateBusinessProfile,
+  type LeadBusinessProfile,
+} from '@/modules/leads/components/lead-business-fields';
 
 const SOURCES: { label: string; value: LeadSource }[] = [
   { label: 'JustDial', value: 'JustDial' },
@@ -15,6 +24,7 @@ const SOURCES: { label: string; value: LeadSource }[] = [
   { label: 'Email', value: 'Email' },
   { label: 'Referral', value: 'Referral' },
   { label: 'Manual', value: 'Manual' },
+  { label: 'Finance (Invoice party)', value: 'Finance' },
 ];
 
 interface EditLeadModalProps {
@@ -47,6 +57,9 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
   const [secondaryDesignation, setSecondaryDesignation] = useState('');
   const [secondaryMobile, setSecondaryMobile] = useState('');
 
+  // Business / billing profile — same fields as Finance "Create Party"
+  const [profile, setProfile] = useState<LeadBusinessProfile>(emptyBusinessProfile);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -65,6 +78,7 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
       setSecondaryContactPerson(lead.secondaryContactPerson || '');
       setSecondaryDesignation(lead.secondaryDesignation || '');
       setSecondaryMobile(lead.secondaryMobile || '');
+      setProfile(businessProfileFromLead(lead));
 
       if (lead.secondaryContactPerson || lead.secondaryMobile) {
         setShowSecondaryContact(true);
@@ -87,9 +101,11 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
     if (!companyName.trim()) newErrors.companyName = 'Company name is required';
     if (!contactPerson.trim()) newErrors.contactPerson = 'Primary contact person is required';
     if (!mobile.trim()) newErrors.mobile = 'Primary mobile number is required';
+    Object.assign(newErrors, validateBusinessProfile(profile));
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
+      setError('Please correct the highlighted fields.');
       return;
     }
 
@@ -110,6 +126,9 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
       secondaryContactPerson: secondaryContactPerson.trim() || undefined,
       secondaryDesignation: secondaryDesignation.trim() || undefined,
       secondaryMobile: secondaryMobile.trim() || undefined,
+
+      // Business / billing profile (blanks clear the saved value)
+      ...businessProfilePayload(profile, true),
     };
 
     try {
@@ -125,11 +144,11 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-3xl rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h3 className="text-lg font-bold text-slate-900 dark:text-white">Edit Lead Details</h3>
-            <p className="text-xs text-slate-500">Update company profile, contact details, and location.</p>
+            <p className="text-xs text-slate-500">Update company profile, contact, business & billing details.</p>
           </div>
           <button
             type="button"
@@ -176,6 +195,7 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <Field
                 label="City"
+                list="edit-lead-city-options"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder="e.g. Indore, Mumbai"
@@ -189,8 +209,14 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
               />
             </div>
 
+            <datalist id="edit-lead-city-options">
+              {citiesOfState(profile.state).map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+
             <Field
-              label="Company Address"
+              label="Company Address (as per GST)"
               value={companyAddress}
               onChange={(e) => setCompanyAddress(e.target.value)}
               placeholder="e.g. 101 Corporate Park, AB Road"
@@ -276,6 +302,15 @@ export default function EditLeadModal({ isOpen, lead, onClose, onSuccess }: Edit
                 />
               </div>
             )}
+          </div>
+
+          {/* Business & Billing Details — same fields as Finance "Create Party" */}
+          <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              <Landmark className="w-3.5 h-3.5 text-primary" />
+              <span>Business & Billing Details</span>
+            </div>
+            <LeadBusinessFields value={profile} onChange={setProfile} errors={errors} />
           </div>
 
           {/* Modal Actions */}

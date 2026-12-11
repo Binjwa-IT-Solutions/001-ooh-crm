@@ -1,3 +1,4 @@
+import { PAYMENT_OUT_CATEGORIES, PAYMENT_OUT_METHODS } from "../finance/models/paymentOut.model.js";
 import { z } from "zod";
 
 const objectIdSchema = z
@@ -188,9 +189,11 @@ export type ConvertToPurchaseInvoiceInput = z.infer<typeof convertToPurchaseInvo
 export const recordPOPaymentSchema = z.object({
   amount: z.coerce.number().positive("Enter the amount paid").max(1e10),
   paidAt: z.coerce.date({ invalid_type_error: "Enter the payment date" }),
-  method: z.enum(["bank_transfer", "cheque", "cash", "upi"], {
+  method: z.enum(PAYMENT_OUT_METHODS, {
     errorMap: () => ({ message: "Choose how it was paid" }),
   }),
+  /** Expense category on the Vendor Payment; media cost when left out. */
+  category: z.enum(PAYMENT_OUT_CATEGORIES).optional(),
   transactionId: z.string().trim().max(100).optional(),
   vendorInvoice: z.string().trim().max(100).optional(),
   notes: z.string().trim().max(500).optional(),

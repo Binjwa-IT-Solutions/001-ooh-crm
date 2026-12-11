@@ -7,11 +7,23 @@ import { PaymentOutModal } from '@/modules/finance/components/PaymentOutModal';
 import { CampaignDetailModal } from '@/modules/finance/components/CampaignDetailModal';
 import { formatPaise, formatDate } from '@/modules/finance/utils/formatters';
 import { RequireAuth } from '@/shared/auth/require-auth';
-import { RefreshCw, Plus, CheckCircle, Clock, Search, ArrowUpRight } from 'lucide-react';
+import {
+  PaymentsShell,
+  PaymentStatCard,
+  TableSkeletonRows,
+  readPaymentsCache,
+  writePaymentsCache,
+} from '@/modules/finance/components/PaymentsShell';
+import { RefreshCw, Plus, CheckCircle, Clock, FileText, Search, ArrowUpRight } from 'lucide-react';
+
+type OutCache = { payments: PaymentOut[]; totalAmount: number };
 
 export default function PaymentsOutPage() {
-  const [payments, setPayments] = useState<PaymentOut[]>([]);
-  const [totalAmount, setTotalAmount] = useState(0);
+  // Start from the last loaded data (if any) so switching tabs doesn't flash zeros.
+  const [cached] = useState(() => readPaymentsCache<OutCache>('out'));
+  const [payments, setPayments] = useState<PaymentOut[]>(cached?.payments ?? []);
+  const [totalAmount, setTotalAmount] = useState(cached?.totalAmount ?? 0);
+  const [loaded, setLoaded] = useState(!!cached);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
@@ -24,12 +36,15 @@ export default function PaymentsOutPage() {
   const fetchPayments = useCallback(async () => {
     try {
       const res = await financeApi.getPaymentsOut({ limit: 100 });
-      setPayments(res.payments || []);
-      setTotalAmount(res.totalAmount || 0);
+      const next = { payments: res.payments || [], totalAmount: res.totalAmount || 0 };
+      writePaymentsCache('out', next);
+      setPayments(next.payments);
+      setTotalAmount(next.totalAmount);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
+      setLoaded(true);
     }
   }, []);
 
@@ -105,64 +120,54 @@ export default function PaymentsOutPage() {
 
   return (
     <RequireAuth permission="finance.view_payments">
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Vendor Payments</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Complete disbursement ledger of media costs, printing, flex production, and vendor reconciliations
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={handleRefresh}
-            disabled={loading}
-            className="p-2 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg shadow-2xs transition-colors"
-            title="Refresh"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-
-          <button
-            onClick={() => setShowModal(true)}
-            className="px-4 py-2 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Record Expense</span>
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-slate-200 border-l-4 border-l-[#6E1D1D] shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Disbursed</span>
-            <span className="font-bold text-[#6E1D1D] text-xs">₹</span>
-          </div>
-          <div className="text-2xl font-bold text-slate-900">{formatPaise(totalAmount)}</div>
-          <p className="text-xs text-slate-400 mt-1">{payments.length} total transactions</p>
-        </div>
-
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-slate-200 border-l-4 border-l-emerald-500 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Reconciled</span>
-            <CheckCircle className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-bold text-emerald-700">{reconciledCount}</div>
-          <p className="text-xs text-slate-400 mt-1">Verified with vendor invoice</p>
-        </div>
-
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-slate-200 border-l-4 border-l-amber-500 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pending Audit</span>
-            <Clock className="w-4 h-4 text-amber-500" />
-          </div>
-          <div className="text-2xl font-bold text-amber-700">{pendingCount}</div>
-          <p className="text-xs text-slate-400 mt-1">Awaiting finance manager signoff</p>
-        </div>
+      <PaymentsShell
+        active="out"
+        refreshKey={totalAmount}
+        actions={
+          <>
+            <button
+              onClick={handleRefresh}
+              disabled={loading}
+              className="p-2 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg shadow-2xs transition-colors"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              onClick={() => setShowModal(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#6E1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#581717] transition-all"
+            >
+              <Plus className="h-4 w-4" />
+              Record Payment
+            </button>
+          </>
+        }
+      >
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <PaymentStatCard
+          label="Total Disbursed"
+          value={formatPaise(totalAmount)}
+          hint={loaded ? `across ${payments.length} vendor payments` : 'across … vendor payments'}
+          icon={<FileText className="h-4 w-4" />}
+          loading={!loaded}
+        />
+        <PaymentStatCard
+          label="Reconciled"
+          value={reconciledCount}
+          hint="verified with vendor invoice"
+          icon={<CheckCircle className="h-4 w-4" />}
+          tone="emerald"
+          loading={!loaded}
+        />
+        <PaymentStatCard
+          label="Pending Audit"
+          value={pendingCount}
+          hint="awaiting finance manager signoff"
+          icon={<Clock className="h-4 w-4" />}
+          tone="amber"
+          loading={!loaded}
+        />
       </div>
 
       {/* Ledger Table */}
@@ -230,7 +235,7 @@ export default function PaymentsOutPage() {
               className="px-3.5 py-1.5 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Record Expense</span>
+              <span>Record Payment</span>
             </button>
           </div>
         </div>
@@ -254,9 +259,11 @@ export default function PaymentsOutPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.length === 0 ? (
+              {!loaded ? (
+                <TableSkeletonRows cols={11} />
+              ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-5 py-8 text-center text-slate-400">
+                  <td colSpan={11}className="px-5 py-8 text-center text-slate-400">
                     No payment records found
                   </td>
                 </tr>
@@ -365,7 +372,7 @@ export default function PaymentsOutPage() {
         campaignId={selectedCampaignId}
         onClose={() => setSelectedCampaignId(null)}
       />
-    </div>
+      </PaymentsShell>
     </RequireAuth>
   );
 }
