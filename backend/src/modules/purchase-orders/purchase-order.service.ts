@@ -452,8 +452,9 @@ export async function recordPurchaseOrderPayment(
       amount: Math.round(input.amount * 100),
       paidAt: input.paidAt,
       method: input.method,
-      category: "media_cost",
-      vendorInvoice: input.vendorInvoice || "",
+      category: input.category || "media_cost",
+      // The vendor's bill number from the Purchase Invoice, unless another was given.
+      vendorInvoice: input.vendorInvoice || po.vendorInvoiceNumber || "",
       transactionId: input.transactionId || "",
       notes: input.notes || `Payment for ${po.purchaseInvoiceNumber || po.poNumber}`,
     },

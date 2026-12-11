@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Search, CheckCircle, Clock, ArrowUpRight, Plus } from 'lucide-react';
 import type { PaymentIn } from '../types';
 import { formatPaise, formatDate } from '../utils/formatters';
+import { TableSkeletonRows } from './PaymentsShell';
 
 interface RecentPaymentsTableProps {
   payments: PaymentIn[];
@@ -11,6 +12,8 @@ interface RecentPaymentsTableProps {
   onNewPayment?: () => void;
   onReconcile?: (id: string) => Promise<void>;
   isFinanceOrAdmin?: boolean;
+  /** First load: show placeholder rows instead of "No payment records found". */
+  loading?: boolean;
 }
 
 export function RecentPaymentsTable({
@@ -19,6 +22,7 @@ export function RecentPaymentsTable({
   onNewPayment,
   onReconcile,
   isFinanceOrAdmin = false,
+  loading = false,
 }: RecentPaymentsTableProps) {
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState('all');
@@ -31,7 +35,9 @@ export function RecentPaymentsTable({
       p.client?.name?.toLowerCase().includes(search.toLowerCase()) ||
       p.campaignName?.toLowerCase().includes(search.toLowerCase()) ||
       p.campaignCode?.toLowerCase().includes(search.toLowerCase()) ||
-      p.transactionId?.toLowerCase().includes(search.toLowerCase());
+      p.transactionId?.toLowerCase().includes(search.toLowerCase()) ||
+      p.notes?.toLowerCase().includes(search.toLowerCase()) ||
+      p.invoiceNumber?.toLowerCase().includes(search.toLowerCase());
     const matchesMethod = methodFilter === 'all' || p.method === methodFilter;
     const matchesStatus =
       statusFilter === 'all' ||
@@ -124,14 +130,16 @@ export function RecentPaymentsTable({
               <th className="px-4 sm:px-5 py-3">Campaign</th>
               <th className="px-4 sm:px-5 py-3 text-right">Amount (₹)</th>
               <th className="px-4 sm:px-5 py-3">Method</th>
-              <th className="px-4 sm:px-5 py-3">Txn Reference</th>
+              <th className="px-4 sm:px-5 py-3">Reference &amp; Notes</th>
               <th className="px-4 sm:px-5 py-3">Status</th>
               <th className="px-4 sm:px-5 py-3">Recorded By</th>
               <th className="px-4 sm:px-5 py-3 text-center">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtered.length === 0 ? (
+            {loading && payments.length === 0 ? (
+              <TableSkeletonRows cols={9} />
+            ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-5 py-8 text-center text-slate-400">
                   No payment records found
@@ -143,9 +151,7 @@ export function RecentPaymentsTable({
                   key={payment.id || payment._id}
                   className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
                   onClick={() => {
-                    if (payment.campaignId && payment.campaignId !== 'undefined' && payment.campaignId !== 'null') {
-                      onViewDetails?.(payment);
-                    }
+                    onViewDetails?.(payment);
                   }}
                 >
                   <td className="px-4 sm:px-5 py-3.5 whitespace-nowrap font-medium text-slate-900">
@@ -158,10 +164,10 @@ export function RecentPaymentsTable({
                   </td>
                   <td className="px-4 sm:px-5 py-3.5">
                     <div className="font-semibold text-slate-900 group-hover:text-[#6E1D1D] transition-colors line-clamp-1">
-                      {payment.campaignName || 'Campaign'}
+                      {payment.campaignName || 'No campaign'}
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono">
-                      {payment.campaignCode || payment.campaignId}
+                      {payment.invoiceNumber ? `Invoice ${payment.invoiceNumber}` : payment.campaignCode || payment.campaignId}
                     </div>
                   </td>
                   <td className="px-4 sm:px-5 py-3.5 text-right whitespace-nowrap font-mono font-bold text-slate-900">
@@ -170,8 +176,15 @@ export function RecentPaymentsTable({
                   <td className="px-4 sm:px-5 py-3.5 whitespace-nowrap">
                     {getMethodBadge(payment.method)}
                   </td>
-                  <td className="px-4 sm:px-5 py-3.5 font-mono text-[11px] text-slate-500">
-                    {payment.transactionId || '—'}
+                  <td className="px-4 sm:px-5 py-3.5 max-w-[220px]">
+                    <div className="font-mono text-[11px] text-slate-600 truncate" title={payment.transactionId || ''}>
+                      {payment.transactionId || '—'}
+                    </div>
+                    {payment.notes && (
+                      <div className="text-[11px] text-slate-400 line-clamp-2" title={payment.notes}>
+                        {payment.notes}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 sm:px-5 py-3.5 whitespace-nowrap">
                     {payment.reconciled ? (
@@ -200,9 +213,7 @@ export function RecentPaymentsTable({
                       )}
                       <button
                         onClick={() => {
-                          if (payment.campaignId && payment.campaignId !== 'undefined' && payment.campaignId !== 'null') {
-                            onViewDetails?.(payment);
-                          }
+                          onViewDetails?.(payment);
                         }}
                         className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition-colors"
                         title="View Details"

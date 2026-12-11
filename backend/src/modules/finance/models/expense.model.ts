@@ -1,0 +1,138 @@
+import mongoose, { Schema, Types } from 'mongoose';
+import { basePlugin, type BaseDocument } from '../../../core/db/basePlugin.js';
+import { PAYMENT_OUT_METHODS, type PaymentOutMethod } from './paymentOut.model.js';
+
+/**
+ * Company expenses that aren't vendor payments against a campaign: rent, bills,
+ * laptops, water cans, travel… (Payments → Expenses).
+ *
+ * An expense is an itemised bill: one or more lines (item, qty, unit, rate, GST %),
+ * plus bill-level discount and other charges. The server computes every total —
+ * the client never sends an amount. All money is integer paise.
+ */
+export const EXPENSE_CATEGORIES = [
+  'rent',
+  'utilities',
+  'internet_phone',
+  'it_equipment',
+  'furniture_fixtures',
+  'office_supplies',
+  'printing_stationery',
+  'pantry_housekeeping',
+  'travel',
+  'food_refreshments',
+  'courier_postage',
+  'repairs_maintenance',
+  'software_subscriptions',
+  'marketing',
+  'professional_fees',
+  'insurance',
+  'staff_welfare',
+  'bank_charges',
+  'taxes_fees',
+  'other',
+] as const;
+
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+/** GST slabs allowed on a line. */
+export const EXPENSE_GST_RATES = [0, 5, 12, 18, 28] as const;
+
+export interface IExpenseItem {
+  /** Typed freely, e.g. "Dell Latitude 5440 laptop", "20L water can". */
+  name: string;
+  quantity: number;
+  /** pcs, box, kg, month… (free text, short). */
+  unit: string;
+  /** Paise per unit, as entered (incl. or excl. GST per `ratesIncludeGst`). */
+  rate: number;
+  gstRate: number;
+  /** Paise, computed. */
+  taxableAmount: number;
+  taxAmount: number;
+  total: number;
+}
+
+export interface IExpense extends BaseDocument {
+  /** Short summary, e.g. "10 laptops for new sales team". Derived from the items when left blank. */
+  title: string;
+  category: ExpenseCategory;
+  /** Who was paid: shop, landlord, person… */
+  paidTo?: string;
+  vendorGstin?: string;
+  billNumber?: string;
+  billDate?: Date | null;
+  items: IExpenseItem[];
+  /** Whether the item rates already include GST (typical of shop receipts / MRP). */
+  ratesIncludeGst: boolean;
+  /** Paise, computed: sum of line taxable amounts. */
+  subtotal: number;
+  /** Paise, computed: sum of line GST. */
+  taxAmount: number;
+  /** Paise: delivery, installation, packing… */
+  otherCharges: number;
+  /** Paise: discount on the whole bill. */
+  discount: number;
+  /** Paise: what was actually paid = subtotal + tax + other charges − discount. */
+  amount: number;
+  /** Long-lived purchase kept as a company asset (laptops, furniture…), not consumed. */
+  isAsset: boolean;
+  paidAt: Date;
+  method: PaymentOutMethod;
+  transactionId?: string;
+  notes?: string;
+  recordedByName?: string;
+  reconciled: boolean;
+  reconciledAt?: Date | null;
+  reconciledBy?: Types.ObjectId | null;
+  reconciledByName?: string;
+}
+
+const itemSchema = new Schema<IExpenseItem>(
+  {
+    name: { type: String, required: true, trim: true },
+    quantity: { type: Number, required: true, min: 0 },
+    unit: { type: String, trim: true, default: 'pcs' },
+    rate: { type: Number, required: true, min: 0 },
+    gstRate: { type: Number, default: 0 },
+    taxableAmount: { type: Number, default: 0 },
+    taxAmount: { type: Number, default: 0 },
+    total: { type: Number, default: 0 },
+  },
+  { _id: false },
+);
+
+const expenseSchema = new Schema<IExpense>(
+  {
+    title: { type: String, required: true, trim: true },
+    category: { type: String, enum: EXPENSE_CATEGORIES, required: true, index: true },
+    paidTo: { type: String, trim: true, default: '' },
+    vendorGstin: { type: String, trim: true, uppercase: true, default: '' },
+    billNumber: { type: String, trim: true, default: '' },
+    billDate: { type: Date, default: null },
+    items: { type: [itemSchema], default: [] },
+    ratesIncludeGst: { type: Boolean, default: false },
+    subtotal: { type: Number, default: 0 },
+    taxAmount: { type: Number, default: 0 },
+    otherCharges: { type: Number, default: 0 },
+    discount: { type: Number, default: 0 },
+    amount: { type: Number, required: true, min: 1 },
+    isAsset: { type: Boolean, default: false, index: true },
+    paidAt: { type: Date, required: true, index: true },
+    method: { type: String, enum: PAYMENT_OUT_METHODS, required: true },
+    transactionId: { type: String, trim: true, default: '' },
+    notes: { type: String, trim: true, default: '' },
+    recordedByName: { type: String, trim: true, default: '' },
+    reconciled: { type: Boolean, default: false, index: true },
+    reconciledAt: { type: Date, default: null },
+    reconciledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    reconciledByName: { type: String, trim: true, default: '' },
+  },
+  { timestamps: true },
+);
+
+expenseSchema.plugin(basePlugin);
+expenseSchema.index({ category: 1, paidAt: -1 });
+
+export const Expense =
+  (mongoose.models.Expense as mongoose.Model<IExpense>) ?? mongoose.model<IExpense>('Expense', expenseSchema);

@@ -21,6 +21,21 @@ import { extractLeadWithGemini } from './leads.ai.js';
 import { Quotation } from '../quotations/quotations.model.js';
 import { Campaign } from '../campaigns/campaign.model.js';
 import { LEAD_SEARCH_FIELDS, buildLeadSearchCondition, fuzzyLeadScore } from './leads.search.js';
+import { clientService } from '../finance/services/client.service.js';
+
+/** Parties created before they were mirrored as leads get their lead once per server start. */
+let partyLeadsBackfilled = false;
+async function backfillPartyLeadsOnce() {
+  if (partyLeadsBackfilled) return;
+  partyLeadsBackfilled = true;
+  try {
+    const n = await clientService.ensurePartyLeads();
+    if (n) console.log(`[leads] listed ${n} Finance part${n === 1 ? 'y' : 'ies'} as leads`);
+  } catch (err) {
+    partyLeadsBackfilled = false;
+    console.error('[leads] failed to list Finance parties as leads:', err);
+  }
+}
 
 /** Most leads scanned in memory for the fuzzy (typo-tolerant) search pass. */
 const FUZZY_CANDIDATE_LIMIT = 5000;
@@ -235,6 +250,7 @@ export class LeadsService {
     } catch (err) {
       console.error('[leads] failed to release breached leads on list:', err);
     }
+    await backfillPartyLeadsOnce();
 
     const query: Record<string, any> = {};
     const andConditions: Record<string, any>[] = [];
@@ -595,7 +611,28 @@ export class LeadsService {
     }
 
     if (lead.populate) {
-      await lead.populate('assignedTo claimedBy rejectedBy documents.uploadedBy', 'name email role');
+      await lead.populate('assignedTo claimedBy rejectedBy documents.uploadedBy createdBy', 'name email role');
+      if (lead.partyId) {
+        // Finance party this lead mirrors: addresses, cities, status and its documents.
+        await lead.populate({
+          path: 'partyId',
+          select:
+            'name status permanentAddress billingSameAsPermanent billingAddress citiesServed primaryContact documents createdAt createdBy',
+          populate: { path: 'createdBy', select: 'name email role' },
+        });
+        const party = lead.partyId as unknown as {
+          documents?: Array<{ url?: string; fileKey?: string }>;
+        } | null;
+        for (const doc of party?.documents ?? []) {
+          if (doc.fileKey) {
+            try {
+              doc.url = await fileService.url(doc.fileKey);
+            } catch {
+              // keep the stored url
+            }
+          }
+        }
+      }
     }
     if (lead.documents && lead.documents.length > 0) {
       for (const doc of lead.documents) {

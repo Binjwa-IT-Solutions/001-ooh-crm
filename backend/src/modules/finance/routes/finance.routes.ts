@@ -3,6 +3,7 @@ import { requireAuth } from '../../../core/auth/auth-middleware.js';
 import { requirePermission } from '../../../core/rbac/index.js';
 import { FinanceController } from '../controllers/finance.controller.js';
 import { InvoiceController } from '../controllers/invoice.controller.js';
+import { ExpenseController } from '../controllers/expense.controller.js';
 import { bankAccountController } from '../controllers/bankAccount.controller.js';
 import { clientController } from '../controllers/client.controller.js';
 import { uploadMany } from '../../../core/files/index.js';
@@ -248,6 +249,19 @@ router.patch(
   FinanceController.reconcilePaymentOut
 );
 
+// ============================================================================
+// Expenses (Payments → Expenses): company expenses, not tied to a vendor / campaign
+// ============================================================================
+router.get('/expenses', requireAuth, requirePermission('finance.view_payments'), ExpenseController.list);
+router.get('/expenses/:id', requireAuth, requirePermission('finance.view_payments'), ExpenseController.getById);
+router.post('/expenses', requireAuth, requirePermission('finance.create_payment_out'), ExpenseController.create);
+router.patch(
+  '/expenses/:id/reconcile',
+  requireAuth,
+  requirePermission('finance.reconcile_payment'),
+  ExpenseController.reconcile
+);
+router.delete('/expenses/:id', requireAuth, requirePermission('finance.delete_payment'), ExpenseController.remove);
 // ============================================================================
 // F3 / F4 / F5: Reports, Analytics & Dashboards
 // ============================================================================

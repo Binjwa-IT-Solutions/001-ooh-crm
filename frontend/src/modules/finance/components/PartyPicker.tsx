@@ -28,7 +28,7 @@ function toOptions(parties: FinanceParty[], leads: PartyLeadOption[]): Option[] 
       key: `l-${l.id}`,
       picked: { kind: 'lead' as const, lead: l },
       title: l.companyName,
-      subtitle: [l.city, l.contactPerson, l.mobile].filter(Boolean).join(' · '),
+      subtitle: [l.city || l.state, l.contactPerson, l.mobile, l.gstNumber].filter(Boolean).join(' · '),
     })),
   ];
 }

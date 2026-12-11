@@ -6,6 +6,7 @@ export const PAYMENT_OUT_METHODS = [
   'cheque',
   'cash',
   'upi',
+  'credit_card',
 ] as const;
 
 export const PAYMENT_OUT_CATEGORIES = [

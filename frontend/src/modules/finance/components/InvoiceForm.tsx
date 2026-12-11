@@ -302,7 +302,11 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     if (lead.contactPerson) setContactPerson(lead.contactPerson);
     if (lead.mobile) setContactMobile(lead.mobile);
     if (lead.email) setContactEmail(lead.email);
-    if (lead.city) setPlaceOfSupply(lead.city);
+    if (lead.gstNumber) setGstin(lead.gstNumber);
+    // Place of supply = the client's state (GSTIN's first two digits first, then the lead's state).
+    const leadPos = placeOfSupplyFromGstin(lead.gstNumber) || lead.state;
+    if (leadPos) setPlaceOfSupply(leadPos);
+    else if (lead.city) setPlaceOfSupply(lead.city);
   };
 
   // Line item handlers

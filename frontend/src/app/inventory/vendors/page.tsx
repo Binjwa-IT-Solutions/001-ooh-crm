@@ -30,6 +30,8 @@ export default function VendorsPage() {
   } = useVendors();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("vendors.manage");
+  // Finance can add vendors (as on the PO form) but not edit / deactivate / blacklist them.
+  const canCreate = canManage || hasPermission("finance.manage");
 
   /* =========================
      FILTER STATE
@@ -459,7 +461,7 @@ export default function VendorsPage() {
             </p>
           </div>
 
-          {canManage ? (
+          {canCreate ? (
             <button
               type="button"
               onClick={openAdd}

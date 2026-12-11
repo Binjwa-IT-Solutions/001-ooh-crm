@@ -53,6 +53,7 @@ const METHODS: Array<{ value: POPaymentMethod; label: string }> = [
   { value: "bank_transfer", label: "Bank Transfer (NEFT / RTGS / IMPS)" },
   { value: "upi", label: "UPI" },
   { value: "cheque", label: "Cheque" },
+  { value: "credit_card", label: "Credit Card" },
   { value: "cash", label: "Cash" },
 ];
 const methodLabel = (m: string) => METHODS.find((x) => x.value === m)?.label.split(" (")[0] || m;

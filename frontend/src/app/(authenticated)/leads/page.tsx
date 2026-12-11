@@ -941,6 +941,7 @@ function LeadsContent() {
             { label: 'Email', value: 'Email' },
             { label: 'Referral', value: 'Referral' },
             { label: 'Manual', value: 'Manual' },
+            { label: 'Finance (Invoice party)', value: 'Finance' },
           ]}
           value={source}
           onChange={(e) => { setSource(e.target.value as LeadSource); setPage(1); }}

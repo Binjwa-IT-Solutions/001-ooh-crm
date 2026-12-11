@@ -2,7 +2,7 @@ import { Router } from "express";
 
 import { requireAuth } from "../../core/auth/auth-middleware.js";
 import { uploadMany } from "../../core/files/index.js";
-import { requirePermission } from "../../core/rbac/index.js";
+import { requireAnyPermission, requirePermission } from "../../core/rbac/index.js";
 import * as controller from "./vendor.controller.js";
 
 /** Vendor paperwork: PDFs, scans/photos, Word and Excel files. */
@@ -20,6 +20,13 @@ export const VENDOR_DOCUMENT_MIME_TYPES = [
 
 /** Up to 10 files per request (the shared upload limit). */
 const uploadDocuments = uploadMany("files", 10, VENDOR_DOCUMENT_MIME_TYPES);
+
+/**
+ * Adding a vendor (and its paperwork) is open to Finance too (finance.manage),
+ * as on the Purchase Order form. Editing, status changes and blacklisting stay
+ * with vendors.manage (Operations / Admin / GM).
+ */
+const canCreateVendor = requireAnyPermission("vendors.manage", "finance.manage");
 
 const router = Router();
 
@@ -57,7 +64,7 @@ router.get(
 
 router.post(
   "/",
-  requirePermission("vendors.manage"),
+  canCreateVendor,
   controller.create,
 );
 
@@ -99,7 +106,7 @@ router.patch(
 
 router.post(
   "/:id/documents",
-  requirePermission("vendors.manage"),
+  canCreateVendor,
   uploadDocuments,
   controller.addDocuments,
 );

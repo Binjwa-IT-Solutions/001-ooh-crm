@@ -6,6 +6,8 @@ import {
   LEAD_DOCUMENT_TYPES,
   CONTACT_OUTCOMES,
 } from './leads.model.js';
+import { VENDOR_TYPES } from '../vendors/vendor.model.js';
+import { crossCheck, vendorShape } from '../vendors/vendor.validator.js';
 
 export const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid object ID');
 
@@ -86,7 +88,29 @@ export const managerApprovalSchema = z.object({
   remarks: z.string().trim().optional(),
 });
 
+/**
+ * Business / billing profile: the same fields and format rules as Finance
+ * "Create Party" (GST, PAN, Udyam, bank). All optional on a lead.
+ */
+const leadPartyFields = {
+  clientType: z.union([z.literal(''), z.enum(VENDOR_TYPES, { errorMap: () => ({ message: 'Pick a client type' }) })]).optional(),
+  state: z.string().trim().max(80).optional(),
+  ...vendorShape
+    .pick({
+      registrationStatus: true,
+      gstNumber: true,
+      panNumber: true,
+      msmeRegistered: true,
+      msmeNumber: true,
+      udyamRegistration: true,
+      paymentTerms: true,
+      bankDetails: true,
+    })
+    .partial().shape,
+};
+
 export const createLeadSchema = z.object({
+  ...leadPartyFields,
   companyName: z.string().trim().min(1, 'Company Name is required'),
   contactPerson: z.string().trim().min(1, 'Contact Person is required'),
   designation: z.string().trim().optional(),
@@ -192,6 +216,32 @@ export const updateLeadSchema = createLeadSchema.partial().extend({
   ),
   assignedTo: z.string().nullable().optional(),
 });
+
+/** Create / update with the cross-field checks (GSTIN must contain the PAN, MSME needs a number). */
+export const createLeadInputSchema = createLeadSchema.superRefine((data, ctx) =>
+  crossCheck(
+    {
+      gstNumber: data.gstNumber,
+      panNumber: data.panNumber,
+      msmeRegistered: data.msmeRegistered,
+      msmeNumber: data.msmeNumber,
+      udyamRegistration: data.udyamRegistration,
+    },
+    ctx,
+  ),
+);
+export const updateLeadInputSchema = updateLeadSchema.superRefine((data, ctx) =>
+  crossCheck(
+    {
+      gstNumber: data.gstNumber,
+      panNumber: data.panNumber,
+      msmeRegistered: data.msmeRegistered,
+      msmeNumber: data.msmeNumber,
+      udyamRegistration: data.udyamRegistration,
+    },
+    ctx,
+  ),
+);
 
 export const listLeadsSchema = z.object({
   page: z.coerce.number().min(1).default(1),

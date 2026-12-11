@@ -16,6 +16,9 @@ import type {
 export interface PaymentInDto {
   id: string;
   _id: string;
+  /** The sales invoice this payment was recorded against, if any. */
+  invoiceId?: string | null;
+  invoiceNumber?: string;
   campaignId: string;
   campaignCode?: string;
   campaignName?: string;
@@ -62,14 +65,22 @@ function iso(date?: Date | null): string | null {
 }
 
 function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
-  const campaign = doc.campaignId as any;
+  const invoiceRef = doc.invoiceId as any;
+  const linkedInvoice = invoiceRef && typeof invoiceRef === 'object' && invoiceRef.invoiceNumber ? invoiceRef : null;
+  // An invoice payment belongs to the invoice's campaign. Older ones were tied to a guessed
+  // campaign (the first in the database); don't show that one.
+  const wrongCampaign =
+    linkedInvoice &&
+    String(linkedInvoice.campaignId || '') !==
+      String((doc.campaignId as any)?._id || doc.campaignId || '');
+  const campaign = wrongCampaign ? null : (doc.campaignId as any);
   const recorder = doc.recordedBy as any;
   const reconciler = doc.reconciledBy as any;
 
   const campaignIdStr = campaign?._id
     ? String(campaign._id)
-    : doc.campaignId
-    ? String(doc.campaignId)
+    : campaign
+    ? String(campaign)
     : '';
   const clientDoc = doc.clientId as any;
   const campLead = campaign?.leadId as any;
@@ -80,20 +91,26 @@ function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
       ? clientDoc
       : null;
 
-  const clientName = resolvedLead?.companyName || resolvedLead?.contactPerson || '';
+  const invoiceDoc = linkedInvoice;
+  // Invoice payments name the invoice's party (a Party, not a Lead).
+  // Who paid: the invoice's party first (that is who was billed), else the campaign's client.
+  const clientName =
+    invoiceDoc?.partyName || resolvedLead?.companyName || resolvedLead?.contactPerson || '';
   const clientIdStr = resolvedLead?._id
     ? String(resolvedLead._id)
     : doc.clientId
     ? String(doc.clientId)
     : campLead?._id
     ? String(campLead._id)
-    : campaign?.leadId
+    : campaign?.leadId && !wrongCampaign
     ? String(campaign.leadId)
     : null;
 
   return {
     id: String(doc._id),
     _id: String(doc._id),
+    invoiceId: invoiceDoc ? String(invoiceDoc._id) : doc.invoiceId ? String(doc.invoiceId) : null,
+    invoiceNumber: invoiceDoc?.invoiceNumber || '',
     campaignId: campaignIdStr,
     campaignCode: campaign?.campaignCode || '',
     campaignName: campaign?.name || '',
@@ -129,12 +146,21 @@ function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
 
 export const paymentInService = {
   /** Create a new client payment (Payment-In) */
-  async createPaymentIn(input: CreatePaymentInInput, ctx: RequestContext): Promise<PaymentInDto> {
-    const campaignId = toObjectId(input.campaignId);
-    const campaign = await Campaign.findById(campaignId);
-    if (!campaign) {
+  async createPaymentIn(
+    input: CreatePaymentInInput,
+    ctx: RequestContext,
+    /** Set by invoice payments: the payment belongs to the invoice; the campaign is optional. */
+    opts: { invoiceId?: Types.ObjectId } = {},
+  ): Promise<PaymentInDto> {
+    const wantsCampaign = Boolean(input.campaignId) && input.campaignId !== '000000000000000000000000';
+    const campaign = wantsCampaign ? await Campaign.findById(toObjectId(input.campaignId)) : null;
+    if (wantsCampaign && !campaign) {
       throw new NotFoundError('Campaign not found');
     }
+    if (!campaign && !opts.invoiceId) {
+      throw new NotFoundError('Campaign not found');
+    }
+    const campaignId = campaign ? (campaign._id as Types.ObjectId) : null;
 
     let recordedByEmpId: Types.ObjectId | null = null;
     const emp = await Employee.findOne({ userId: toObjectId(ctx.user.id), deletedAt: null });
@@ -149,7 +175,8 @@ export const paymentInService = {
     const isCash = input.method === 'cash';
     const created = await PaymentIn.create({
       campaignId,
-      clientId: input.clientId ? toObjectId(input.clientId) : campaign.leadId || null,
+      clientId: input.clientId ? toObjectId(input.clientId) : campaign?.leadId || null,
+      invoiceId: opts.invoiceId ?? null,
       amount: input.amount,
       receivedAt: input.receivedAt,
       method: input.method,
@@ -162,7 +189,7 @@ export const paymentInService = {
     });
 
     // TRIGGER: Automatically recalculate campaign finance rollup
-    await campaignFinanceService.updateCampaignFinance(campaignId);
+    if (campaignId) await campaignFinanceService.updateCampaignFinance(campaignId);
 
     await created.populate([
       {
@@ -249,6 +276,7 @@ export const paymentInService = {
           populate: { path: 'leadId', select: 'companyName contactPerson' },
         })
         .populate('clientId', 'companyName contactPerson')
+        .populate('invoiceId', 'invoiceNumber partyName campaignId')
         .populate('recordedBy', 'fullName workEmail')
         .populate('reconciledBy', 'fullName workEmail'),
       PaymentIn.countDocuments(filter),
@@ -282,6 +310,7 @@ export const paymentInService = {
         populate: { path: 'leadId', select: 'companyName contactPerson' },
       })
       .populate('clientId', 'companyName contactPerson')
+      .populate('invoiceId', 'invoiceNumber partyName campaignId')
       .populate('recordedBy', 'fullName workEmail')
       .populate('reconciledBy', 'fullName workEmail');
 
@@ -325,7 +354,7 @@ export const paymentInService = {
     await payment.save();
 
     // TRIGGER: Recalculate campaign finance rollup
-    await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
 
     await payment.populate([
       {
@@ -360,7 +389,7 @@ export const paymentInService = {
     await payment.save();
 
     // TRIGGER: Recalculate campaign finance rollup
-    await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
 
     return { success: true, message: 'Payment record deleted' };
   },

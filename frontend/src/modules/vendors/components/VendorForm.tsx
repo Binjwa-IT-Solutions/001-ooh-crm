@@ -17,7 +17,13 @@ import {
   type VendorFormData,
 } from '../types';
 import { getEmptyVendorForm, vendorToForm } from '../format';
-import { CLIENT_FIELD_LABELS, FIELD_HINTS, FIELD_LABELS, validateVendor, type PartyFormVariant } from '../validation';
+import {
+  CLIENT_FIELD_LABELS,
+  FIELD_HINTS,
+  FIELD_LABELS,
+  validateVendor,
+  type PartyFormVariant,
+} from '../validation';
 import { MultiSearchSelect, SearchSelect } from '@/shared/ui/search-select';
 
 /** What the form hands to the page when saving. */
@@ -67,16 +73,25 @@ function guessType(name: string): VendorDocumentType {
 }
 
 function fileSize(bytes: number): string {
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 const fieldId = (key: string) => `vendor-field-${key.replace(/\./g, '-')}`;
 
-export default function VendorForm({ vendor, saving, loading, onClose, onSubmit, variant = 'vendor' }: Props) {
+export default function VendorForm({
+  vendor,
+  saving,
+  loading,
+  onClose,
+  onSubmit,
+  variant = 'vendor',
+}: Props) {
   const isSubmitting = saving ?? loading ?? false;
   const isClient = variant === 'client';
   const labels = isClient ? CLIENT_FIELD_LABELS : FIELD_LABELS;
-  const title = isClient ? 'Create Party Name' : vendor ? 'Edit Vendor' : 'Add Vendor';
+  const title = isClient ? 'Create Party' : vendor ? 'Edit Vendor' : 'Add Vendor';
   const subtitle = isClient
     ? 'Add a client you bill — it is saved for future invoices'
     : vendor
@@ -84,7 +99,9 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
       : 'Manage vendor information';
   const submitLabel = isClient ? 'Create Party' : vendor ? 'Update Vendor' : 'Create Vendor';
 
-  const [form, setForm] = useState<VendorFormData>(() => (vendor ? vendorToForm(vendor) : getEmptyVendorForm()));
+  const [form, setForm] = useState<VendorFormData>(() =>
+    vendor ? vendorToForm(vendor) : getEmptyVendorForm(),
+  );
   const [existingDocs, setExistingDocs] = useState<VendorDocument[]>(() => vendor?.documents ?? []);
   const [removedDocumentIds, setRemovedDocumentIds] = useState<string[]>([]);
   const [files, setFiles] = useState<PendingVendorFile[]>([]);
@@ -158,12 +175,17 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
     const rejected: string[] = [];
     for (const file of Array.from(list)) {
       if (!ACCEPTED_EXT.test(file.name)) rejected.push(`${file.name} (type not allowed)`);
-      else if (file.size > MAX_FILE_MB * 1024 * 1024) rejected.push(`${file.name} (over ${MAX_FILE_MB} MB)`);
+      else if (file.size > MAX_FILE_MB * 1024 * 1024)
+        rejected.push(`${file.name} (over ${MAX_FILE_MB} MB)`);
       else if (files.some((f) => f.file.name === file.name && f.file.size === file.size)) continue;
       else accepted.push({ file, type: guessType(file.name) });
     }
     setFiles((prev) => [...prev, ...accepted]);
-    setFileNotice(rejected.length ? `Not added: ${rejected.join(', ')}. Allowed: PDF, JPG, PNG, WEBP, Word, Excel up to ${MAX_FILE_MB} MB.` : null);
+    setFileNotice(
+      rejected.length
+        ? `Not added: ${rejected.join(', ')}. Allowed: PDF, JPG, PNG, WEBP, Word, Excel up to ${MAX_FILE_MB} MB.`
+        : null,
+    );
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -181,7 +203,8 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
     const clientErrors = validateVendor(data, variant);
     if (isClient) {
       if (!address.permanentAddress.trim()) {
-        clientErrors.permanentAddress = "Enter the client's permanent address (as on their GST registration)";
+        clientErrors.permanentAddress =
+          "Enter the client's permanent address (as on their GST registration)";
       }
     }
     if (Object.keys(clientErrors).length > 0) {
@@ -204,7 +227,8 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
       });
       if (ok !== false) onClose();
     } catch (err) {
-      const fieldErrors: Record<string, string> = err instanceof ApiError ? { ...err.fieldErrors() } : {};
+      const fieldErrors: Record<string, string> =
+        err instanceof ApiError ? { ...err.fieldErrors() } : {};
       // The party API calls the type field "clientType"; it is the same input here.
       if (fieldErrors.clientType) {
         fieldErrors.vendorType = fieldErrors.clientType;
@@ -212,7 +236,10 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
       }
       // Server paths like "primaryContact.email" match our field keys directly.
       if (Object.keys(fieldErrors).length > 0) {
-        showErrors(fieldErrors, 'The server rejected some fields — see the messages below each one.');
+        showErrors(
+          fieldErrors,
+          'The server rejected some fields — see the messages below each one.',
+        );
       } else {
         setErrors({});
         setFormError(toErrorMessage(err));
@@ -247,7 +274,10 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
         <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto" noValidate>
           <div ref={topRef} />
           {formError && (
-            <div role="alert" className="mx-7 mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <div
+              role="alert"
+              className="mx-7 mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+            >
               <p className="font-semibold">{formError}</p>
               {errorList.length > 0 && (
                 <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -290,11 +320,18 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
               label="Registration Status"
               value={form.registrationStatus}
               options={['Registered', 'Unregistered', 'Pending']}
-              onChange={(v) => setField('registrationStatus', v as VendorFormData['registrationStatus'])}
+              onChange={(v) =>
+                setField('registrationStatus', v as VendorFormData['registrationStatus'])
+              }
             />
 
             {/* STATE — searchable list of all states / UTs */}
-            <Labeled field="state" label="State *" error={errors.state} hint="Type to search, then pick from the list">
+            <Labeled
+              field="state"
+              label="State *"
+              error={errors.state}
+              hint="Type to search, then pick from the list"
+            >
               <SearchSelect
                 id={fieldId('state')}
                 value={form.state}
@@ -382,7 +419,9 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
               value={form.primaryContact.phone}
               placeholder="9876543210"
               error={errors['primaryContact.phone']}
-              onChange={(v) => setNested('primaryContact', 'phone', v.replace(/[^\d+\s-]/g, '').slice(0, 16))}
+              onChange={(v) =>
+                setNested('primaryContact', 'phone', v.replace(/[^\d+\s-]/g, '').slice(0, 16))
+              }
             />
 
             <Input
@@ -397,7 +436,9 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
 
             {/* MSME REGISTERED */}
             <div>
-              <label className="mb-1.5 block text-sm font-semibold text-[#344054]">MSME Registered</label>
+              <label className="mb-1.5 block text-sm font-semibold text-[#344054]">
+                MSME Registered
+              </label>
               <label className="flex min-h-[42px] items-center gap-3 rounded-xl border border-[#D0D5DD] px-3 py-2.5 text-sm text-[#344054]">
                 <input
                   type="checkbox"
@@ -546,7 +587,9 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
 
             {/* DOCUMENTS — several files at once */}
             <div className="md:col-span-2">
-              <label className="mb-1.5 block text-sm font-semibold text-[#344054]">Upload Documents</label>
+              <label className="mb-1.5 block text-sm font-semibold text-[#344054]">
+                Upload Documents
+              </label>
 
               <label
                 htmlFor={fieldId('documents')}
@@ -559,10 +602,12 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
               >
                 <Paperclip className="h-5 w-5 text-[#8B2424]" />
                 <span>
-                  <span className="font-semibold text-[#8B2424]">Choose files</span> or drag them here — you can
-                  select several at once
+                  <span className="font-semibold text-[#8B2424]">Choose files</span> or drag them
+                  here — you can select several at once
                 </span>
-                <span className="text-xs">PDF, JPG, PNG, WEBP, Word or Excel · up to {MAX_FILE_MB} MB each</span>
+                <span className="text-xs">
+                  PDF, JPG, PNG, WEBP, Word or Excel · up to {MAX_FILE_MB} MB each
+                </span>
               </label>
               <input
                 id={fieldId('documents')}
@@ -589,7 +634,9 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
                       <div className="flex min-w-0 items-center gap-2">
                         <FileText className="h-4 w-4 shrink-0 text-[#8B2424]" />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[#344054]">{doc.name}</p>
+                          <p className="truncate text-sm font-semibold text-[#344054]">
+                            {doc.name}
+                          </p>
                           <p className="text-xs text-[#667085]">{doc.type} · uploaded</p>
                         </div>
                       </div>
@@ -625,8 +672,12 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <FileText className="h-4 w-4 shrink-0 text-[#8B2424]" />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[#344054]">{item.file.name}</p>
-                          <p className="text-xs text-[#667085]">{fileSize(item.file.size)} · uploads when you save</p>
+                          <p className="truncate text-sm font-semibold text-[#344054]">
+                            {item.file.name}
+                          </p>
+                          <p className="text-xs text-[#667085]">
+                            {fileSize(item.file.size)} · uploads when you save
+                          </p>
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-3">
@@ -635,7 +686,11 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
                           value={item.type}
                           onChange={(e) =>
                             setFiles((prev) =>
-                              prev.map((f, i) => (i === index ? { ...f, type: e.target.value as VendorDocumentType } : f)),
+                              prev.map((f, i) =>
+                                i === index
+                                  ? { ...f, type: e.target.value as VendorDocumentType }
+                                  : f,
+                              ),
                             )
                           }
                           className="rounded-lg border border-[#D0D5DD] bg-white px-2 py-1.5 text-xs outline-none focus:border-[#8B2424]"
@@ -676,11 +731,7 @@ export default function VendorForm({ vendor, saving, loading, onClose, onSubmit,
               disabled={isSubmitting}
               className="rounded-[12px] bg-[#8B2424] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#A8383B] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {isSubmitting
-                ? files.length
-                  ? 'Saving & uploading...'
-                  : 'Saving...'
-                : submitLabel}
+              {isSubmitting ? (files.length ? 'Saving & uploading...' : 'Saving...') : submitLabel}
             </button>
           </div>
         </form>

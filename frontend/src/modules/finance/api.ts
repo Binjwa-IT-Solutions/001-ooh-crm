@@ -304,6 +304,10 @@ export interface PartyLeadOption {
   email?: string;
   companyAddress?: string;
   city?: string;
+  state?: string;
+  gstNumber?: string;
+  panNumber?: string;
+  clientType?: string;
 }
 
 export const partiesApi = {

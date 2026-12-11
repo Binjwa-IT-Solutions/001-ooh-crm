@@ -23,6 +23,8 @@ import { Card, Badge, Spinner, Button, Field, Alert, Modal, TextAreaField, DateP
 import { LeadsSelect } from '@/modules/leads/components/leads-select';
 import LogCallModal from '@/modules/leads/component/log-call-modal';
 import EditLeadModal from '@/modules/leads/component/edit-lead-modal';
+import { openProtectedFile } from '@/shared/api/open-file';
+import type { LeadParty } from '@/modules/leads/types';
 import { useAuth } from '@/shared/auth/auth-context';
 import { BackButton } from '@/shared/layout/back-navigation';
 import { sessionStore } from '@/shared/auth/session-store';
@@ -874,6 +876,93 @@ export default function LeadDetailPage() {
       {/* Tab: Information */}
       {activeTab === 'info' && (
         <div className="space-y-6">
+          {/* Finance party this lead mirrors (Create Party on the invoice form) */}
+          {lead.partyId && typeof lead.partyId === 'object' && (() => {
+            const party = lead.partyId as LeadParty;
+            const createdByName =
+              party.createdBy?.name ||
+              (lead.createdBy && typeof lead.createdBy === 'object' ? lead.createdBy.name : '') ||
+              'Finance';
+            const billing =
+              party.billingSameAsPermanent === false && party.billingAddress
+                ? party.billingAddress
+                : 'Same as the GST / permanent address';
+            return (
+              <Card className="p-6 border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-emerald-700 uppercase tracking-wider dark:text-emerald-300">
+                      Finance Party · created on the invoice form
+                    </h3>
+                    <p className="mt-1 text-base font-semibold text-slate-900 dark:text-white">{party.name}</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Created by <span className="font-semibold text-slate-700 dark:text-slate-300">{createdByName}</span>
+                      {party.createdAt ? ` on ${formatDateTime(party.createdAt)}` : ''}
+                    </p>
+                  </div>
+                  {party.status && (
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                        party.status === 'Active'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : party.status === 'Blacklist'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      Party {party.status}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <p className="text-xs text-slate-400">GST / Permanent Address</p>
+                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                      {party.permanentAddress || '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-400">Billing Address</p>
+                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200 whitespace-pre-wrap">{billing}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-400">Cities</p>
+                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                      {party.citiesServed?.length ? party.citiesServed.join(', ') : '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-400">Party Contact</p>
+                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                      {[party.primaryContact?.name, party.primaryContact?.phone, party.primaryContact?.email]
+                        .filter(Boolean)
+                        .join(' • ') || '—'}
+                    </p>
+                  </div>
+                </div>
+                {(party.documents?.length ?? 0) > 0 && (
+                  <div className="mt-4">
+                    <p className="text-xs text-slate-400 mb-2">Party Documents</p>
+                    <div className="flex flex-wrap gap-2">
+                      {party.documents!.map((d, i) => (
+                        <button
+                          key={d._id ?? `${d.name}-${i}`}
+                          type="button"
+                          disabled={!d.url}
+                          onClick={() => d.url && void openProtectedFile(d.url)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-[#8B2424] hover:text-[#8B2424] disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          title={d.name}
+                        >
+                          <span className="font-semibold">{d.type}</span>
+                          <span className="max-w-48 truncate text-slate-500">{d.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </Card>
+            );
+          })()}
           <Card className="grid grid-cols-1 sm:grid-cols-2 gap-x-12 gap-y-6 p-6">
             <div>
               <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Primary Concern Person</h3>
@@ -922,7 +1011,7 @@ export default function LeadDetailPage() {
             <div>
               <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">City & Location</h3>
               <p className="text-base text-slate-800 dark:text-slate-200">
-                {lead.city || '-'}
+                {[lead.city, lead.state].filter(Boolean).join(', ') || '-'}
                 {lead.companyLocation ? ` • ${lead.companyLocation}` : ''}
               </p>
               {lead.companyAddress && (
@@ -993,6 +1082,59 @@ export default function LeadDetailPage() {
                 </p>
               </div>
             )}
+            {/* Business & Billing Details — same fields as Finance "Create Party" */}
+            <div className="sm:col-span-2 pt-4 border-t border-slate-200 dark:border-slate-800">
+              <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">Business & Billing Details</h3>
+              {(() => {
+                const bank = lead.bankDetails || {};
+                const rows: Array<[string, React.ReactNode]> = [
+                  ['Client Type', lead.clientType],
+                  ['Registration Status', lead.registrationStatus],
+                  ['State', lead.state],
+                  ['GST Number', lead.gstNumber && <span className="font-mono">{lead.gstNumber}</span>],
+                  ['PAN Number', lead.panNumber && <span className="font-mono">{lead.panNumber}</span>],
+                  ['MSME', lead.msmeRegistered ? `Registered${lead.msmeNumber ? ` · ${lead.msmeNumber}` : ''}` : ''],
+                  ['UDYAM Registration', lead.udyamRegistration && <span className="font-mono">{lead.udyamRegistration}</span>],
+                  ['Payment Terms', lead.paymentTerms],
+                  ['GST / Permanent Address', lead.companyAddress],
+                ];
+                const bankRows: Array<[string, React.ReactNode]> = [
+                  ['Account Holder', bank.accountHolder],
+                  ['Bank Name', bank.bankName],
+                  ['Account Number', bank.accountNumber && <span className="font-mono">{bank.accountNumber}</span>],
+                  ['IFSC', bank.ifsc && <span className="font-mono">{bank.ifsc}</span>],
+                  ['Branch', bank.branch],
+                ];
+                const anyFilled = [...rows, ...bankRows].some(([, v]) => Boolean(v));
+                if (!anyFilled) {
+                  return (
+                    <p className="text-sm text-slate-500">
+                      Not added yet. Use <span className="font-semibold">Edit Lead Details</span> to add the client type, GST, PAN,
+                      payment terms and bank details.
+                    </p>
+                  );
+                }
+                const Item = ([k, v]: [string, React.ReactNode]) => (
+                  <div key={k}>
+                    <p className="text-xs text-slate-400">{k}</p>
+                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200 break-words">
+                      {v || <span className="text-slate-400 font-normal">—</span>}
+                    </p>
+                  </div>
+                );
+                return (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-3">{rows.map(Item)}</div>
+                    {bankRows.some(([, v]) => Boolean(v)) && (
+                      <div>
+                        <p className="mb-2 text-xs font-semibold text-slate-500 uppercase tracking-wider">Client Bank Details</p>
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-3">{bankRows.map(Item)}</div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
             {lead.contactOutcome && (
               <div className="sm:col-span-2 pt-4 border-t border-slate-200 dark:border-slate-800">
                 <div className="mb-2 flex flex-wrap items-center gap-2">

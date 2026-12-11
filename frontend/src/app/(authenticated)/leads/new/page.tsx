@@ -5,12 +5,23 @@ import { useRouter } from 'next/navigation';
 import { Card, Field, Button, Alert, TextAreaField, SelectField, DatePicker } from '@/shared/ui';
 import { LeadsSelect } from '@/modules/leads/components/leads-select';
 import { leadsApi } from '@/modules/leads/api';
-import { ChevronDown, ChevronUp, Users, Building2, Plus, X, Sparkles, Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Users, Building2, Plus, X, Sparkles, Loader2, FileText, Landmark } from 'lucide-react';
+import { citiesOfState } from '@/shared/india-locations';
+import {
+  LeadBusinessFields,
+  businessProfileFromLead,
+  businessProfilePayload,
+  emptyBusinessProfile,
+  validateBusinessProfile,
+  type LeadBusinessProfile,
+} from '@/modules/leads/components/lead-business-fields';
 import {
   Lead,
   LeadSource,
   FOLLOW_UP_TYPES,
   FOLLOW_UP_REASONS,
+  LEAD_DOCUMENT_TYPES,
+  type LeadDocumentType,
   type FollowUpType,
   type LocationPreference,
 } from '@/modules/leads/types';
@@ -48,6 +59,11 @@ export default function NewLeadPage() {
     secondaryDesignation: '',
     secondaryMobile: '',
   });
+
+  // Business / billing profile — same fields as Finance "Create Party"
+  const [profile, setProfile] = useState<LeadBusinessProfile>(emptyBusinessProfile);
+  // Documents picked now, uploaded right after the lead is created
+  const [docFiles, setDocFiles] = useState<Array<{ file: File; type: LeadDocumentType }>>([]);
 
   // Autocomplete / Typeahead State
   const [companySuggestions, setCompanySuggestions] = useState<Lead[]>([]);
@@ -125,6 +141,17 @@ export default function NewLeadPage() {
     if (lead.secondaryContactPerson || lead.secondaryMobile) {
       setShowSecondaryContact(true);
     }
+    // Same company: carry over its business / billing details too.
+    setProfile((prev) => {
+      const from = businessProfileFromLead(lead);
+      return {
+        ...prev,
+        ...Object.fromEntries(
+          Object.entries(from).filter(([, v]) => (typeof v === 'string' ? v !== '' : v === true)),
+        ),
+        bankDetails: from.bankDetails.accountNumber ? from.bankDetails : prev.bankDetails,
+      } as LeadBusinessProfile;
+    });
 
     setAutofilledNotice(
       `Autofilled client details from "${lead.companyName}" (${lead.contactPerson || lead.mobile})`
@@ -178,8 +205,15 @@ export default function NewLeadPage() {
     if (!contactPerson.trim()) newErrors.contactPerson = 'Primary contact person is required';
     if (!mobile.trim()) newErrors.mobile = 'Primary mobile number is required';
 
+    Object.assign(newErrors, validateBusinessProfile(profile));
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      newErrors.email = 'Enter a valid email, e.g. name@company.com';
+    }
+
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
+      setError('Please correct the highlighted fields.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       setIsSubmitting(false);
       return;
     }
@@ -201,6 +235,9 @@ export default function NewLeadPage() {
       secondaryContactPerson: secondaryContactPerson.trim() || undefined,
       secondaryDesignation: secondaryDesignation.trim() || undefined,
       secondaryMobile: secondaryMobile.trim() || undefined,
+
+      // Business / billing profile
+      ...businessProfilePayload(profile),
     };
 
     if (remarks && remarks.trim()) {
@@ -240,7 +277,26 @@ export default function NewLeadPage() {
 
     try {
       const lead = await leadsApi.createLead(payload);
-      router.push(`/leads/${lead._id || lead.id}`);
+      const leadId = lead._id || lead.id;
+      // The lead is saved; a failed upload must not make the user submit again (duplicate lead).
+      const failed: string[] = [];
+      for (const d of docFiles) {
+        try {
+          const fd = new FormData();
+          fd.append('file', d.file);
+          fd.append('documentType', d.type);
+          fd.append('title', d.file.name.replace(/\.[^.]+$/, '') || d.type);
+          await leadsApi.uploadDocument(leadId, fd);
+        } catch {
+          failed.push(d.file.name);
+        }
+      }
+      if (failed.length) {
+        window.alert(
+          `The lead was created, but these documents could not be uploaded: ${failed.join(', ')}. Upload them from the lead's Documents tab.`,
+        );
+      }
+      router.push(`/leads/${leadId}`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create lead');
       setIsSubmitting(false);
@@ -369,7 +425,8 @@ export default function NewLeadPage() {
               <Field
                 label="City (Optional)"
                 name="city"
-                placeholder="e.g. Mumbai"
+                list="new-lead-city-options"
+                placeholder={profile.state ? `e.g. a city in ${profile.state}` : 'e.g. Mumbai'}
                 value={formState.city}
                 onChange={(e) => setFormState((p) => ({ ...p, city: e.target.value }))}
                 error={errors.city}
@@ -383,8 +440,14 @@ export default function NewLeadPage() {
                 onChange={(e) => setFormState((p) => ({ ...p, companyLocation: e.target.value }))}
               />
 
+              <datalist id="new-lead-city-options">
+                {citiesOfState(profile.state).map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+
               <Field
-                label="Company Address (Optional)"
+                label="Company Address (as per GST, Optional)"
                 name="companyAddress"
                 placeholder="e.g. Suite 402, Trade Tower, Opposite Metro Station"
                 value={formState.companyAddress}
@@ -491,12 +554,99 @@ export default function NewLeadPage() {
             )}
           </div>
 
-          {/* Section 3: Initial Follow-up & ATR Details (Optional) */}
+          {/* Section 3: Business & Billing Details — same as Finance "Create Party" */}
+          <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <Landmark className="w-4 h-4 text-slate-500" />
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  3. Business & Billing Details (Optional)
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                Fill what you know now; it is used later on quotations and invoices for this client.
+              </p>
+            </div>
+            <LeadBusinessFields value={profile} onChange={setProfile} errors={errors} />
+          </div>
+
+          {/* Section 4: Documents */}
+          <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-slate-500" />
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                4. Documents (Optional)
+              </h2>
+            </div>
+            <label className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center text-sm text-slate-500 hover:border-[#8B2424]/50 dark:border-slate-700 dark:bg-slate-900/40">
+              <span>
+                <span className="font-semibold text-[#8B2424]">Choose files</span> — GST certificate, PAN card, agreement…
+              </span>
+              <span className="text-xs">You can select several at once · uploaded when you create the lead</span>
+              <input
+                type="file"
+                multiple
+                className="sr-only"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files || []).map((file) => {
+                    const n = file.name.toLowerCase();
+                    const type: LeadDocumentType = n.includes('gst')
+                      ? 'GST Certificate'
+                      : n.includes('pan')
+                        ? 'PAN Card'
+                        : n.includes('agree')
+                          ? 'Client Agreement'
+                          : 'Other';
+                    return { file, type };
+                  });
+                  setDocFiles((prev) => [...prev, ...picked]);
+                  e.currentTarget.value = '';
+                }}
+              />
+            </label>
+            {docFiles.length > 0 && (
+              <div className="space-y-2">
+                {docFiles.map((d, i) => (
+                  <div
+                    key={`${d.file.name}-${i}`}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <span className="min-w-0 flex-1 truncate font-medium text-slate-800 dark:text-slate-200">{d.file.name}</span>
+                    <select
+                      aria-label={`Document type for ${d.file.name}`}
+                      value={d.type}
+                      onChange={(e) =>
+                        setDocFiles((prev) =>
+                          prev.map((x, j) => (j === i ? { ...x, type: e.target.value as LeadDocumentType } : x)),
+                        )
+                      }
+                      className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {LEAD_DOCUMENT_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setDocFiles((prev) => prev.filter((_, j) => j !== i))}
+                      className="text-xs font-semibold text-red-600 hover:text-red-700"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Section 5: Initial Follow-up & ATR Details (Optional) */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-                  3. Initial Follow-up & Next Action (Optional — ATR)
+                  5. Initial Follow-up & Next Action (Optional — ATR)
                 </h2>
                 <p className="text-xs text-slate-500">Record what was discussed in the initial inquiry.</p>
               </div>

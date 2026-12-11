@@ -12,7 +12,8 @@ export const PAYMENT_IN_METHODS = [
 export type PaymentInMethod = (typeof PAYMENT_IN_METHODS)[number];
 
 export interface IPaymentIn extends BaseDocument {
-  campaignId: Types.ObjectId;
+  /** null for a payment on an invoice that has no campaign. */
+  campaignId: Types.ObjectId | null;
   clientId?: Types.ObjectId | null;
   invoiceId?: Types.ObjectId | null;
   /** Amount in integer paise (e.g. ₹50,000.00 = 5000000) */
@@ -34,7 +35,7 @@ const paymentInSchema = new Schema<IPaymentIn>(
     campaignId: {
       type: Schema.Types.ObjectId,
       ref: 'Campaign',
-      required: true,
+      default: null,
       index: true,
     },
     clientId: {
