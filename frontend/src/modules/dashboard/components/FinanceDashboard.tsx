@@ -1,31 +1,23 @@
 'use client';
 
-import React, { useEffect, useState, useTransition } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/shared/auth/auth-context';
 import { useAdminDashboard } from '@/modules/dashboard/hooks/use-dashboard';
-import type {
-  MoneyMovementItem,
-  ClientReceivableItem,
-  VendorPayableItem,
-  DashboardAlert,
-} from '@/modules/dashboard/types';
+import type { MoneyMovementItem, ExpenseSummary } from '@/modules/dashboard/types';
+import { expenseCategoryLabel } from '@/modules/finance/expenses';
 import {
   formatPaise,
   formatPercent,
   formatDate,
 } from '@/modules/finance/utils/formatters';
 import { api } from '@/shared/api/client';
-import { quotationsApi } from '@/modules/quotations/api';
 import { getCampaigns } from '@/modules/campaigns/api';
 import { getPurchaseOrders } from '@/modules/purchase-orders/api';
 import { getVendors } from '@/modules/vendors/api';
-import { getSites } from '@/modules/sites/api';
-import type { Quotation } from '@/modules/quotations/types';
 import type { Campaign } from '@/modules/campaigns/types';
 import type { PurchaseOrder } from '@/modules/purchase-orders/types';
 import type { Vendor } from '@/modules/vendors/types';
-import type { Site } from '@/modules/sites/types';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -36,7 +28,6 @@ import {
   FileText,
   CreditCard,
   Building2,
-  MapPin,
   ShoppingCart,
   Megaphone,
   RefreshCw,
@@ -60,6 +51,38 @@ interface NotificationItem {
   createdAt: string;
 }
 
+type MovementKind = NonNullable<MoneyMovementItem['kind']>;
+const MOVEMENT_LABEL: Record<MovementKind, string> = {
+  client_payment: 'Client payment',
+  vendor_payment: 'Vendor payment',
+  expense: 'Expense',
+  salary: 'Salary',
+};
+const MOVEMENT_HREF: Record<MovementKind, string> = {
+  client_payment: '/finance/payments-in',
+  vendor_payment: '/finance/payments-out',
+  expense: '/finance/expenses',
+  salary: '/finance/payroll',
+};
+type MovementFilter = 'all' | MovementKind;
+const MOVEMENT_FILTERS: { key: MovementFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'client_payment', label: 'Client payments' },
+  { key: 'vendor_payment', label: 'Vendor payments' },
+  { key: 'expense', label: 'Expenses' },
+  { key: 'salary', label: 'Salaries' },
+];
+const movementKind = (m: MoneyMovementItem): MovementKind =>
+  m.kind ?? (m.type === 'in' ? 'client_payment' : 'vendor_payment');
+
+const METHOD_NAMES: Record<string, string> = { upi: 'UPI', neft: 'NEFT', rtgs: 'RTGS', imps: 'IMPS' };
+/** "bank_transfer" → "Bank Transfer", "upi" → "UPI". */
+const prettyMethod = (m?: string) =>
+  (m || '—')
+    .split('_')
+    .map((w) => METHOD_NAMES[w.toLowerCase()] ?? w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+
 export function FinanceDashboard() {
   const { user, hasPermission } = useAuth();
   const { data, loading, error, refresh } = useAdminDashboard();
@@ -69,16 +92,15 @@ export function FinanceDashboard() {
   const [notifLoading, setNotifLoading] = useState(false);
 
   // Sales & Operations Overview preview state
-  const [salesOpsTab, setSalesOpsTab] = useState<
-    'quotations' | 'campaigns' | 'purchase_orders' | 'vendors' | 'sites'
-  >('quotations');
+  const [salesOpsTab, setSalesOpsTab] = useState<'campaigns' | 'purchase_orders' | 'vendors'>('campaigns');
 
-  const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
-  const [sites, setSites] = useState<Site[]>([]);
   const [salesOpsLoading, setSalesOpsLoading] = useState(false);
+
+  // Recent money in & out: which kind to show
+  const [movementFilter, setMovementFilter] = useState<MovementFilter>('all');
 
   // Receivables vs Payables active tab
   const [recPayTab, setRecPayTab] = useState<'receivables' | 'payables'>('receivables');
@@ -92,13 +114,12 @@ export function FinanceDashboard() {
   }).format(new Date());
 
   // Permissions check
-  const canViewProfit = hasPermission('profit.view') || hasPermission('financial_reports.view');
+  // Net profit follows the Profit dashboard's permission.
+  const canViewProfit = hasPermission('finance.view_leadership_reports');
   const canViewPayroll = hasPermission('payroll.view') || hasPermission('salary.view');
-  const canViewQuotations = hasPermission('quotations.view');
   const canViewCampaigns = hasPermission('campaigns.view');
   const canViewPOs = hasPermission('purchase_orders.view');
   const canViewVendors = hasPermission('vendors.view');
-  const canViewSites = hasPermission('sites.view');
 
   // Load user notifications
   useEffect(() => {
@@ -129,10 +150,7 @@ export function FinanceDashboard() {
     async function loadTabPreview() {
       setSalesOpsLoading(true);
       try {
-        if (salesOpsTab === 'quotations' && canViewQuotations && quotations.length === 0) {
-          const res = await quotationsApi.list({ limit: 5 });
-          if (mounted && res?.quotations) setQuotations(res.quotations.slice(0, 5));
-        } else if (salesOpsTab === 'campaigns' && canViewCampaigns && campaigns.length === 0) {
+        if (salesOpsTab === 'campaigns' && canViewCampaigns && campaigns.length === 0) {
           const res = await getCampaigns();
           if (mounted && res?.data) setCampaigns(res.data.slice(0, 5));
         } else if (salesOpsTab === 'purchase_orders' && canViewPOs && purchaseOrders.length === 0) {
@@ -141,9 +159,6 @@ export function FinanceDashboard() {
         } else if (salesOpsTab === 'vendors' && canViewVendors && vendors.length === 0) {
           const res = await getVendors();
           if (mounted && res?.data) setVendors(res.data.slice(0, 5));
-        } else if (salesOpsTab === 'sites' && canViewSites && sites.length === 0) {
-          const res = await getSites();
-          if (mounted && Array.isArray(res)) setSites(res.slice(0, 5));
         }
       } catch (e) {
         // Silent failure in preview tab
@@ -156,7 +171,7 @@ export function FinanceDashboard() {
     return () => {
       mounted = false;
     };
-  }, [salesOpsTab, canViewQuotations, canViewCampaigns, canViewPOs, canViewVendors, canViewSites]);
+  }, [salesOpsTab, canViewCampaigns, canViewPOs, canViewVendors]);
 
   async function markAllNotificationsRead() {
     try {
@@ -173,6 +188,15 @@ export function FinanceDashboard() {
 
   const fin = data?.financialOverview;
   const recentMovement = data?.moneyMovement || [];
+  const expenseSummary = data?.expenseSummary ?? null;
+  // Expenses come from their own list so other payments never push them out.
+  const shownMovement =
+    movementFilter === 'all'
+      ? recentMovement.slice(0, 8)
+      : movementFilter === 'expense' && expenseSummary
+        ? expenseSummary.recent
+        : recentMovement.filter((m) => movementKind(m) === movementFilter).slice(0, 10);
+  const filterLabel = MOVEMENT_FILTERS.find((f) => f.key === movementFilter)?.label ?? '';
   const receivables = data?.expectedFromClients || [];
   const payables = data?.moneyToBePaidToVendors || [];
   const alerts = data?.alerts || [];
@@ -188,10 +212,6 @@ export function FinanceDashboard() {
             </h1>
             <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-[#6E1D1D] text-white shadow-2xs">
               Finance Role
-            </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-900 border border-amber-200">
-              <Lock className="w-3 h-3 text-amber-700" />
-              <span>Read-Only on Sales & Ops</span>
             </span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 font-medium">
@@ -235,303 +255,161 @@ export function FinanceDashboard() {
         </div>
       )}
 
-      {/* SECTION A: Financial Summary */}
+      {/* Quick actions */}
+      <section className="flex flex-wrap gap-2">
+        {[
+          { href: '/finance/invoices/new', label: 'New Sales Invoice', icon: <FileText className="w-3.5 h-3.5" />, show: hasPermission('finance.manage') },
+          { href: '/finance/payments-in', label: 'Record Client Payment', icon: <ArrowDownToLine className="w-3.5 h-3.5" />, show: hasPermission('finance.create_payment_in') },
+          { href: '/finance/payments-out', label: 'Record Vendor Payment', icon: <ArrowUpFromLine className="w-3.5 h-3.5" />, show: hasPermission('finance.create_payment_out') },
+          { href: '/finance/expenses', label: 'Record Expense', icon: <CreditCard className="w-3.5 h-3.5" />, show: hasPermission('finance.create_payment_out') },
+          { href: '/finance/payroll', label: 'Payroll', icon: <DollarSign className="w-3.5 h-3.5" />, show: canViewPayroll },
+          { href: '/quotations', label: 'Quotations', icon: <FileText className="w-3.5 h-3.5" />, show: hasPermission('quotations.view') },
+          { href: '/vendors', label: 'Vendors', icon: <Building2 className="w-3.5 h-3.5" />, show: canViewVendors },
+        ]
+          .filter((a) => a.show)
+          .map((a) => (
+            <Link
+              key={a.href + a.label}
+              href={a.href}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 shadow-2xs transition-colors hover:border-[#6E1D1D]/40 hover:text-[#6E1D1D]"
+            >
+              <span className="text-[#6E1D1D]">{a.icon}</span>
+              {a.label}
+            </Link>
+          ))}
+      </section>
+
+      {/* SECTION A: Money summary */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-gray-900 tracking-tight flex items-center gap-2">
-              <span className="h-5 w-1 rounded-full bg-[#6E1D1D]" />
-              <span>A. Financial Summary</span>
-              <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800">
-                Live Server Audit
-              </span>
-            </h2>
-            <p className="text-xs text-gray-500 font-medium">
-              Real-time payment records, invoice balances, receipts, and obligations.
-            </p>
-          </div>
+        <div>
+          <h2 className="text-base font-bold text-gray-900 tracking-tight flex items-center gap-2">
+            <span className="h-5 w-1 rounded-full bg-[#6E1D1D]" />
+            <span>Money summary</span>
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-gray-100 text-gray-600">All time</span>
+          </h2>
+          <p className="text-xs text-gray-500 font-medium">
+            Same figures as the Sales Revenue and Profit dashboards. Proformas are not counted as bills.
+          </p>
         </div>
 
         {fin ? (
+          <>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Money coming in</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <MetricCard
+                tone="blue"
+                icon={<FileText className="w-4 h-4" />}
+                label="Total Billed"
+                value={formatPaise(fin.totalInvoicedAmount)}
+                hint="Sales invoice totals (cancelled left out)"
+                footer={`${fin.pendingInvoicesCount} invoice(s) not fully paid`}
+                href="/finance/invoices?tab=sales"
+              />
+              <MetricCard
+                tone="emerald"
+                icon={<ArrowDownToLine className="w-4 h-4" />}
+                label="Money Received"
+                value={formatPaise(fin.totalClientPaymentsReceived)}
+                hint="Paid by clients on sales invoices"
+                footer={`${fin.reconciledPaymentsInCount} verified · ${fin.unreconciledPaymentsInCount} to verify`}
+                href="/finance/payments-in"
+              />
+              <MetricCard
+                tone="amber"
+                icon={<Clock className="w-4 h-4" />}
+                label="Still to Collect"
+                value={formatPaise(fin.clientOutstandingReceivables)}
+                hint="Clients still owe this"
+                footer={
+                  fin.overdueInvoicesCount > 0
+                    ? `${formatPaise(fin.overdueReceivables)} overdue · ${fin.overdueInvoicesCount} invoice(s)`
+                    : 'Nothing overdue'
+                }
+                footerDanger={fin.overdueInvoicesCount > 0}
+                href="/finance/invoices?tab=sales"
+              />
+              {canViewProfit ? (
+                <MetricCard
+                  tone={fin.netProfit >= 0 ? 'emerald' : 'red'}
+                  icon={<TrendingUp className="w-4 h-4" />}
+                  label="Net Profit"
+                  value={formatPaise(fin.netProfit)}
+                  hint="Received − (vendor bills paid + expenses)"
+                  footer={`${formatPercent(fin.averageMargin)} margin`}
+                  href="/finance/profit-dashboard"
+                />
+              ) : (
+                <MetricCard
+                  tone="gray"
+                  icon={<Layers className="w-4 h-4" />}
+                  label="Contracted (campaigns)"
+                  value={formatPaise(fin.pipelineContracted)}
+                  hint="Contract value of campaigns with finance records"
+                  footer="From campaign rollups"
+                  href="/campaigns"
+                />
+              )}
+            </div>
+
+            <p className="pt-1 text-[11px] font-bold uppercase tracking-wider text-rose-800">Money going out</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <MetricCard
+                tone="rose"
+                icon={<ShoppingCart className="w-4 h-4" />}
+                label="Vendor Bills to Pay"
+                value={formatPaise(fin.vendorOutstandingPayables)}
+                hint="Unpaid balance on purchase invoices"
+                footer={`of ${formatPaise(fin.totalVendorBills)} billed by vendors`}
+                href="/finance/invoices?tab=purchase_invoices"
+              />
+              <MetricCard
+                tone="rose"
+                icon={<ArrowUpFromLine className="w-4 h-4" />}
+                label="Paid to Vendors"
+                value={formatPaise(fin.totalVendorPaymentsMade)}
+                hint="All vendor payments recorded"
+                footer={`${fin.reconciledPaymentsOutCount} verified · ${fin.unreconciledPaymentsOutCount} to verify`}
+                href="/finance/payments-out"
+              />
+              <MetricCard
+                tone="amber"
+                icon={<CreditCard className="w-4 h-4" />}
+                label="Company Expenses"
+                value={formatPaise(fin.expensesSpent ?? 0)}
+                hint="Office, travel, utilities and other bills"
+                footer={`${fin.expensesCount ?? 0} expense(s) recorded`}
+                href="/finance/expenses"
+              />
+              {canViewPayroll ? (
+                <MetricCard
+                  tone="purple"
+                  icon={<DollarSign className="w-4 h-4" />}
+                  label="Salaries Paid"
+                  value={formatPaise(fin.salariesPaid ?? 0)}
+                  hint={`${fin.salariesPaidCount ?? 0} salary slip(s) paid`}
+                  footer={
+                    (fin.pendingPayrollCount ?? 0) > 0
+                      ? `${formatPaise(fin.pendingPayrollAmount ?? 0)} waiting · ${fin.pendingPayrollCount} slip(s)`
+                      : 'No salaries waiting'
+                  }
+                  footerDanger={(fin.pendingPayrollCount ?? 0) > 0}
+                  href="/finance/payroll"
+                />
+              ) : null}
+            </div>
+          </>
+        ) : loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* 1. Total Client Payments Received */}
-            <div className="bg-white rounded-xl p-4.5 border border-emerald-200/80 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">
-                    Client Payments Received
-                  </span>
-                  <div className="p-2 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">
-                    <ArrowDownToLine className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <div className="text-2xl font-black text-emerald-700 tracking-tight">
-                    {formatPaise(fin.totalClientPaymentsReceived)}
-                  </div>
-                  <p className="mt-1 text-[11px] text-gray-500">
-                    Actual settled funds in bank accounts
-                  </p>
-                </div>
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="h-32 rounded-xl border border-gray-100 bg-white p-4 shadow-xs">
+                <div className="h-3 w-24 animate-pulse rounded bg-gray-100" />
+                <div className="mt-4 h-7 w-32 animate-pulse rounded bg-gray-100" />
               </div>
-              <div className="mt-3 pt-2.5 border-t border-emerald-100 flex items-center justify-between text-[11px]">
-                <span className="text-emerald-700 font-medium">
-                  {fin.reconciledPaymentsInCount} reconciled · {fin.unreconciledPaymentsInCount} pending
-                </span>
-                <Link
-                  href="/finance/payments-in"
-                  className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                >
-                  <span>View</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
-
-            {/* 2. Total Vendor Payments Made */}
-            <div className="bg-white rounded-xl p-4.5 border border-rose-200/80 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-rose-800 uppercase tracking-wider">
-                    Vendor Payments Made
-                  </span>
-                  <div className="p-2 rounded-lg bg-rose-50 text-rose-600 border border-rose-100">
-                    <ArrowUpFromLine className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <div className="text-2xl font-black text-rose-700 tracking-tight">
-                    {formatPaise(fin.totalVendorPaymentsMade)}
-                  </div>
-                  <p className="mt-1 text-[11px] text-gray-500">
-                    Total disbursed to media & production vendors
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-rose-100 flex items-center justify-between text-[11px]">
-                <span className="text-rose-700 font-medium">
-                  {fin.reconciledPaymentsOutCount} reconciled · {fin.unreconciledPaymentsOutCount} pending
-                </span>
-                <Link
-                  href="/finance/payments-out"
-                  className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                >
-                  <span>View</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
-
-            {/* 3. Outstanding Client Receivables */}
-            <div className="bg-white rounded-xl p-4.5 border border-amber-200/80 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">
-                    Client Receivables
-                  </span>
-                  <div className="p-2 rounded-lg bg-amber-50 text-amber-600 border border-amber-100">
-                    <Clock className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <div className="text-2xl font-black text-amber-900 tracking-tight">
-                    {formatPaise(fin.clientOutstandingReceivables)}
-                  </div>
-                  <p className="mt-1 text-[11px] text-amber-800 font-semibold">
-                    {fin.overdueInvoicesCount > 0 ? (
-                      <span className="text-red-600">
-                        {fin.overdueInvoicesCount} overdue ({formatPaise(fin.overdueReceivables)})
-                      </span>
-                    ) : (
-                      'All current invoices within credit terms'
-                    )}
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-amber-100 flex items-center justify-between text-[11px]">
-                <span className="text-gray-500 font-medium">Pending collections</span>
-                <Link
-                  href="/finance/invoices?status=Overdue"
-                  className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                >
-                  <span>Overdue</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
-
-            {/* 4. Outstanding Vendor Payables */}
-            <div className="bg-white rounded-xl p-4.5 border border-blue-200/80 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-blue-800 uppercase tracking-wider">
-                    Vendor Payables
-                  </span>
-                  <div className="p-2 rounded-lg bg-blue-50 text-blue-600 border border-blue-100">
-                    <CreditCard className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <div className="text-2xl font-black text-blue-950 tracking-tight">
-                    {formatPaise(fin.vendorOutstandingPayables)}
-                  </div>
-                  <p className="mt-1 text-[11px] text-gray-500">
-                    Approved purchase order liabilities pending payout
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-blue-100 flex items-center justify-between text-[11px]">
-                <span className="text-blue-700 font-medium">PO commitments</span>
-                <Link
-                  href="/purchase-orders"
-                  className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                >
-                  <span>POs</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
-
-            {/* 5. Total Invoiced Amount */}
-            <div className="bg-white rounded-xl p-4.5 border border-gray-200/80 shadow-xs flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                    Total Invoiced Amount
-                  </span>
-                  <div className="p-2 rounded-lg bg-gray-50 text-gray-600 border border-gray-100">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <div className="text-2xl font-black text-gray-900 tracking-tight">
-                    {formatPaise(fin.totalInvoicedAmount)}
-                  </div>
-                  <p className="mt-1 text-[11px] text-gray-500">
-                    {fin.pendingInvoicesCount} invoices pending payment
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px]">
-                <span className="text-gray-500">Sales invoices</span>
-                <Link
-                  href="/finance/invoices"
-                  className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                >
-                  <span>Invoices</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
-
-            {/* 6. Revenue vs Expenses */}
-            <div className="bg-white rounded-xl p-4.5 border border-gray-200/80 shadow-xs flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                    Revenue & Expenses
-                  </span>
-                  <div className="p-2 rounded-lg bg-gray-50 text-gray-600 border border-gray-100">
-                    <DollarSign className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-500 font-medium">Revenue:</span>
-                    <span className="font-bold text-gray-900">{formatPaise(fin.campaignRevenue)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-500 font-medium">Expenses:</span>
-                    <span className="font-bold text-rose-600">{formatPaise(fin.campaignExpenses)}</span>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px]">
-                <span className="text-gray-500">Sales revenue</span>
-                <Link
-                  href="/finance/sales-dashboard"
-                  className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                >
-                  <span>Reports</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
-
-            {/* 7. Net Profit & Margin (Permission-Gated) */}
-            {canViewProfit && (
-              <div className="bg-white rounded-xl p-4.5 border border-emerald-200/80 shadow-xs flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">
-                      Net Profit & Margin
-                    </span>
-                    <div className="p-2 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">
-                      <TrendingUp className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <div className="text-2xl font-black text-emerald-700 tracking-tight">
-                      {formatPaise(fin.netProfit)}
-                    </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800">
-                        {formatPercent(fin.averageMargin)} margin
-                      </span>
-                      <span className="text-[11px] text-gray-500">Authorized view</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 pt-2.5 border-t border-emerald-100 flex items-center justify-between text-[11px]">
-                  <span className="text-gray-400">Profitability audit</span>
-                  <Link
-                    href="/finance/profit-dashboard"
-                    className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                  >
-                    <span>Audit</span>
-                    <ArrowUpRight className="w-3 h-3" />
-                  </Link>
-                </div>
-              </div>
-            )}
-
-            {/* 8. Pending Payroll / Salary (Permission-Gated) */}
-            {canViewPayroll && (
-              <div className="bg-white rounded-xl p-4.5 border border-purple-200/80 shadow-xs flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-purple-800 uppercase tracking-wider">
-                      Pending Payroll
-                    </span>
-                    <div className="p-2 rounded-lg bg-purple-50 text-purple-600 border border-purple-100">
-                      <CreditCard className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <div className="text-2xl font-black text-purple-900 tracking-tight">
-                      {formatPaise(fin.pendingPayrollAmount || 0)}
-                    </div>
-                    <p className="mt-1 text-[11px] text-purple-700 font-semibold">
-                      {fin.pendingPayrollCount || 0} salary record(s) pending processing
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-3 pt-2.5 border-t border-purple-100 flex items-center justify-between text-[11px]">
-                  <span className="text-purple-700">Salary obligations</span>
-                  <Link
-                    href="/finance/payroll"
-                    className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5"
-                  >
-                    <span>Payroll</span>
-                    <ArrowUpRight className="w-3 h-3" />
-                  </Link>
-                </div>
-              </div>
-            )}
+            ))}
           </div>
         ) : (
-          <div className="p-8 rounded-xl bg-gray-50 border border-gray-200 text-center text-xs text-gray-500">
-            {loading ? 'Auditing financial records...' : 'Financial summary metrics are restricted.'}
+          <div className="rounded-xl border border-gray-200 bg-white p-6 text-center text-xs text-gray-500">
+            You don&apos;t have access to the money summary.
           </div>
         )}
       </section>
@@ -542,28 +420,29 @@ export function FinanceDashboard() {
           <div>
             <h2 className="text-base font-bold text-gray-900 tracking-tight flex items-center gap-2">
               <span className="h-5 w-1 rounded-full bg-[#6E1D1D]" />
-              <span>B. Financial Transactions (Authorized Money Movement)</span>
+              <span>Recent money in &amp; out</span>
             </h2>
             <p className="text-xs text-gray-500 font-medium">
-              Real-time audit log of authorized incoming receipts and outgoing vendor payouts.
+              Latest client payments, vendor payments, company expenses and salaries, newest first.
             </p>
           </div>
-          <div className="flex items-center gap-3 text-xs">
-            <Link
-              href="/finance/payments-in"
-              className="text-[#6E1D1D] hover:underline font-semibold flex items-center gap-1"
-            >
-              <span>All Receipts</span>
-              <ArrowUpRight className="w-3 h-3" />
-            </Link>
-            <span className="text-gray-300">·</span>
-            <Link
-              href="/finance/payments-out"
-              className="text-[#6E1D1D] hover:underline font-semibold flex items-center gap-1"
-            >
-              <span>All Payouts</span>
-              <ArrowUpRight className="w-3 h-3" />
-            </Link>
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Show">
+            {MOVEMENT_FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                role="tab"
+                aria-selected={movementFilter === f.key}
+                onClick={() => setMovementFilter(f.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  movementFilter === f.key
+                    ? 'bg-[#6E1D1D] text-white border-[#6E1D1D]'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -572,11 +451,11 @@ export function FinanceDashboard() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-gray-50/80 border-b border-gray-200/80 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                  <th className="py-3 px-4">Direction</th>
+                  <th className="py-3 px-4">Type</th>
                   <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Client / Vendor</th>
-                  <th className="py-3 px-4">Ref / Invoice</th>
-                  <th className="py-3 px-4">Campaign</th>
+                  <th className="py-3 px-4">Paid by / Paid to</th>
+                  <th className="py-3 px-4">Reference</th>
+                  <th className="py-3 px-4">{movementFilter === 'expense' ? 'Category' : 'Campaign / Category'}</th>
                   <th className="py-3 px-4">Method</th>
                   <th className="py-3 px-4 text-right">Amount</th>
                   <th className="py-3 px-4 text-center">Status</th>
@@ -584,19 +463,19 @@ export function FinanceDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-xs">
-                {recentMovement.length > 0 ? (
-                  recentMovement.slice(0, 8).map((tx) => (
+                {shownMovement.length > 0 ? (
+                  shownMovement.map((tx) => (
                     <tr key={tx.id} className="hover:bg-gray-50/60 transition-colors">
                       <td className="py-3 px-4 whitespace-nowrap">
                         {tx.type === 'in' ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                             <ArrowDownToLine className="w-3 h-3 text-emerald-600" />
-                            <span>INCOMING</span>
+                            <span>Client payment</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
                             <ArrowUpFromLine className="w-3 h-3 text-rose-600" />
-                            <span>OUTGOING</span>
+                            <span>{MOVEMENT_LABEL[tx.kind ?? 'vendor_payment']}</span>
                           </span>
                         )}
                       </td>
@@ -610,11 +489,13 @@ export function FinanceDashboard() {
                         {tx.refNumber || '—'}
                       </td>
                       <td className="py-3 px-4 text-gray-600 max-w-[180px] truncate">
-                        {tx.campaignName || '—'}
+                        {tx.kind === 'expense'
+                          ? expenseCategoryLabel(tx.category || 'other')
+                          : tx.campaignName || '—'}
                       </td>
                       <td className="py-3 px-4 text-gray-500 whitespace-nowrap">
                         <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 text-[10px] font-medium">
-                          {tx.method || 'Bank Transfer'}
+                          {prettyMethod(tx.method)}
                         </span>
                       </td>
                       <td
@@ -629,18 +510,18 @@ export function FinanceDashboard() {
                         {tx.reconciled ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <CheckCircle2 className="w-2.5 h-2.5" />
-                            <span>Reconciled</span>
+                            <span>{tx.status || 'Verified'}</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
                             <Clock className="w-2.5 h-2.5" />
-                            <span>Pending</span>
+                            <span>To verify</span>
                           </span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <Link
-                          href={tx.type === 'in' ? '/finance/payments-in' : '/finance/payments-out'}
+                          href={MOVEMENT_HREF[tx.kind ?? (tx.type === 'in' ? 'client_payment' : 'vendor_payment')]}
                           className="text-[#6E1D1D] hover:underline font-semibold text-xs inline-flex items-center gap-0.5"
                         >
                           <span>Open</span>
@@ -652,15 +533,30 @@ export function FinanceDashboard() {
                 ) : (
                   <tr>
                     <td colSpan={9} className="py-8 text-center text-xs text-gray-400">
-                      No financial transactions recorded yet.
+                      {movementFilter === 'all'
+                        ? 'No money movement recorded yet.'
+                        : `No ${filterLabel.toLowerCase()} recorded yet.`}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+          {movementFilter !== 'all' && (
+            <div className="px-4 py-2.5 border-t border-gray-100 bg-gray-50/60 text-right">
+              <Link
+                href={MOVEMENT_HREF[movementFilter]}
+                className="text-xs font-semibold text-[#6E1D1D] hover:underline inline-flex items-center gap-1"
+              >
+                <span>See all {filterLabel.toLowerCase()}</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </Link>
+            </div>
+          )}
         </div>
       </section>
+
+      {expenseSummary && <ExpenseBreakdown summary={expenseSummary} />}
 
       {/* SECTION C: Receivables and Payables */}
       <section className="space-y-4">
@@ -668,10 +564,10 @@ export function FinanceDashboard() {
           <div>
             <h2 className="text-base font-bold text-gray-900 tracking-tight flex items-center gap-2">
               <span className="h-5 w-1 rounded-full bg-[#6E1D1D]" />
-              <span>C. Receivables and Payables Management</span>
+              <span>Who owes us &amp; whom we owe</span>
             </h2>
             <p className="text-xs text-gray-500 font-medium">
-              Client invoices awaiting payment and vendor liabilities awaiting settlement. Overdue payments prioritized.
+              Sales invoices clients haven&apos;t fully paid (overdue first) and purchase invoices we still have to pay.
             </p>
           </div>
 
@@ -684,7 +580,7 @@ export function FinanceDashboard() {
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              Client Receivables ({receivables.length})
+              Clients owe us ({receivables.length})
             </button>
             <button
               onClick={() => setRecPayTab('payables')}
@@ -694,7 +590,7 @@ export function FinanceDashboard() {
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              Vendor Payables ({payables.length})
+              We owe vendors ({payables.length})
             </button>
           </div>
         </div>
@@ -703,13 +599,13 @@ export function FinanceDashboard() {
           <div className="bg-white rounded-xl border border-gray-200/80 shadow-xs overflow-hidden">
             <div className="p-3.5 bg-gray-50/60 border-b border-gray-100 flex items-center justify-between text-xs">
               <span className="font-semibold text-gray-700">
-                Invoices Awaiting Client Settlement ({receivables.length} Active Records)
+                Sales invoices not fully paid (top {receivables.length})
               </span>
               <Link
-                href="/finance/invoices"
+                href="/finance/invoices?tab=sales"
                 className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-1"
               >
-                <span>View Invoices Module</span>
+                <span>Open Sales Invoices</span>
                 <ArrowUpRight className="w-3 h-3" />
               </Link>
             </div>
@@ -719,9 +615,9 @@ export function FinanceDashboard() {
                   <tr className="bg-gray-50/40 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
                     <th className="py-3 px-4">Invoice #</th>
                     <th className="py-3 px-4">Client Name</th>
-                    <th className="py-3 px-4 text-right">Total Invoiced</th>
+                    <th className="py-3 px-4 text-right">Invoice Total</th>
                     <th className="py-3 px-4 text-right">Received</th>
-                    <th className="py-3 px-4 text-right">Remaining Balance</th>
+                    <th className="py-3 px-4 text-right">Still to Collect</th>
                     <th className="py-3 px-4">Due Date</th>
                     <th className="py-3 px-4 text-center">Status</th>
                     <th className="py-3 px-4 text-right">Action</th>
@@ -767,7 +663,7 @@ export function FinanceDashboard() {
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <Link
-                            href={`/finance/invoices?search=${encodeURIComponent(item.invoiceNumber)}`}
+                            href={`/finance/invoices/${item.id}`}
                             className="text-[#6E1D1D] hover:underline font-semibold"
                           >
                             Open →
@@ -778,7 +674,7 @@ export function FinanceDashboard() {
                   ) : (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-xs text-gray-400">
-                        No pending client receivables recorded.
+                        No unpaid sales invoices.
                       </td>
                     </tr>
                   )}
@@ -790,13 +686,13 @@ export function FinanceDashboard() {
           <div className="bg-white rounded-xl border border-gray-200/80 shadow-xs overflow-hidden">
             <div className="p-3.5 bg-gray-50/60 border-b border-gray-100 flex items-center justify-between text-xs">
               <span className="font-semibold text-gray-700">
-                Vendor Obligations Awaiting Settlement ({payables.length} Active Records)
+                Purchase invoices not fully paid (top {payables.length})
               </span>
               <Link
-                href="/purchase-orders"
+                href="/finance/invoices?tab=purchase_invoices"
                 className="font-semibold text-[#6E1D1D] hover:underline flex items-center gap-1"
               >
-                <span>View Purchase Orders</span>
+                <span>Open Purchase Invoices</span>
                 <ArrowUpRight className="w-3 h-3" />
               </Link>
             </div>
@@ -805,12 +701,12 @@ export function FinanceDashboard() {
                 <thead>
                   <tr className="bg-gray-50/40 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
                     <th className="py-3 px-4">Vendor Name</th>
-                    <th className="py-3 px-4">PO / Reference</th>
-                    <th className="py-3 px-4">Category</th>
-                    <th className="py-3 px-4 text-right">Total Committed</th>
+                    <th className="py-3 px-4">Purchase Invoice</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Bill Total</th>
                     <th className="py-3 px-4 text-right">Amount Paid</th>
-                    <th className="py-3 px-4 text-right">Remaining Balance</th>
-                    <th className="py-3 px-4">Due Date</th>
+                    <th className="py-3 px-4 text-right">Still to Pay</th>
+                    <th className="py-3 px-4">Bill Date</th>
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
@@ -826,7 +722,7 @@ export function FinanceDashboard() {
                         </td>
                         <td className="py-3 px-4 text-gray-500">
                           <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 text-[10px]">
-                            {item.category || 'Printing/Mounting'}
+                            {item.status}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right font-medium text-gray-600">
@@ -843,7 +739,7 @@ export function FinanceDashboard() {
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <Link
-                            href="/purchase-orders"
+                            href={`/purchase-orders?id=${item.id}&step=3`}
                             className="text-[#6E1D1D] hover:underline font-semibold"
                           >
                             Open →
@@ -854,7 +750,7 @@ export function FinanceDashboard() {
                   ) : (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-xs text-gray-400">
-                        No outstanding vendor payables found.
+                        No unpaid purchase invoices.
                       </td>
                     </tr>
                   )}
@@ -871,10 +767,10 @@ export function FinanceDashboard() {
           <div>
             <h2 className="text-base font-bold text-gray-900 tracking-tight flex items-center gap-2">
               <span className="h-5 w-1 rounded-full bg-[#6E1D1D]" />
-              <span>D. Finance Notifications and Actionable Alerts</span>
+              <span>Things to do &amp; notifications</span>
             </h2>
             <p className="text-xs text-gray-500 font-medium">
-              Overdue notices, payment reconciliation flags, vendor deadlines, and system alerts.
+              Overdue invoices, payments to verify, bills and salaries waiting, and your notifications.
             </p>
           </div>
           {notifications.some((n) => !n.readAt) && (
@@ -893,7 +789,7 @@ export function FinanceDashboard() {
           <div className="bg-white rounded-xl border border-gray-200/80 p-5 shadow-xs space-y-3">
             <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-[#6E1D1D]" />
-              <span>System Action Items ({alerts.length})</span>
+              <span>To do ({alerts.length})</span>
             </h3>
 
             {alerts.length > 0 ? (
@@ -931,7 +827,7 @@ export function FinanceDashboard() {
               </div>
             ) : (
               <div className="p-6 text-center text-xs text-gray-400">
-                No active finance action alerts. All accounts are reconciled and within limits.
+                Nothing needs attention right now.
               </div>
             )}
           </div>
@@ -989,39 +885,21 @@ export function FinanceDashboard() {
         </div>
       </section>
 
-      {/* SECTION E: Sales and Operations Overview (Strict Read-Only) */}
+      {/* SECTION E: Sales and Operations at a glance */}
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-gray-900 tracking-tight flex items-center gap-2">
               <span className="h-5 w-1 rounded-full bg-[#6E1D1D]" />
-              <span>E. Sales & Operations Overview</span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                <Lock className="w-2.5 h-2.5 text-amber-600" />
-                <span>Read-Only Audit</span>
-              </span>
+              <span>Sales &amp; operations at a glance</span>
             </h2>
             <p className="text-xs text-gray-500 font-medium">
-              Authorized view of sales quotations, client campaigns, purchase orders, vendors, and ATR sites for billing reconciliation.
+              Campaigns, purchase orders and vendors — for checking what to bill and pay.
             </p>
           </div>
 
           {/* Module Selector Tabs */}
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-gray-100 p-1 border border-gray-200 text-xs font-semibold">
-            {canViewQuotations && (
-              <button
-                onClick={() => setSalesOpsTab('quotations')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
-                  salesOpsTab === 'quotations'
-                    ? 'bg-white text-gray-900 shadow-2xs font-bold'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Quotations</span>
-              </button>
-            )}
-
             {canViewCampaigns && (
               <button
                 onClick={() => setSalesOpsTab('campaigns')}
@@ -1064,33 +942,15 @@ export function FinanceDashboard() {
               </button>
             )}
 
-            {canViewSites && (
-              <button
-                onClick={() => setSalesOpsTab('sites')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
-                  salesOpsTab === 'sites'
-                    ? 'bg-white text-gray-900 shadow-2xs font-bold'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                <span>ATR / Sites</span>
-              </button>
-            )}
           </div>
         </div>
 
-        {/* Read-only Enforcement Note */}
-        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 flex items-center justify-between text-xs text-amber-900">
-          <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-amber-700 shrink-0" />
-            <span>
-              <strong>Finance Read-Only Mode:</strong> You are viewing live Sales & Operations data.
-              Creation, edits, approvals, and deletions are permanently disabled for your role.
-            </span>
-          </div>
-          <span className="text-[11px] font-semibold text-amber-800 bg-amber-100/70 px-2.5 py-0.5 rounded-md">
-            Enforced by Server RBAC
+        {/* What Finance can do here */}
+        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2 text-xs text-slate-700">
+          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+          <span>
+            You can <strong>create</strong> campaigns and vendors. Sales and operations records are otherwise
+            view-only for Finance.
           </span>
         </div>
 
@@ -1100,60 +960,6 @@ export function FinanceDashboard() {
             <div className="p-10 text-center text-xs text-gray-500">
               <div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-gray-200 border-t-[#6E1D1D] mb-2" />
               Loading authorized records...
-            </div>
-          ) : salesOpsTab === 'quotations' && canViewQuotations ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                    <th className="py-3 px-4">Quote #</th>
-                    <th className="py-3 px-4">Client</th>
-                    <th className="py-3 px-4">Subject / Campaign</th>
-                    <th className="py-3 px-4 text-right">Grand Total</th>
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-right">View Detail</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-xs">
-                  {quotations.length > 0 ? (
-                    quotations.map((q) => {
-                      const quoteId = q._id || q.id || '';
-                      return (
-                        <tr key={quoteId} className="hover:bg-gray-50/60">
-                          <td className="py-3 px-4 font-mono font-bold text-[#6E1D1D]">
-                            {q.quoteNumber || quoteId.slice(-6)}
-                          </td>
-                          <td className="py-3 px-4 font-semibold text-gray-900">{q.clientName || '—'}</td>
-                          <td className="py-3 px-4 text-gray-600 max-w-[200px] truncate">{q.notes || '—'}</td>
-                          <td className="py-3 px-4 text-right font-bold text-gray-900">
-                            {formatPaise(q.total)}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-700">
-                              {q.status}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <Link
-                              href="/quotations"
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E1D1D] hover:underline"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>View (Read-Only)</span>
-                            </Link>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  ) : (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-xs text-gray-400">
-                        No quotations found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
             </div>
           ) : salesOpsTab === 'campaigns' && canViewCampaigns ? (
             <div className="overflow-x-auto">
@@ -1196,7 +1002,7 @@ export function FinanceDashboard() {
                               className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E1D1D] hover:underline"
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              <span>View (Read-Only)</span>
+                              <span>View</span>
                             </Link>
                           </td>
                         </tr>
@@ -1248,7 +1054,7 @@ export function FinanceDashboard() {
                             className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E1D1D] hover:underline"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            <span>View (Read-Only)</span>
+                            <span>View</span>
                           </Link>
                         </td>
                       </tr>
@@ -1300,7 +1106,7 @@ export function FinanceDashboard() {
                             className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E1D1D] hover:underline"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            <span>View (Read-Only)</span>
+                            <span>View</span>
                           </Link>
                         </td>
                       </tr>
@@ -1315,60 +1121,6 @@ export function FinanceDashboard() {
                 </tbody>
               </table>
             </div>
-          ) : salesOpsTab === 'sites' && canViewSites ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                    <th className="py-3 px-4">Site Code</th>
-                    <th className="py-3 px-4">Location</th>
-                    <th className="py-3 px-4">Media Type</th>
-                    <th className="py-3 px-4">City / State</th>
-                    <th className="py-3 px-4 text-center">Availability</th>
-                    <th className="py-3 px-4 text-right">View Detail</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-xs">
-                  {sites.length > 0 ? (
-                    sites.map((s) => (
-                      <tr key={s._id} className="hover:bg-gray-50/60">
-                        <td className="py-3 px-4 font-mono font-bold text-[#6E1D1D]">
-                          {s.siteCode || s._id.slice(-6)}
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-gray-900 max-w-[200px] truncate">
-                          {s.location}
-                        </td>
-                        <td className="py-3 px-4 text-gray-600">{s.mediaType}</td>
-                        <td className="py-3 px-4 text-gray-500">
-                          {s.city ? `${s.city}, ` : ''}
-                          {s.state || '—'}
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-800">
-                            {s.availability}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <Link
-                            href="/sites"
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E1D1D] hover:underline"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View (Read-Only)</span>
-                          </Link>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-xs text-gray-400">
-                        No ATR sites found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
           ) : (
             <div className="p-8 text-center text-xs text-gray-500">
               You are not authorized to view this operational module.
@@ -1377,5 +1129,155 @@ export function FinanceDashboard() {
         </div>
       </section>
     </div>
+  );
+}
+
+const TONES: Record<string, { border: string; label: string; icon: string; value: string }> = {
+  blue: { border: 'border-blue-200/80', label: 'text-blue-800', icon: 'bg-blue-50 text-blue-600 border-blue-100', value: 'text-gray-900' },
+  emerald: { border: 'border-emerald-200/80', label: 'text-emerald-800', icon: 'bg-emerald-50 text-emerald-600 border-emerald-100', value: 'text-emerald-700' },
+  amber: { border: 'border-amber-200/80', label: 'text-amber-800', icon: 'bg-amber-50 text-amber-600 border-amber-100', value: 'text-gray-900' },
+  rose: { border: 'border-rose-200/80', label: 'text-rose-800', icon: 'bg-rose-50 text-rose-600 border-rose-100', value: 'text-rose-700' },
+  red: { border: 'border-red-300', label: 'text-red-800', icon: 'bg-red-50 text-red-600 border-red-100', value: 'text-red-700' },
+  purple: { border: 'border-purple-200/80', label: 'text-purple-800', icon: 'bg-purple-50 text-purple-600 border-purple-100', value: 'text-gray-900' },
+  gray: { border: 'border-gray-200/80', label: 'text-gray-700', icon: 'bg-gray-50 text-gray-600 border-gray-100', value: 'text-gray-900' },
+};
+
+/** One money figure on the Finance Dashboard: label, value, a plain-words hint and a link. */
+function MetricCard({
+  tone,
+  icon,
+  label,
+  value,
+  hint,
+  footer,
+  footerDanger,
+  href,
+}: {
+  tone: keyof typeof TONES;
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  hint: string;
+  footer: string;
+  footerDanger?: boolean;
+  href: string;
+}) {
+  const t = TONES[tone];
+  return (
+    <div className={`bg-white rounded-xl p-4 border ${t.border} shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between`}>
+      <div>
+        <div className="flex items-center justify-between">
+          <span className={`text-xs font-bold uppercase tracking-wider ${t.label}`}>{label}</span>
+          <div className={`p-2 rounded-lg border ${t.icon}`}>{icon}</div>
+        </div>
+        <div className={`mt-3 text-2xl font-black tracking-tight ${t.value}`}>{value}</div>
+        <p className="mt-1 text-[11px] text-gray-500">{hint}</p>
+      </div>
+      <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 text-[11px]">
+        <span className={`font-medium ${footerDanger ? 'text-red-600' : 'text-gray-600'}`}>{footer}</span>
+        <Link href={href} className="shrink-0 font-semibold text-[#6E1D1D] hover:underline flex items-center gap-0.5">
+          <span>View</span>
+          <ArrowUpRight className="w-3 h-3" />
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/** How many categories get their own bar; the rest fold into "Everything else". */
+const TOP_CATEGORIES = 6;
+
+/** "Where the money went": company expenses by category + the latest entries. */
+function ExpenseBreakdown({ summary }: { summary: ExpenseSummary }) {
+  const top = summary.byCategory.slice(0, TOP_CATEGORIES);
+  const rest = summary.byCategory.slice(TOP_CATEGORIES);
+  const rows = top.map((c) => ({ key: c.category, label: expenseCategoryLabel(c.category), total: c.total, count: c.count }));
+  if (rest.length > 0) {
+    rows.push({
+      key: '__rest',
+      label: `Everything else (${rest.length} categories)`,
+      total: rest.reduce((a, c) => a + c.total, 0),
+      count: rest.reduce((a, c) => a + c.count, 0),
+    });
+  }
+  const max = Math.max(1, ...rows.map((r) => r.total));
+  const share = (v: number) => (summary.total > 0 ? Math.round((v / summary.total) * 1000) / 10 : 0);
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold text-gray-900 tracking-tight flex items-center gap-2">
+            <span className="h-5 w-1 rounded-full bg-amber-500" />
+            <span>Where the money went</span>
+          </h2>
+          <p className="text-xs text-gray-500 font-medium">
+            Company expenses by category (all time): {formatPaise(summary.total)} across {summary.count} expense(s).
+          </p>
+        </div>
+        <Link
+          href="/finance/expenses"
+          className="text-xs font-semibold text-[#6E1D1D] hover:underline inline-flex items-center gap-1"
+        >
+          <span>Open Expenses</span>
+          <ArrowUpRight className="w-3 h-3" />
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+        {/* Spend by category */}
+        <div className="lg:col-span-3 bg-white rounded-xl border border-gray-200/80 shadow-xs p-4">
+          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Spend by category</h3>
+          {rows.length === 0 ? (
+            <p className="py-8 text-center text-xs text-gray-400">No expenses recorded yet.</p>
+          ) : (
+            <ul className="space-y-2.5">
+              {rows.map((r) => (
+                <li
+                  key={r.key}
+                  className="group grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 text-xs"
+                  title={`${r.label}: ${formatPaise(r.total)} · ${r.count} expense(s) · ${share(r.total)}% of all expenses`}
+                >
+                  <span className="font-semibold text-gray-800 truncate">{r.label}</span>
+                  <span className="h-2.5 rounded-full bg-gray-100 overflow-hidden">
+                    <span
+                      className="block h-full rounded-full bg-amber-500 group-hover:bg-amber-600 transition-colors"
+                      style={{ width: `${Math.max(2, (r.total / max) * 100)}%` }}
+                    />
+                  </span>
+                  <span className="text-right whitespace-nowrap">
+                    <span className="font-bold text-gray-900">{formatPaise(r.total)}</span>
+                    <span className="text-gray-400 ml-1.5">{share(r.total)}%</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Latest expenses */}
+        <div className="lg:col-span-2 bg-white rounded-xl border border-gray-200/80 shadow-xs p-4">
+          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Latest expenses</h3>
+          {summary.recent.length === 0 ? (
+            <p className="py-8 text-center text-xs text-gray-400">No expenses recorded yet.</p>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {summary.recent.slice(0, 5).map((e) => (
+                <li key={e.id} className="py-2 flex items-start justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-gray-900 truncate">{e.refNumber}</p>
+                    <p className="text-gray-500 truncate">
+                      {expenseCategoryLabel(e.category || 'other')}
+                      {e.partyName && e.partyName !== 'Expense' ? ` · ${e.partyName}` : ''} · {formatDate(e.date)}
+                    </p>
+                  </div>
+                  <span className="font-bold text-rose-700 whitespace-nowrap">{formatPaise(e.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }

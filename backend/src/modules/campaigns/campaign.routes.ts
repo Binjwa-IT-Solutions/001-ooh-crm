@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../../core/auth/auth-middleware.js";
-import { requirePermission } from "../../core/rbac/index.js";
+import { requireAnyPermission, requirePermission } from "../../core/rbac/index.js";
 
 import {
   createCampaignController,
@@ -72,10 +72,12 @@ router.put(
 
 /*
  * POST /api/campaigns
+ *
+ * Finance may create campaigns too (not edit them or change their status).
  */
 router.post(
   "/",
-  requirePermission("campaigns.manage"),
+  requireAnyPermission("campaigns.manage", "finance.manage"),
   createCampaignController,
 );
 

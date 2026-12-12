@@ -23,6 +23,7 @@ declare module 'lucide-react' {
   export const QrCode: LucideIcon;
   export const AlertCircle: LucideIcon;
   export const AlertTriangle: LucideIcon;
+  export const ArrowDown: LucideIcon;
   export const ArrowDownToLine: LucideIcon;
   export const ArrowLeft: LucideIcon;
   export const ArrowRight: LucideIcon;

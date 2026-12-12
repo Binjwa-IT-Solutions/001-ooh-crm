@@ -21,6 +21,8 @@ import type {
 export default function CampaignPage() {
   const { hasPermission } = useAuth();
   const canManage = hasPermission("campaigns.manage");
+  // Finance can create campaigns, but not edit them or change their status.
+  const canCreate = canManage || hasPermission("finance.manage");
   const searchParams = useSearchParams();
   const urlLeadId = searchParams.get("leadId") || "";
 const shouldCreate = searchParams.get("create") === "true";
@@ -300,7 +302,7 @@ useEffect(() => {
           >
             Refresh
           </button>
-          {canManage ? (
+          {canCreate ? (
             <button
               type="button"
               onClick={handleAddCampaign}

@@ -141,6 +141,30 @@ export const financeApi = {
     return api.get<FinanceSummary>('/api/finance/summary');
   },
 
+  /** Sales Revenue Dashboard: billed / received / to collect from Sales Invoices (paise). */
+  async getSalesOverview(range: ProfitOverviewRange = 'all'): Promise<SalesOverview> {
+    return api.get<SalesOverview>(`/api/finance/sales-overview?range=${range}`);
+  },
+
+  /** Profit & Financial Dashboard cards (company-level, paise), with their sources. */
+  async getProfitOverview(range: ProfitOverviewRange = 'all'): Promise<ProfitOverview> {
+    return api.get<ProfitOverview>(`/api/finance/profit-overview?range=${range}`);
+  },
+
+  /**
+   * Every row behind one card source, for the section Excel export. fromDate / toDate
+   * (YYYY-MM-DD, whole days) override the preset range; leave both empty for all time.
+   */
+  async exportProfitSource(
+    source: ProfitSourceKey,
+    window: { fromDate?: string; toDate?: string },
+  ): Promise<ProfitOverviewSource> {
+    const params = new URLSearchParams({ source, range: 'all' });
+    if (window.fromDate) params.set('fromDate', window.fromDate);
+    if (window.toDate) params.set('toDate', window.toDate);
+    return api.get<ProfitOverviewSource>(`/api/finance/profit-overview/export?${params.toString()}`);
+  },
+
   async getProfitTrends(days = 30, campaignId?: string): Promise<{ trends: ProfitTrendPoint[] }> {
     const params = new URLSearchParams({ days: String(days) });
     if (campaignId && campaignId !== 'undefined' && campaignId !== 'null') {
@@ -339,4 +363,69 @@ export const partiesApi = {
   },
 };
 
+export type ProfitOverviewRange = 'today' | 'month' | 'quarter' | 'all';
 
+export type ProfitSourceKey = 'receivedIn' | 'purchasePaid' | 'expensesSpent' | 'salariesPaid';
+
+/** money = paise; category = expense category key. */
+export interface ProfitOverviewColumn {
+  key: string;
+  label: string;
+  type: 'text' | 'date' | 'money' | 'category';
+}
+
+export type ProfitOverviewRow = { id: string } & Record<string, string | number | null>;
+
+export interface ProfitOverviewSource {
+  /** paise */
+  total: number;
+  count: number;
+  columns: ProfitOverviewColumn[];
+  /** The latest rows (dashboard) or every row (export). */
+  rows: ProfitOverviewRow[];
+}
+
+export interface ProfitOverview {
+  range: ProfitOverviewRange;
+  from: string | null;
+  to: string;
+  /** Sales Invoices → Received In */
+  receivedIn: ProfitOverviewSource;
+  /** Purchase Invoices → Disbursed / Paid */
+  purchasePaid: ProfitOverviewSource;
+  /** Payments → Expenses → Total Spent */
+  expensesSpent: ProfitOverviewSource;
+  /** Payroll slips marked Paid */
+  salariesPaid: ProfitOverviewSource;
+  totalExpense: number;
+  totalRevenue: number;
+  netProfit: number;
+  /** % of Received In */
+  averageMargin: number;
+}
+
+export type InvoicePayState = 'paid' | 'partly_paid' | 'not_paid' | 'overdue';
+
+/** Sales Revenue Dashboard data. All amounts in paise. */
+export interface SalesOverview {
+  range: ProfitOverviewRange;
+  from: string | null;
+  to: string;
+  invoiceCount: number;
+  /** Σ sales invoice totals (cancelled left out) */
+  billed: number;
+  /** Σ amount received on sales invoices */
+  received: number;
+  /** Σ unpaid balance */
+  toCollect: number;
+  /** unpaid balance past the due date */
+  overdue: number;
+  overdueCount: number;
+  collectedPercent: number;
+  byState: Array<{ key: InvoicePayState; label: string; count: number; billed: number; toCollect: number }>;
+  bySalesperson: Array<{ id: string; name: string; invoices: number; billed: number; received: number; toCollect: number }>;
+  topClients: Array<{ name: string; invoices: number; billed: number; received: number; toCollect: number }>;
+  /** Last 12 months: billed by invoice date, received by payment date. */
+  monthly: Array<{ month: string; label: string; billed: number; received: number }>;
+  byMethod: Array<{ method: string; label: string; count: number; amount: number }>;
+}

@@ -301,6 +301,27 @@ router.get(
 );
 
 router.get(
+  '/profit-overview',
+  requireAuth,
+  requirePermission('finance.view_leadership_reports'),
+  FinanceController.getProfitOverview
+);
+
+router.get(
+  '/sales-overview',
+  requireAuth,
+  requirePermission('finance.view_reports'),
+  FinanceController.getSalesOverview
+);
+
+router.get(
+  '/profit-overview/export',
+  requireAuth,
+  requirePermission('finance.view_leadership_reports'),
+  FinanceController.exportProfitOverviewSource
+);
+
+router.get(
   '/profit-trends',
   requireAuth,
   requirePermission('finance.view_reports'),

@@ -3,6 +3,8 @@ import { Types } from 'mongoose';
 import { paymentInService } from '../services/paymentIn.service.js';
 import { paymentOutService } from '../services/paymentOut.service.js';
 import { campaignFinanceService } from '../services/campaignFinance.service.js';
+import { profitOverviewService, type ProfitOverviewRange } from '../services/profitOverview.service.js';
+import { salesOverviewService } from '../services/salesOverview.service.js';
 import { profitCalculationJob } from '../../../jobs/profitCalculation.job.js';
 import {
   createPaymentInSchema,
@@ -18,6 +20,11 @@ import {
   expenseBreakdownQuerySchema,
 } from '../validators/finance.validator.js';
 import { UnauthorizedError, ValidationError } from '../../../core/errors/index.js';
+
+function overviewRange(raw: unknown): ProfitOverviewRange {
+  const v = String(raw || 'all');
+  return (['today', 'month', 'quarter', 'all'] as const).includes(v as ProfitOverviewRange) ? (v as ProfitOverviewRange) : 'all';
+}
 
 export class FinanceController {
   // ==========================================================================
@@ -152,6 +159,30 @@ export class FinanceController {
   static async getSummary(req: Request, res: Response) {
     if (!req.ctx) throw new UnauthorizedError();
     const result = await campaignFinanceService.getSummary(req.ctx);
+    res.status(200).json(result);
+  }
+
+  /** Profit & Financial Dashboard cards: Received In, Purchase-Invoice payouts, Expenses, Salaries. */
+  static async getProfitOverview(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const result = await profitOverviewService.get(overviewRange(req.query.range));
+    res.status(200).json(result);
+  }
+
+  /** Sales Revenue Dashboard: billed / received / to collect from Sales Invoices. */
+  static async getSalesOverview(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const result = await salesOverviewService.get(overviewRange(req.query.range));
+    res.status(200).json(result);
+  }
+
+  /** Every row behind one dashboard card source, for its Export button. */
+  static async exportProfitOverviewSource(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const result = await profitOverviewService.exportSource(overviewRange(req.query.range), String(req.query.source || ''), {
+      fromDate: req.query.fromDate ? String(req.query.fromDate) : undefined,
+      toDate: req.query.toDate ? String(req.query.toDate) : undefined,
+    });
     res.status(200).json(result);
   }
 

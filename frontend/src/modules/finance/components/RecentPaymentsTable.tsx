@@ -6,6 +6,11 @@ import type { PaymentIn } from '../types';
 import { formatPaise, formatDate } from '../utils/formatters';
 import { TableSkeletonRows } from './PaymentsShell';
 
+// The global `select` rule in globals.css is unlayered and beats Tailwind utilities, so the
+// filters need `!` overrides to match the 36px search box and button.
+const filterSelect =
+  '!h-9 !rounded-lg !border !border-slate-200 !bg-slate-50 !py-0 !pl-3 !pr-8 !text-xs !leading-9 font-medium text-slate-700 transition-colors focus:outline-none focus:!border-[#6E1D1D] focus:ring-2 focus:ring-[#6E1D1D]/20';
+
 interface RecentPaymentsTableProps {
   payments: PaymentIn[];
   onViewDetails?: (payment: PaymentIn) => void;
@@ -14,6 +19,8 @@ interface RecentPaymentsTableProps {
   isFinanceOrAdmin?: boolean;
   /** First load: show placeholder rows instead of "No payment records found". */
   loading?: boolean;
+  /** Heading; defaults to "Recent Client Payments (Payment-In)". */
+  title?: string;
 }
 
 export function RecentPaymentsTable({
@@ -23,6 +30,7 @@ export function RecentPaymentsTable({
   onReconcile,
   isFinanceOrAdmin = false,
   loading = false,
+  title = 'Recent Client Payments (Payment-In)',
 }: RecentPaymentsTableProps) {
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState('all');
@@ -66,7 +74,7 @@ export function RecentPaymentsTable({
       {/* Table Header Controls */}
       <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
         <div>
-          <h3 className="text-sm sm:text-base font-bold text-slate-900">Recent Client Payments (Payment-In)</h3>
+          <h3 className="text-sm sm:text-base font-bold text-slate-900">{title}</h3>
           <p className="text-xs text-slate-500 mt-0.5">Real-time ledger of recorded customer collections</p>
         </div>
 
@@ -79,7 +87,7 @@ export function RecentPaymentsTable({
               placeholder="Search client, campaign, txn..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6E1D1D]/20 focus:border-[#6E1D1D] text-slate-900 transition-colors"
+              className="h-9 w-full pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6E1D1D]/20 focus:border-[#6E1D1D] text-slate-900 transition-colors"
             />
           </div>
 
@@ -87,7 +95,7 @@ export function RecentPaymentsTable({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6E1D1D]/20 focus:border-[#6E1D1D] text-slate-700 font-medium transition-colors"
+            className={filterSelect}
           >
             <option value="all">All Statuses</option>
             <option value="reconciled">Reconciled</option>
@@ -98,7 +106,7 @@ export function RecentPaymentsTable({
           <select
             value={methodFilter}
             onChange={(e) => setMethodFilter(e.target.value)}
-            className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6E1D1D]/20 focus:border-[#6E1D1D] text-slate-700 font-medium transition-colors"
+            className={filterSelect}
           >
             <option value="all">All Methods</option>
             <option value="bank_transfer">Bank Transfer</option>
@@ -111,7 +119,7 @@ export function RecentPaymentsTable({
           {onNewPayment && (
             <button
               onClick={onNewPayment}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1.5"
+              className="h-9 px-3.5 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Record Payment</span>
