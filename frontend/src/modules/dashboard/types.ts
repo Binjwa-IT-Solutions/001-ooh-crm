@@ -33,11 +33,23 @@ export interface FinancialOverview {
   unreconciledPaymentsOutCount: number;
   pendingPayrollAmount?: number; // in paise
   pendingPayrollCount?: number;
+  /** Vendor payments made against Purchase Invoices (paise). */
+  purchaseInvoicePaid?: number;
+  /** Company expenses (Payments → Expenses), paise. */
+  expensesSpent?: number;
+  expensesCount?: number;
+  /** Salary slips marked Paid, paise. */
+  salariesPaid?: number;
+  salariesPaidCount?: number;
+  /** Expenses + paid salaries, paise. */
+  totalExpense?: number;
 }
 
 export interface MoneyMovementItem {
   id: string;
   type: 'in' | 'out';
+  /** What the movement is, for its label and link. */
+  kind?: 'client_payment' | 'vendor_payment' | 'expense' | 'salary';
   date: string;
   partyName: string;
   refNumber: string;
@@ -47,6 +59,22 @@ export interface MoneyMovementItem {
   transactionId: string;
   reconciled: boolean;
   status: string;
+  /** Expense category key (expenses only). */
+  category?: string;
+}
+
+export interface ExpenseCategoryTotal {
+  category: string;
+  total: number; // in paise
+  count: number;
+}
+
+/** Company expenses (all time): spend per category and the latest entries. */
+export interface ExpenseSummary {
+  total: number; // in paise
+  count: number;
+  byCategory: ExpenseCategoryTotal[];
+  recent: MoneyMovementItem[];
 }
 
 export interface ClientReceivableItem {
@@ -91,6 +119,7 @@ export interface AdminDashboardData {
   expectedFromClients: ClientReceivableItem[] | null;
   moneyToBePaidToVendors: VendorPayableItem[] | null;
   moneyMovement: MoneyMovementItem[] | null;
+  expenseSummary?: ExpenseSummary | null;
   trends: Array<{
     date: string;
     revenue: number;

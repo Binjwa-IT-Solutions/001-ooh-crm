@@ -1,14 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
-import { financeApi } from '../api';
+import { financeApi, type ProfitOverview } from '../api';
 import type {
   CampaignFinance,
-  ProfitTrendPoint,
   ExpenseBreakdown,
   FinanceSummary,
   FinanceAlert,
 } from '../types';
 
-export type TimeRange = 'today' | 'month' | 'quarter';
+export type TimeRange = 'today' | 'month' | 'quarter' | 'all';
 
 export interface ProfitDashboardData {
   totalProfit: number;
@@ -16,27 +15,28 @@ export interface ProfitDashboardData {
   revenue: number;
   expenses: number;
   activeCount: number;
-  trends: ProfitTrendPoint[];
   breakdown: ExpenseBreakdown | null;
   topCampaigns: CampaignFinance[];
   bottomCampaigns: CampaignFinance[];
   alerts: FinanceAlert[];
   summary: FinanceSummary | null;
+  /** The four summary cards (Total Expense, Revenue, Net Profit, Margin) and their sources. */
+  overview: ProfitOverview | null;
 }
 
-export function useProfitDashboard(timeRange: TimeRange = 'month') {
+export function useProfitDashboard(timeRange: TimeRange = 'all') {
   const [data, setData] = useState<ProfitDashboardData>({
     totalProfit: 0,
     margin: 0,
     revenue: 0,
     expenses: 0,
     activeCount: 0,
-    trends: [],
     breakdown: null,
     topCampaigns: [],
     bottomCampaigns: [],
     alerts: [],
     summary: null,
+    overview: null,
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,11 +45,9 @@ export function useProfitDashboard(timeRange: TimeRange = 'month') {
     setLoading(true);
     setError(null);
     try {
-      const days = timeRange === 'today' ? 1 : timeRange === 'quarter' ? 90 : 30;
-
-      const [summaryRes, trendsRes, breakdownRes, topRes, bottomRes] = await Promise.all([
+      const [overviewRes, summaryRes, breakdownRes, topRes, bottomRes] = await Promise.all([
+        financeApi.getProfitOverview(timeRange),
         financeApi.getSummary(),
-        financeApi.getProfitTrends(days),
         financeApi.getExpenseBreakdown(),
         financeApi.getProfitLeaderboard(10, 'profit'),
         financeApi.getLowMarginCampaigns(10),
@@ -110,12 +108,12 @@ export function useProfitDashboard(timeRange: TimeRange = 'month') {
         revenue: summaryRes.totalRevenue || 0,
         expenses: summaryRes.totalExpenses || 0,
         activeCount: summaryRes.activeCampaignsCount || 0,
-        trends: trendsRes.trends || [],
         breakdown: breakdownRes,
         topCampaigns: top.slice(0, 5),
         bottomCampaigns: bottom.slice(0, 5),
         alerts,
         summary: summaryRes,
+        overview: overviewRes,
       });
     } catch (err: any) {
       setError(err?.message || 'Failed to load profit dashboard');

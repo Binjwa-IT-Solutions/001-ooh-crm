@@ -13,6 +13,8 @@ import { PaymentOut } from '../finance/models/paymentOut.model.js';
 import { CampaignFinance } from '../finance/models/campaignFinance.model.js';
 import { campaignFinanceService } from '../finance/services/campaignFinance.service.js';
 import { Payroll } from '../payroll/payroll.model.js';
+import { Expense } from '../finance/models/expense.model.js';
+import { profitOverviewService } from '../finance/services/profitOverview.service.js';
 
 export interface BusinessSummary {
   totalLeads?: number;
@@ -49,11 +51,23 @@ export interface FinancialOverview {
   unreconciledPaymentsOutCount: number;
   pendingPayrollAmount?: number; // in paise
   pendingPayrollCount?: number;
+  /** Vendor payments made against Purchase Invoices (paise). */
+  purchaseInvoicePaid?: number;
+  /** Company expenses (Payments → Expenses), paise. */
+  expensesSpent?: number;
+  expensesCount?: number;
+  /** Salary slips marked Paid, paise. */
+  salariesPaid?: number;
+  salariesPaidCount?: number;
+  /** Expenses + paid salaries, paise. */
+  totalExpense?: number;
 }
 
 export interface MoneyMovementItem {
   id: string;
   type: 'in' | 'out';
+  /** What the movement is, for its label and link. */
+  kind?: 'client_payment' | 'vendor_payment' | 'expense' | 'salary';
   date: string;
   partyName: string;
   refNumber: string;
@@ -63,6 +77,22 @@ export interface MoneyMovementItem {
   transactionId: string;
   reconciled: boolean;
   status: string;
+  /** Expense category key (expenses only). */
+  category?: string;
+}
+
+export interface ExpenseCategoryTotal {
+  category: string;
+  total: number; // in paise
+  count: number;
+}
+
+/** Company expenses (all time): spend per category and the latest entries. */
+export interface ExpenseSummary {
+  total: number; // in paise
+  count: number;
+  byCategory: ExpenseCategoryTotal[];
+  recent: MoneyMovementItem[];
 }
 
 export interface ClientReceivableItem {
@@ -107,6 +137,7 @@ export interface AdminDashboardData {
   expectedFromClients: ClientReceivableItem[] | null;
   moneyToBePaidToVendors: VendorPayableItem[] | null;
   moneyMovement: MoneyMovementItem[] | null;
+  expenseSummary: ExpenseSummary | null;
   trends: any[] | null;
   alerts: DashboardAlert[];
 }
@@ -255,6 +286,7 @@ export const dashboardService = {
     let expectedFromClients: ClientReceivableItem[] | null = null;
     let moneyToBePaidToVendors: VendorPayableItem[] | null = null;
     let moneyMovement: MoneyMovementItem[] | null = null;
+    let expenseSummary: ExpenseSummary | null = null;
     let trends: any[] | null = null;
 
     if (hasFinanceView) {
@@ -267,12 +299,16 @@ export const dashboardService = {
             paymentsOut,
             invoices,
             campaignFinances,
-            purchaseOrders,
-            vendorsList,
+            purchaseInvoices,
+            recentExpenses,
+            recentSalaries,
+            profit,
+            expenseByCategory,
           ] = await Promise.all([
             PaymentIn.find({ deletedAt: null })
               .populate('clientId', 'companyName')
               .populate('campaignId', 'name campaignCode')
+              .populate('invoiceId', 'invoiceNumber partyName')
               .sort({ receivedAt: -1 })
               .lean(),
             PaymentOut.find({ deletedAt: null })
@@ -280,35 +316,36 @@ export const dashboardService = {
               .populate('campaignId', 'name campaignCode')
               .sort({ paidAt: -1 })
               .lean(),
-            Invoice.find({
-              deletedAt: null,
-              isDeleted: { $ne: true },
-              status: { $nin: ['Cancelled', 'cancelled'] as any },
-            })
-              .sort({ dueDate: 1 })
-              .lean(),
+            // Sales Invoices only — proformas are not bills, so they are not receivables.
+            Invoice.find({ isDeleted: { $ne: true }, type: 'sales_invoice' }).sort({ dueDate: 1 }).lean(),
             CampaignFinance.find({ deletedAt: null }).lean(),
-            PurchaseOrder.find({ deletedAt: null }).populate('vendorId', 'name').lean(),
-            Vendor.find({ deletedAt: null }).select('_id name').lean(),
+            PurchaseOrder.find({ deletedAt: null, documentType: 'purchase_invoice', status: { $ne: 'Cancelled' } })
+              .populate('vendorId', 'name')
+              .lean(),
+            Expense.find({ deletedAt: null }).sort({ paidAt: -1, createdAt: -1 }).limit(20).lean(),
+            Payroll.find({ deletedAt: null, status: 'Paid' })
+              .sort({ paidAt: -1, paymentDate: -1, createdAt: -1 })
+              .limit(20)
+              .populate('employeeId', 'fullName')
+              .lean(),
+            // Same numbers as the Profit & Financial Dashboard (all time).
+            profitOverviewService.get('all'),
+            Expense.aggregate<{ _id: string; total: number; count: number }>([
+              { $match: { deletedAt: null, paidAt: { $lte: now } } },
+              { $group: { _id: '$category', total: { $sum: '$amount' }, count: { $sum: 1 } } },
+              { $sort: { total: -1 } },
+            ]),
           ]);
 
-          // Vendor ID to name lookup map
-          const vendorMap = new Map<string, string>();
-          for (const v of vendorsList) {
-            vendorMap.set(String(v._id), (v as any).name || 'Vendor');
-          }
-
-          // 1. Total Client Payments Received (actual PaymentIn transactions)
-          let totalClientPaymentsReceived = 0;
+          // 1. Client payments: reconciliation counts from the payment records.
           let reconciledPaymentsInCount = 0;
           let unreconciledPaymentsInCount = 0;
           for (const p of paymentsIn) {
-            totalClientPaymentsReceived += p.amount || 0;
             if (p.reconciled) reconciledPaymentsInCount++;
             else unreconciledPaymentsInCount++;
           }
 
-          // 2. Total Vendor Payments Made (actual PaymentOut transactions)
+          // 2. Vendor payments made (every vendor payment record).
           let totalVendorPaymentsMade = 0;
           let reconciledPaymentsOutCount = 0;
           let unreconciledPaymentsOutCount = 0;
@@ -318,51 +355,42 @@ export const dashboardService = {
             else unreconciledPaymentsOutCount++;
           }
 
-          // 3. Invoices metrics
+          // 3. Sales invoices: billed, still to collect, overdue.
           let totalInvoicedAmount = 0;
           let clientOutstandingReceivables = 0;
           let overdueReceivables = 0;
           let overdueInvoicesCount = 0;
           let pendingInvoicesCount = 0;
-
           const clientReceivablesList: ClientReceivableItem[] = [];
 
           for (const inv of invoices) {
+            if (inv.status === 'Cancelled') continue;
             const total = inv.totalAmount || 0;
             const received = inv.amountReceived || 0;
             const balance = inv.balanceAmount !== undefined ? inv.balanceAmount : Math.max(0, total - received);
-
             totalInvoicedAmount += total;
+            if (balance <= 0) continue;
 
-            const isPaid = ['paid', 'Paid'].includes(inv.status) || balance <= 0;
-            if (!isPaid) {
-              clientOutstandingReceivables += balance;
-              pendingInvoicesCount++;
-
-              const dueDate = inv.dueDate ? new Date(inv.dueDate) : null;
-              const isOverdue =
-                ['overdue', 'Overdue'].includes(inv.status) || (Boolean(dueDate) && dueDate! < now);
-
-              if (isOverdue) {
-                overdueReceivables += balance;
-                overdueInvoicesCount++;
-              }
-
-              clientReceivablesList.push({
-                id: String(inv._id),
-                invoiceNumber: inv.invoiceNumber || 'INV',
-                partyName: inv.partyName || 'Client',
-                totalAmount: total,
-                amountReceived: received,
-                balanceAmount: balance,
-                dueDate: inv.dueDate ? new Date(inv.dueDate).toISOString() : '',
-                status: inv.status,
-                isOverdue,
-              });
+            clientOutstandingReceivables += balance;
+            pendingInvoicesCount++;
+            const dueDate = inv.dueDate ? new Date(inv.dueDate) : null;
+            const isOverdue = Boolean(dueDate) && dueDate! < now;
+            if (isOverdue) {
+              overdueReceivables += balance;
+              overdueInvoicesCount++;
             }
+            clientReceivablesList.push({
+              id: String(inv._id),
+              invoiceNumber: inv.invoiceNumber || 'INV',
+              partyName: inv.partyName || 'Client',
+              totalAmount: total,
+              amountReceived: received,
+              balanceAmount: balance,
+              dueDate: inv.dueDate ? new Date(inv.dueDate).toISOString() : '',
+              status: inv.status,
+              isOverdue,
+            });
           }
-
-          // Sort expected receivables: overdue first, then largest balance
           clientReceivablesList.sort((a, b) => {
             if (a.isOverdue && !b.isOverdue) return -1;
             if (!a.isOverdue && b.isOverdue) return 1;
@@ -370,91 +398,60 @@ export const dashboardService = {
           });
           expectedFromClients = clientReceivablesList.slice(0, 10);
 
-          // 4. Campaign Finance metrics
-          let campaignRevenue = 0;
-          let campaignExpenses = 0;
-          let netProfit = 0;
+          // 4. Campaign rollups: only for the low-margin alert and the contracted pipeline.
           let pipelineContracted = 0;
           let lowMarginCount = 0;
-
           for (const cf of campaignFinances) {
-            campaignRevenue += cf.revenue || 0;
-            campaignExpenses += cf.expenses || 0;
-            netProfit += cf.profit || 0;
             pipelineContracted += cf.contractedValue || 0;
-            if (cf.margin < 15 && cf.margin !== 0) {
-              lowMarginCount++;
-            }
+            if (cf.margin < 15 && cf.margin !== 0) lowMarginCount++;
           }
 
-          // Fallback if no campaignFinances calculated yet
-          if (campaignRevenue === 0 && totalClientPaymentsReceived > 0) {
-            campaignRevenue = totalClientPaymentsReceived;
-            campaignExpenses = totalVendorPaymentsMade;
-            netProfit = campaignRevenue - campaignExpenses;
-          }
-
-          const averageMargin = campaignRevenue > 0
-            ? Math.round(((netProfit / campaignRevenue) * 100) * 100) / 100
-            : 0;
-
-          // 5. Vendor payables from Purchase Orders & Payments Out
+          // 5. Vendor bills: Purchase Invoices minus the vendor payments made against them.
+          //    (Purchase Orders are commitments, not bills — nothing is owed until converted.)
+          const piPaid = await PaymentOut.aggregate<{ _id: mongoose.Types.ObjectId; paise: number }>([
+            { $match: { poId: { $in: purchaseInvoices.map((p) => p._id) }, deletedAt: null } },
+            { $group: { _id: '$poId', paise: { $sum: '$amount' } } },
+          ]);
+          const paidByPi = new Map(piPaid.map((s) => [String(s._id), s.paise]));
+          let totalVendorBills = 0;
           let vendorOutstandingPayables = 0;
-          let totalVendorBills = totalVendorPaymentsMade;
           const vendorPayablesList: VendorPayableItem[] = [];
-
-          for (const po of purchaseOrders) {
-            const poTotalInPaise = Math.round((po.totalAmount || 0) * 100);
-            totalVendorBills += poTotalInPaise;
-            const vendorName = (po.vendorId as any)?.name || vendorMap.get(String(po.vendorId)) || 'Vendor';
-
-            if (po.status !== 'Cancelled') {
-              vendorOutstandingPayables += poTotalInPaise;
+          for (const pi of purchaseInvoices) {
+            const total = Math.round((pi.totalAmount || 0) * 100); // PO amounts are rupees
+            const paid = paidByPi.get(String(pi._id)) ?? 0;
+            const balance = Math.max(0, total - paid);
+            totalVendorBills += total;
+            vendorOutstandingPayables += balance;
+            if (balance > 0) {
+              const piDate = pi.purchaseInvoiceDate || pi.convertedAt || pi.createdAt;
               vendorPayablesList.push({
-                id: String(po._id),
-                vendorName,
-                reference: po.poNumber || 'PO',
-                totalAmount: poTotalInPaise,
-                amountPaid: 0,
-                balanceAmount: poTotalInPaise,
-                dueDate: po.validityTo ? new Date(po.validityTo).toISOString() : (po.createdAt ? new Date(po.createdAt).toISOString() : ''),
-                status: po.status,
-                category: 'Media / Site Booking',
-                method: 'Bank Transfer',
+                id: String(pi._id),
+                vendorName: (pi.vendorId as any)?.name || pi.vendorName || 'Vendor',
+                reference: pi.purchaseInvoiceNumber || pi.poNumber || 'Purchase Invoice',
+                totalAmount: total,
+                amountPaid: paid,
+                balanceAmount: balance,
+                dueDate: piDate ? new Date(piDate).toISOString() : '',
+                status: paid > 0 ? 'Partly paid' : 'Not paid',
+                category: 'Purchase Invoice',
+                method: '',
               });
             }
           }
-
-          // Also include recent vendor payment records for transparency
-          for (const p of paymentsOut.slice(0, 5)) {
-            const vName = (p.vendorId as any)?.name || vendorMap.get(String((p as any).vendorId)) || 'Vendor';
-            vendorPayablesList.push({
-              id: String(p._id),
-              vendorName: vName,
-              reference: p.vendorInvoice || p.transactionId || 'Payout',
-              totalAmount: p.amount,
-              amountPaid: p.amount,
-              balanceAmount: 0,
-              dueDate: p.paidAt ? new Date(p.paidAt).toISOString() : '',
-              status: p.reconciled ? 'Reconciled' : 'Recorded',
-              category: p.category || 'Vendor Expense',
-              method: p.method,
-            });
-          }
-
+          vendorPayablesList.sort((a, b) => b.balanceAmount - a.balanceAmount);
           moneyToBePaidToVendors = vendorPayablesList.slice(0, 10);
 
           financialOverview = {
-            totalClientPaymentsReceived,
+            totalClientPaymentsReceived: profit.receivedIn.total,
             totalVendorPaymentsMade,
             clientOutstandingReceivables,
             vendorOutstandingPayables,
             totalInvoicedAmount,
             totalVendorBills,
-            campaignRevenue,
-            campaignExpenses,
-            netProfit,
-            averageMargin,
+            campaignRevenue: profit.totalRevenue,
+            campaignExpenses: profit.purchasePaid.total + profit.expensesSpent.total,
+            netProfit: profit.netProfit,
+            averageMargin: profit.averageMargin,
             pipelineContracted,
             overdueReceivables,
             overdueInvoicesCount,
@@ -463,109 +460,157 @@ export const dashboardService = {
             unreconciledPaymentsInCount,
             reconciledPaymentsOutCount,
             unreconciledPaymentsOutCount,
+            purchaseInvoicePaid: profit.purchasePaid.total,
+            expensesSpent: profit.expensesSpent.total,
+            expensesCount: profit.expensesSpent.count,
+            salariesPaid: profit.salariesPaid.total,
+            salariesPaidCount: profit.salariesPaid.count,
+            totalExpense: profit.totalExpense,
           };
 
-          // 6. Money Movement: unified transactions
+          // 6. Money in & out: client payments, vendor payments, expenses, salaries.
           const movement: MoneyMovementItem[] = [];
-
           for (const pin of paymentsIn.slice(0, 20)) {
-            const clientName = (pin.clientId as any)?.companyName || 'Client';
-            const campaignName = (pin.campaignId as any)?.name || '';
+            const inv = pin.invoiceId as any;
             movement.push({
               id: String(pin._id),
               type: 'in',
+              kind: 'client_payment',
               date: pin.receivedAt ? new Date(pin.receivedAt).toISOString() : new Date().toISOString(),
-              partyName: clientName,
-              refNumber: pin.transactionId || 'Payment In',
-              campaignName,
+              partyName: inv?.partyName || (pin.clientId as any)?.companyName || 'Client',
+              refNumber: inv?.invoiceNumber || pin.transactionId || 'Client payment',
+              campaignName: (pin.campaignId as any)?.name || '',
               amount: pin.amount,
               method: pin.method,
               transactionId: pin.transactionId || '',
               reconciled: pin.reconciled,
-              status: pin.reconciled ? 'Reconciled' : 'Pending Verification',
+              status: pin.reconciled ? 'Verified' : 'To verify',
             });
           }
-
           for (const pout of paymentsOut.slice(0, 20)) {
-            const vendorName = (pout.vendorId as any)?.name || vendorMap.get(String((pout as any).vendorId)) || 'Vendor';
-            const campaignName = (pout.campaignId as any)?.name || '';
             movement.push({
               id: String(pout._id),
               type: 'out',
+              kind: 'vendor_payment',
               date: pout.paidAt ? new Date(pout.paidAt).toISOString() : new Date().toISOString(),
-              partyName: vendorName,
-              refNumber: pout.vendorInvoice || pout.transactionId || 'Payment Out',
-              campaignName,
+              partyName: (pout.vendorId as any)?.name || 'Vendor',
+              refNumber: pout.vendorInvoice || pout.transactionId || 'Vendor payment',
+              campaignName: (pout.campaignId as any)?.name || '',
               amount: pout.amount,
               method: pout.method,
               transactionId: pout.transactionId || '',
               reconciled: pout.reconciled,
-              status: pout.reconciled ? 'Reconciled' : 'Pending Reconcile',
+              status: pout.reconciled ? 'Verified' : 'To verify',
             });
           }
-
+          for (const e of recentExpenses) {
+            movement.push({
+              id: String(e._id),
+              type: 'out',
+              kind: 'expense',
+              date: e.paidAt ? new Date(e.paidAt).toISOString() : new Date().toISOString(),
+              partyName: e.paidTo || 'Expense',
+              refNumber: e.title || 'Expense',
+              campaignName: '',
+              amount: e.amount || 0,
+              method: e.method,
+              transactionId: e.transactionId || '',
+              reconciled: Boolean(e.reconciled),
+              status: e.reconciled ? 'Verified' : 'To verify',
+              category: e.category || '',
+            });
+          }
+          const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+          for (const s of recentSalaries) {
+            const when = s.paidAt || s.paymentDate || s.createdAt;
+            movement.push({
+              id: String(s._id),
+              type: 'out',
+              kind: 'salary',
+              date: when ? new Date(when).toISOString() : new Date().toISOString(),
+              partyName: (s.employeeId as any)?.fullName || 'Employee',
+              refNumber: `Salary ${MONTHS[(s.salaryMonth || 1) - 1]} ${s.salaryYear}`,
+              campaignName: '',
+              amount: s.netPayable || 0,
+              method: s.paymentMethod || '',
+              transactionId: s.transactionReference || '',
+              reconciled: true,
+              status: 'Paid',
+            });
+          }
           movement.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
           moneyMovement = movement.slice(0, 25);
 
-          // Operational Alerts related to finance
+          // Expenses on their own, so they never get pushed out by other payments.
+          expenseSummary = {
+            total: profit.expensesSpent.total,
+            count: profit.expensesSpent.count,
+            byCategory: expenseByCategory.map((c) => ({
+              category: c._id || 'other',
+              total: c.total,
+              count: c.count,
+            })),
+            recent: movement.filter((m) => m.kind === 'expense').slice(0, 10),
+          };
+
+          // Finance alerts
           if (overdueInvoicesCount > 0) {
             alerts.push({
               id: 'overdue-invoices',
               type: 'danger',
-              title: 'Overdue Client Invoices',
-              description: `${overdueInvoicesCount} invoice(s) totaling ₹${(overdueReceivables / 100).toLocaleString('en-IN')} are past due date`,
+              title: 'Overdue client invoices',
+              description: `${overdueInvoicesCount} sales invoice(s) with ₹${(overdueReceivables / 100).toLocaleString('en-IN')} unpaid after the due date`,
               count: overdueInvoicesCount,
-              link: '/finance/invoices?status=Overdue',
+              link: '/finance/invoices?tab=sales',
             });
           }
-
           if (lowMarginCount > 0) {
             alerts.push({
               id: 'low-margin-campaigns',
               type: 'warning',
-              title: 'Low Margin Campaigns',
-              description: `${lowMarginCount} active campaign(s) running below 15% profit margin`,
+              title: 'Low margin campaigns',
+              description: `${lowMarginCount} campaign(s) earning less than 15% margin`,
               count: lowMarginCount,
               link: '/finance/profit-dashboard',
             });
           }
-
           if (unreconciledPaymentsInCount > 0) {
             alerts.push({
               id: 'unreconciled-payments-in',
               type: 'info',
-              title: 'Unreconciled Client Payments',
-              description: `${unreconciledPaymentsInCount} client payment(s) require bank reconciliation`,
+              title: 'Client payments to verify',
+              description: `${unreconciledPaymentsInCount} client payment(s) not yet checked against the bank statement`,
               count: unreconciledPaymentsInCount,
               link: '/finance/payments-in',
             });
           }
-
           if (unreconciledPaymentsOutCount > 0) {
             alerts.push({
               id: 'unreconciled-payments-out',
               type: 'info',
-              title: 'Unreconciled Vendor Payments',
-              description: `${unreconciledPaymentsOutCount} vendor payment(s) require bank reconciliation`,
+              title: 'Vendor payments to verify',
+              description: `${unreconciledPaymentsOutCount} vendor payment(s) not yet checked against the bank statement`,
               count: unreconciledPaymentsOutCount,
               link: '/finance/payments-out',
             });
           }
-
           if (vendorOutstandingPayables > 0) {
             alerts.push({
               id: 'upcoming-vendor-payables',
               type: 'warning',
-              title: 'Upcoming Vendor Payables',
-              description: `₹${(vendorOutstandingPayables / 100).toLocaleString('en-IN')} outstanding across vendor purchase orders`,
-              link: '/finance/payments-out',
+              title: 'Vendor bills to pay',
+              description: `₹${(vendorOutstandingPayables / 100).toLocaleString('en-IN')} still to pay on ${vendorPayablesList.length} purchase invoice(s)`,
+              count: vendorPayablesList.length,
+              link: '/finance/invoices?tab=purchase_invoices',
             });
           }
         })()
       );
     }
 
-    // Payroll / Salary pending calculations
+    // Payroll: slips not yet paid. Kept separate (salary permissions) and attached after
+    // all tasks finish, so it never races the finance block above.
+    let pendingPayroll: { amount: number; count: number } | null = null;
     if (hasPerm('payroll.view') || hasPerm('salary.view')) {
       tasks.push(
         (async () => {
@@ -573,26 +618,20 @@ export const dashboardService = {
             const pendingPayrolls = await Payroll.find({
               status: { $in: ['Draft', 'Pending', 'Processed'] },
               deletedAt: null,
-            }).lean();
+            })
+              .select('netPayable')
+              .lean();
+            // netPayable is already paise.
+            const amount = pendingPayrolls.reduce((acc, pr) => acc + (pr.netPayable || 0), 0);
+            pendingPayroll = { amount, count: pendingPayrolls.length };
 
-            let pendingPayrollAmount = 0;
-            const pendingPayrollCount = pendingPayrolls.length;
-            for (const pr of pendingPayrolls) {
-              pendingPayrollAmount += Math.round((pr.netPayable || 0) * 100); // in paise
-            }
-
-            if (financialOverview) {
-              (financialOverview as FinancialOverview).pendingPayrollAmount = pendingPayrollAmount;
-              (financialOverview as FinancialOverview).pendingPayrollCount = pendingPayrollCount;
-            }
-
-            if (pendingPayrollCount > 0) {
+            if (pendingPayrolls.length > 0) {
               alerts.push({
                 id: 'pending-payroll',
                 type: 'warning',
-                title: 'Pending Payroll Disbursements',
-                description: `${pendingPayrollCount} salary payout(s) totaling ₹${(pendingPayrollAmount / 100).toLocaleString('en-IN')} awaiting disbursement`,
-                count: pendingPayrollCount,
+                title: 'Salaries waiting to be paid',
+                description: `${pendingPayrolls.length} salary slip(s) totalling ₹${(amount / 100).toLocaleString('en-IN')} not yet paid`,
+                count: pendingPayrolls.length,
                 link: '/finance/payroll',
               });
             }
@@ -619,6 +658,12 @@ export const dashboardService = {
 
     await Promise.all(tasks);
 
+    const pp = pendingPayroll as { amount: number; count: number } | null;
+    if (financialOverview && pp) {
+      (financialOverview as FinancialOverview).pendingPayrollAmount = pp.amount;
+      (financialOverview as FinancialOverview).pendingPayrollCount = pp.count;
+    }
+
     return {
       userRole: role,
       permissions: [...permissions],
@@ -627,6 +672,7 @@ export const dashboardService = {
       expectedFromClients,
       moneyToBePaidToVendors,
       moneyMovement,
+      expenseSummary,
       trends,
       alerts,
     };

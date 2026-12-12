@@ -2,37 +2,26 @@
 
 import React, { useState } from 'react';
 import { useProfitDashboard, type TimeRange } from '@/modules/finance/hooks/use-profit-dashboard';
-import { ProfitSummaryCards } from '@/modules/finance/components/ProfitSummaryCards';
-import { ProfitTrendChart } from '@/modules/finance/components/ProfitTrendChart';
+import { ProfitCalculations, ProfitSummaryCards } from '@/modules/finance/components/ProfitSummaryCards';
 import { ExpenseBreakdownChart } from '@/modules/finance/components/ExpenseBreakdownChart';
 import { ProfitByCampaignChart } from '@/modules/finance/components/ProfitByCampaignChart';
-import { RevenueVsExpenseChart } from '@/modules/finance/components/RevenueVsExpenseChart';
 import { AlertsPanel } from '@/modules/finance/components/AlertsPanel';
-import { CampaignPerformanceMatrix } from '@/modules/finance/components/CampaignPerformanceMatrix';
 import { CampaignDetailModal } from '@/modules/finance/components/CampaignDetailModal';
-import { RefreshCw, TrendingUp, FileText, Download, ArrowUpRight } from 'lucide-react';
+import { RefreshCw, FileText } from 'lucide-react';
 import { formatPaise, formatPercent } from '@/modules/finance/utils/formatters';
-import { financeApi } from '@/modules/finance/api';
 import { RequireAuth } from '@/shared/auth/require-auth';
 
 export default function ProfitDashboardPage() {
-  const [timeRange, setTimeRange] = useState<TimeRange>('month');
+  // All time by default, so the cards match the totals on the Invoices / Expenses / Payroll pages.
+  const [timeRange, setTimeRange] = useState<TimeRange>('all');
+  const rangeLabel: Record<TimeRange, string> = {
+    all: 'All time',
+    today: 'Today',
+    month: 'Last 30 days',
+    quarter: 'Last 90 days',
+  };
   const { data, loading, error, refresh } = useProfitDashboard(timeRange);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
-  const [runningRollup, setRunningRollup] = useState(false);
-
-  const handleRunRollup = async () => {
-    setRunningRollup(true);
-    try {
-      const res = await financeApi.runRollupJob();
-      alert(`Nightly rollup job completed! Processed ${res.processed} campaigns with total profit ${formatPaise(res.totalProfit)}`);
-      refresh();
-    } catch (err: any) {
-      alert(err?.message || 'Failed to execute profit calculation rollup');
-    } finally {
-      setRunningRollup(false);
-    }
-  };
 
   const handleExportCSV = () => {
     const list = [...data.topCampaigns, ...data.bottomCampaigns];
@@ -81,6 +70,13 @@ export default function ProfitDashboardPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="bg-gray-100 p-1 rounded-lg flex items-center gap-1 border border-gray-200">
             <button
+              onClick={() => setTimeRange('all')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${timeRange === 'all' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                }`}
+            >
+              All time
+            </button>
+            <button
               onClick={() => setTimeRange('today')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${timeRange === 'today' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
                 }`}
@@ -113,16 +109,6 @@ export default function ProfitDashboardPage() {
           </button>
 
           <button
-            onClick={handleRunRollup}
-            disabled={runningRollup}
-            className="px-3.5 py-2 text-xs font-semibold bg-gray-900 hover:bg-black text-white rounded-lg shadow-xs transition-colors flex items-center gap-1.5"
-            title="Run nightly rollup calculation job now"
-          >
-            <TrendingUp className={`w-3.5 h-3.5 ${runningRollup ? 'animate-spin' : ''}`} />
-            <span>{runningRollup ? 'Calculating...' : 'Run F3 Rollup'}</span>
-          </button>
-
-          <button
             onClick={handleExportCSV}
             className="px-3.5 py-2 text-xs font-semibold bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 rounded-lg shadow-xs transition-colors flex items-center gap-1.5"
           >
@@ -139,13 +125,7 @@ export default function ProfitDashboardPage() {
       )}
 
       {/* 1. Profit Summary Cards */}
-      <ProfitSummaryCards
-        totalProfit={data.totalProfit}
-        margin={data.margin}
-        revenue={data.revenue}
-        expenses={data.expenses}
-        activeCount={data.activeCount}
-      />
+      <ProfitSummaryCards overview={data.overview} />
 
       {/* 2. Executive Alerts Panel */}
       <AlertsPanel
@@ -153,32 +133,16 @@ export default function ProfitDashboardPage() {
         onSelectCampaign={(id) => setSelectedCampaignId(id)}
       />
 
-      {/* 3. Charts Grid 1: Profit Trend (30d) & Expense Breakdown */}
+      {/* 3. Charts: Expense Breakdown & Profit by Campaign */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <ProfitTrendChart trends={data.trends} />
         <ExpenseBreakdownChart breakdown={data.breakdown} />
-      </div>
-
-      {/* 4. Charts Grid 2: Profit by Campaign & Revenue vs Expenses */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ProfitByCampaignChart
           campaigns={data.topCampaigns}
           onSelectCampaign={(c) => setSelectedCampaignId(c.campaignId)}
         />
-        <RevenueVsExpenseChart trends={data.trends} />
       </div>
 
-      {/* 5. Campaign Performance Matrix */}
-      <CampaignPerformanceMatrix
-        campaigns={[...data.topCampaigns, ...data.bottomCampaigns]}
-        onSelectCampaign={(c) => {
-          if (c.campaignId && c.campaignId !== 'undefined' && c.campaignId !== 'null') {
-            setSelectedCampaignId(c.campaignId);
-          }
-        }}
-      />
-
-      {/* 6. Top 5 Profitable vs Bottom 5 / Risk Table */}
+      {/* 5. Top 5 Profitable vs Bottom 5 / Risk Table */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Top 5 Profitable */}
         <div className="bg-white rounded-xl p-5 border border-gray-100 shadow-xs">
@@ -256,6 +220,9 @@ export default function ProfitDashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* 7. How the summary cards are calculated (the cards scroll here) */}
+      <ProfitCalculations overview={data.overview} rangeLabel={rangeLabel[timeRange]} />
 
       {/* Drilldown Modal */}
       <CampaignDetailModal
