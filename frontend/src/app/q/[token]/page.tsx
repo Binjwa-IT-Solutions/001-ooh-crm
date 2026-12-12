@@ -229,6 +229,9 @@ export default function PublicProposalPage() {
                           {item.type || 'Hoarding'} &bull; {item.city}
                           {item.size ? <> &bull; {item.size}</> : null}
                         </div>
+                        {item.siteDescription && (
+                          <div className="mt-0.5 max-w-md whitespace-pre-line text-[11px] text-slate-500">{item.siteDescription}</div>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-center whitespace-nowrap">
                         <span className="font-bold text-slate-800">{item.days ? `${item.days} Days` : '—'}</span>

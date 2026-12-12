@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Plus, CheckCircle, Clock, FileText, Search, Trash2 } from 'lucide-react';
 
-import { EXPENSE_CATEGORIES, expenseCategoryLabel, expensesApi, type Expense } from '@/modules/finance/expenses';
+import { EXPENSE_CATEGORIES, expenseCategoryLabel, expensesApi, isPresetCategory, type Expense } from '@/modules/finance/expenses';
 import { ExpenseModal } from '@/modules/finance/components/ExpenseModal';
 import { ExpenseDetailModal } from '@/modules/finance/components/ExpenseDetailModal';
 import {
@@ -216,6 +216,14 @@ export default function ExpensesPage() {
                     {c.label}
                   </option>
                 ))}
+                {/* Categories typed in by hand on saved expenses */}
+                {Array.from(new Set(expenses.map((e) => e.category).filter((c) => !isPresetCategory(c))))
+                  .sort((a, b) => a.localeCompare(b))
+                  .map((c) => (
+                    <option key={`custom-${c}`} value={c}>
+                      {c}
+                    </option>
+                  ))}
               </select>
 
               <select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)} className={selectCls}>

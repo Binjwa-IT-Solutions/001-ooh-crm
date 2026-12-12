@@ -34,9 +34,14 @@ export const EXPENSE_CATEGORIES = [
 ] as const;
 
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+/** One of EXPENSE_CATEGORIES, or a category typed in by hand (stored as typed). */
+export type ExpenseCategoryValue = ExpenseCategory | (string & {});
 
-/** GST slabs allowed on a line. */
-export const EXPENSE_GST_RATES = [0, 5, 12, 18, 28] as const;
+/** GST slabs allowed on a line (same choices as invoices; 28 kept for older entries). */
+export const EXPENSE_GST_RATES = [0, 5, 12, 18, 28, 40] as const;
+/** GST = intra-state (CGST + SGST, half each); IGST = inter-state, one tax. */
+export const EXPENSE_GST_TYPES = ['GST', 'IGST'] as const;
+export type ExpenseGstType = (typeof EXPENSE_GST_TYPES)[number];
 
 export interface IExpenseItem {
   /** Typed freely, e.g. "Dell Latitude 5440 laptop", "20L water can". */
@@ -47,6 +52,7 @@ export interface IExpenseItem {
   /** Paise per unit, as entered (incl. or excl. GST per `ratesIncludeGst`). */
   rate: number;
   gstRate: number;
+  gstType: ExpenseGstType;
   /** Paise, computed. */
   taxableAmount: number;
   taxAmount: number;
@@ -56,7 +62,7 @@ export interface IExpenseItem {
 export interface IExpense extends BaseDocument {
   /** Short summary, e.g. "10 laptops for new sales team". Derived from the items when left blank. */
   title: string;
-  category: ExpenseCategory;
+  category: ExpenseCategoryValue;
   /** Who was paid: shop, landlord, person… */
   paidTo?: string;
   vendorGstin?: string;
@@ -95,6 +101,7 @@ const itemSchema = new Schema<IExpenseItem>(
     unit: { type: String, trim: true, default: 'pcs' },
     rate: { type: Number, required: true, min: 0 },
     gstRate: { type: Number, default: 0 },
+    gstType: { type: String, enum: EXPENSE_GST_TYPES, default: 'GST' },
     taxableAmount: { type: Number, default: 0 },
     taxAmount: { type: Number, default: 0 },
     total: { type: Number, default: 0 },
@@ -105,7 +112,8 @@ const itemSchema = new Schema<IExpenseItem>(
 const expenseSchema = new Schema<IExpense>(
   {
     title: { type: String, required: true, trim: true },
-    category: { type: String, enum: EXPENSE_CATEGORIES, required: true, index: true },
+    // A preset key (EXPENSE_CATEGORIES) or custom text typed on the form.
+    category: { type: String, required: true, trim: true, maxlength: 60, index: true },
     paidTo: { type: String, trim: true, default: '' },
     vendorGstin: { type: String, trim: true, uppercase: true, default: '' },
     billNumber: { type: String, trim: true, default: '' },

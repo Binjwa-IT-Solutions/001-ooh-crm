@@ -5,7 +5,6 @@ import { useSearchParams } from "next/navigation";
 
 import CampaignFilters from "./CampaignFilters";
 import CampaignForm from "./CampaignForm";
-import CampaignStatusTimeline from "./CampaignStatusTimeline";
 import CampaignTable, { isCampaignLocked } from "./CampaignTable";
 
 import {
@@ -292,6 +291,15 @@ useEffect(() => {
             </p>
           </div>
 
+          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onReload}
+            disabled={loading}
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:border-[#8B2424] hover:bg-[#F9DADA] hover:text-[#8B2424] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Refresh
+          </button>
           {canManage ? (
             <button
               type="button"
@@ -306,6 +314,7 @@ useEffect(() => {
               Read-Only Access
             </span>
           )}
+          </div>
         </div>
 
         {/* FILTERS */}
@@ -363,25 +372,6 @@ useEffect(() => {
           </div>
         )}
 
-        {/* TOOLBAR */}
-        <div className="mb-6 flex items-center justify-between">
-          <p className="text-sm text-gray-500">
-            {filteredCampaigns.length}{" "}
-            {filteredCampaigns.length === 1
-              ? "campaign"
-              : "campaigns"}
-          </p>
-
-          <button
-            type="button"
-            onClick={onReload}
-            disabled={loading}
-            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-[#8B2424] hover:bg-[#F9DADA] hover:text-[#8B2424] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Refresh
-          </button>
-        </div>
-
         {/* LOADING */}
         {loading ? (
           <div className="rounded-xl border border-gray-200 bg-white p-12 text-center shadow-sm">
@@ -393,17 +383,6 @@ useEffect(() => {
           </div>
         ) : (
           <>
-            {/* TIMELINE */}
-            {activeCampaign && (
-              <div className="mb-6">
-                <CampaignStatusTimeline
-                  status={activeCampaign.status}
-                  campaignCode={activeCampaign.campaignCode}
-                  campaignName={activeCampaign.name}
-                />
-              </div>
-            )}
-
             {/* TABLE */}
             <CampaignTable
               campaigns={filteredCampaigns}

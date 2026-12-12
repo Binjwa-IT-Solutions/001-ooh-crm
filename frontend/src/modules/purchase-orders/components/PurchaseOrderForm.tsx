@@ -1035,7 +1035,7 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
                     <td className="px-4 py-3.5 text-center font-bold text-gray-500">{index + 1}</td>
                     <td className="px-4 py-3.5">
                       <p className="font-semibold text-gray-900">{r.name}</p>
-                      {r.description && <p className="mt-0.5 text-xs text-gray-500">{r.description}</p>}
+                      {r.description && <p className="mt-0.5 whitespace-pre-line text-xs text-gray-500">{r.description}</p>}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-gray-600">{r.hsn || '—'}</td>
                     <td className="px-4 py-3.5 text-right text-xs font-semibold text-gray-800">

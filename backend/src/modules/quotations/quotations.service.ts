@@ -98,6 +98,7 @@ function buildQuotationLine(item: QuotationLineInput) {
     line: {
       siteId: item.siteId ? toObjectId(item.siteId) : null,
       description: item.description,
+      siteDescription: item.siteDescription || '',
       size: item.size || '',
       rate,
       ratePerDay: null,
@@ -489,6 +490,7 @@ export class QuotationsService {
         location,
         mediaType,
         dimensions,
+        note: line.siteDescription || '',
         dates: displayDates,
         days: line.days ?? null,
         rate: baseAmount,
@@ -827,6 +829,7 @@ export class QuotationsService {
         return {
           siteCode: s?.siteCode || s?.atrNo || s?.code || 'Media Site',
           description: siteLabel,
+          siteDescription: line.siteDescription || '',
           size: line.size || '',
           city: s?.city || quotation.clientCity || 'Indore',
           type: s?.mediaType || s?.type || 'Hoarding',

@@ -369,6 +369,8 @@ export interface QuotationLineItem {
   location?: string;
   mediaType?: string;
   dimensions?: string; // e.g. "20ft x 10ft (200 sq.ft)"
+  /** Optional site description, printed under the site name. */
+  note?: string;
   dates: string; // e.g. "01/10/2026 - 31/10/2026"
   /** Optional duration in days; null when none was given. */
   days: number | null;
@@ -712,7 +714,17 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
       // Table Body Rows
       doc.fontSize(8);
       for (const [i, item] of options.items.entries()) {
-        const rowHeight = 26;
+        // Rows grow to fit an optional site description under the site name.
+        const siteTitle = item.siteCode ? `${item.siteCode} - ${item.location || 'OOH Site'}` : (item.location || 'Outdoor Hoarding');
+        const note = item.note?.trim() || '';
+        let titleHeight = 0;
+        let noteHeight = 0;
+        if (note) {
+          titleHeight = doc.fontSize(8).font('Helvetica-Bold').heightOfString(siteTitle, { width: col.site.w });
+          noteHeight = doc.fontSize(7).font('Helvetica').heightOfString(note, { width: col.site.w });
+          doc.fontSize(8);
+        }
+        const rowHeight = note ? Math.max(26, 7 + titleHeight + 2 + noteHeight + 6) : 26;
 
         // Check if page overflow
         if (tableY + rowHeight > doc.page.height - 180) {
@@ -744,8 +756,11 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
         doc.fillColor(BRAND_MUTED).font('Helvetica').text(String(i + 1), col.idx.x, tableY + 7, { width: col.idx.w, align: 'center' });
 
         // Site details
-        const siteTitle = item.siteCode ? `${item.siteCode} - ${item.location || 'OOH Site'}` : (item.location || 'Outdoor Hoarding');
         doc.fillColor(BRAND_DARK).font('Helvetica-Bold').text(siteTitle, col.site.x, tableY + 7, { width: col.site.w, ellipsis: true });
+        if (note) {
+          doc.fontSize(7).fillColor(BRAND_MUTED).font('Helvetica').text(note, col.site.x, tableY + 7 + titleHeight + 2, { width: col.site.w });
+          doc.fontSize(8);
+        }
 
         // Dimensions / Type
         const dimStr = item.dimensions || item.mediaType || 'Standard Display';

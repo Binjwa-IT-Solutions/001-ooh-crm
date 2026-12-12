@@ -5,6 +5,7 @@ import { CheckCircle, Clock, X } from 'lucide-react';
 
 import { EXPENSE_METHODS, expenseCategoryLabel, type Expense } from '../expenses';
 import { formatDate, formatPaise } from '../utils/formatters';
+import { taxBreakdown, taxLabel, taxSplitText } from '../tax';
 
 const qty = (q: number) => (Number.isInteger(q) ? String(q) : String(+q.toFixed(3)));
 
@@ -67,7 +68,7 @@ export function ExpenseDetailModal({ expense, onClose }: { expense: Expense | nu
                     <th className="px-3 py-2.5 text-left">Item</th>
                     <th className="px-3 py-2.5 text-right">Qty</th>
                     <th className="px-3 py-2.5 text-right">Rate</th>
-                    <th className="px-3 py-2.5 text-right">GST</th>
+                    <th className="px-3 py-2.5 text-right">Tax</th>
                     <th className="px-3 py-2.5 text-right">Amount</th>
                   </tr>
                 </thead>
@@ -81,7 +82,12 @@ export function ExpenseDetailModal({ expense, onClose }: { expense: Expense | nu
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap">{formatPaise(it.rate)}</td>
                       <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap text-slate-600">
-                        {it.gstRate}%{it.taxAmount > 0 && <span className="block text-[11px] text-slate-400">{formatPaise(it.taxAmount)}</span>}
+                        {it.gstRate > 0 ? taxLabel(it.gstRate, it.gstType ?? 'GST') : 'No GST'}
+                        {it.taxAmount > 0 && (
+                          <span className="block text-[11px] text-slate-400">
+                            {taxSplitText(it.gstRate, it.gstType ?? 'GST')} · {formatPaise(it.taxAmount)}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono font-semibold whitespace-nowrap">{formatPaise(it.total)}</td>
                     </tr>
@@ -109,7 +115,14 @@ export function ExpenseDetailModal({ expense, onClose }: { expense: Expense | nu
             <div>
               <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Totals</h4>
               <Row k={e.ratesIncludeGst ? 'Subtotal (before GST)' : 'Subtotal'} v={formatPaise(e.subtotal)} mono />
-              <Row k="GST" v={formatPaise(e.taxAmount)} mono />
+              {(() => {
+                const parts = taxBreakdown(e.items.map((it) => ({ rate: it.gstRate, type: it.gstType ?? 'GST', tax: it.taxAmount })));
+                return parts.length ? (
+                  parts.map((p) => <Row key={p.label} k={p.label} v={formatPaise(Math.round(p.amount))} mono />)
+                ) : (
+                  <Row k="GST" v={formatPaise(e.taxAmount)} mono />
+                );
+              })()}
               {e.otherCharges > 0 && <Row k="Other charges" v={formatPaise(e.otherCharges)} mono />}
               {e.discount > 0 && <Row k="Discount" v={`− ${formatPaise(e.discount)}`} mono />}
               <div className="flex justify-between gap-4 pt-3 mt-1 border-t border-slate-200">

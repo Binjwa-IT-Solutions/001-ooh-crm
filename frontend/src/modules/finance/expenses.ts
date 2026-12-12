@@ -22,7 +22,8 @@ export const EXPENSE_CATEGORIES = [
   { value: 'marketing', label: 'Marketing & Ads' },
   { value: 'professional_fees', label: 'Professional Fees (CA, Legal)' },
   { value: 'insurance', label: 'Insurance' },
-  { value: 'staff_welfare', label: 'Staff Welfare & Events' },
+  // Stored key stays 'staff_welfare' so older entries keep their category.
+  { value: 'staff_welfare', label: 'Refreshment Expenses' },
   { value: 'bank_charges', label: 'Bank Charges' },
   { value: 'taxes_fees', label: 'Taxes & Govt. Fees' },
   { value: 'other', label: 'Other' },
@@ -39,8 +40,8 @@ export const EXPENSE_METHODS: Array<{ value: ExpenseMethod; label: string }> = [
   { value: 'cash', label: 'Cash' },
 ];
 
-export const EXPENSE_GST_RATES = [0, 5, 12, 18, 28] as const;
-
+/** GST = intra-state (CGST + SGST); IGST = inter-state. Choices come from INVOICE_TAX_OPTIONS (tax.ts). */
+export type ExpenseGstType = 'GST' | 'IGST';
 /** Common units: offered as suggestions, but any unit can be typed. */
 export const EXPENSE_UNITS = [
   'pcs', 'nos', 'box', 'pack', 'set', 'pair', 'dozen', 'kg', 'g', 'ltr', 'ml', 'can', 'bottle',
@@ -83,7 +84,7 @@ export const EXPENSE_ITEM_SUGGESTIONS: Partial<Record<ExpenseCategory, Array<{ n
     { name: 'Office chair', unit: 'pcs', gst: 18 },
     { name: 'Office desk / table', unit: 'pcs', gst: 18 },
     { name: 'Cupboard / storage', unit: 'pcs', gst: 18 },
-    { name: 'Air conditioner', unit: 'pcs', gst: 28 },
+    { name: 'Air conditioner', unit: 'pcs', gst: 18 },
     { name: 'Fan', unit: 'pcs', gst: 18 },
     { name: 'Water purifier / dispenser', unit: 'pcs', gst: 18 },
     { name: 'Whiteboard', unit: 'pcs', gst: 18 },
@@ -158,8 +159,12 @@ export const EXPENSE_ITEM_SUGGESTIONS: Partial<Record<ExpenseCategory, Array<{ n
     { name: 'Health insurance (staff)', unit: 'year', gst: 18 },
   ],
   staff_welfare: [
-    { name: 'Festival celebration', unit: 'nos', gst: 18 },
-    { name: 'Gifts / sweets', unit: 'nos', gst: 5 },
+    { name: 'Tea / coffee for staff', unit: 'pack', gst: 5 },
+    { name: 'Snacks & biscuits', unit: 'pack', gst: 18 },
+    { name: 'Staff lunch / dinner', unit: 'nos', gst: 5 },
+    { name: 'Sweets / mithai', unit: 'kg', gst: 5 },
+    { name: 'Cold drinks / juices', unit: 'bottle', gst: 40 },
+    { name: 'Birthday / festival celebration', unit: 'nos', gst: 18 },
     { name: 'Team outing', unit: 'nos', gst: 18 },
   ],
   bank_charges: [
@@ -178,6 +183,18 @@ export const ASSET_CATEGORIES: ExpenseCategory[] = ['it_equipment', 'furniture_f
 
 export const expenseCategoryLabel = (c: string) => EXPENSE_CATEGORIES.find((x) => x.value === c)?.label || c;
 
+/**
+ * What to store for what the user picked or typed in the Category box: the preset
+ * key when it matches a preset label (any case), otherwise the typed text itself.
+ */
+export function expenseCategoryValue(labelOrText: string): string {
+  const t = labelOrText.trim();
+  return EXPENSE_CATEGORIES.find((x) => x.label.toLowerCase() === t.toLowerCase() || x.value === t)?.value ?? t;
+}
+
+/** True for one of the preset categories (false for a typed-in one). */
+export const isPresetCategory = (c: string): c is ExpenseCategory => EXPENSE_CATEGORIES.some((x) => x.value === c);
+
 export interface ExpenseItem {
   name: string;
   quantity: number;
@@ -185,6 +202,7 @@ export interface ExpenseItem {
   /** Paise per unit. */
   rate: number;
   gstRate: number;
+  gstType: ExpenseGstType;
   taxableAmount: number;
   taxAmount: number;
   total: number;
@@ -193,7 +211,8 @@ export interface ExpenseItem {
 export interface Expense {
   id: string;
   title: string;
-  category: ExpenseCategory;
+  /** A preset key (EXPENSE_CATEGORIES) or a category typed in by hand. */
+  category: string;
   paidTo: string;
   vendorGstin: string;
   billNumber: string;
@@ -224,11 +243,13 @@ export interface ExpenseItemInput {
   /** Paise per unit. */
   rate: number;
   gstRate: number;
+  gstType: ExpenseGstType;
 }
 
 export interface CreateExpenseInput {
   title?: string;
-  category: ExpenseCategory;
+  /** A preset key or typed text. */
+  category: string;
   paidTo?: string;
   vendorGstin?: string;
   billNumber?: string;

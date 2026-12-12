@@ -3,8 +3,8 @@ import { z } from 'zod';
 
 import {
   Expense,
-  EXPENSE_CATEGORIES,
   EXPENSE_GST_RATES,
+  EXPENSE_GST_TYPES,
   type IExpense,
   type IExpenseItem,
 } from '../models/expense.model.js';
@@ -30,15 +30,17 @@ const itemInputSchema = z.object({
   rate: paise,
   gstRate: z.coerce
     .number()
-    .refine((g) => (EXPENSE_GST_RATES as readonly number[]).includes(g), 'GST must be 0, 5, 12, 18 or 28%')
+    .refine((g) => (EXPENSE_GST_RATES as readonly number[]).includes(g), 'GST must be 0, 5, 12, 18 or 40%')
     .default(0),
+  gstType: z.enum(EXPENSE_GST_TYPES).default('GST'),
 });
 
 export const createExpenseSchema = z
   .object({
     /** Optional: built from the items when left blank. */
     title: optionalText(150),
-    category: z.enum(EXPENSE_CATEGORIES, { errorMap: () => ({ message: 'Choose a category' }) }),
+    /** A preset key (EXPENSE_CATEGORIES) or a category typed in by hand. */
+    category: z.string().trim().min(1, 'Choose or type a category').max(60, 'Keep the category under 60 characters'),
     paidTo: optionalText(150),
     vendorGstin: z
       .string()
@@ -66,7 +68,7 @@ export const createExpenseSchema = z
 export type CreateExpenseInput = z.infer<typeof createExpenseSchema>;
 
 export const listExpensesQuerySchema = z.object({
-  category: z.enum(EXPENSE_CATEGORIES).optional(),
+  category: z.string().trim().max(60).optional(),
   method: z.enum(PAYMENT_OUT_METHODS).optional(),
   search: z.string().trim().max(100).optional(),
   fromDate: z.string().trim().optional(),
@@ -95,6 +97,7 @@ export function computeExpenseTotals(input: Pick<CreateExpenseInput, 'items' | '
       unit: it.unit || 'pcs',
       rate: it.rate,
       gstRate: g,
+      gstType: it.gstType === 'IGST' ? 'IGST' : 'GST',
       taxableAmount,
       taxAmount,
       total: taxableAmount + taxAmount,
@@ -125,6 +128,7 @@ export interface ExpenseItemDto {
   unit: string;
   rate: number;
   gstRate: number;
+  gstType: 'GST' | 'IGST';
   taxableAmount: number;
   taxAmount: number;
   total: number;
@@ -164,6 +168,7 @@ function toDto(doc: IExpense): ExpenseDto {
     unit: i.unit || 'pcs',
     rate: i.rate,
     gstRate: i.gstRate || 0,
+    gstType: i.gstType === 'IGST' ? ('IGST' as const) : ('GST' as const),
     taxableAmount: i.taxableAmount || 0,
     taxAmount: i.taxAmount || 0,
     total: i.total || 0,
