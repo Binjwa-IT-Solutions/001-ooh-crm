@@ -4,6 +4,8 @@ export interface QuotationLineItem {
   /** null for a site typed in by hand — `description` then holds its name. */
   siteId?: string | { _id?: string; code?: string; siteCode?: string; city?: string; type?: string; address?: string } | null;
   description?: string;
+  /** Optional free-text description of the site. */
+  siteDescription?: string;
   /** Free-text size, e.g. "20 x 10 ft" (height x length). */
   size?: string;
   /** Total rate for the line's duration, in paise (not per day). */
@@ -129,6 +131,8 @@ export interface CreateQuotationLineInput {
   /** Omit for a site typed in by hand; `description` then carries its name. */
   siteId?: string;
   description?: string;
+  /** Optional free-text description of the site. */
+  siteDescription?: string;
   size?: string;
   /** Total rate for the duration, in rupees (not per day). */
   rate: number;
@@ -170,6 +174,7 @@ export interface CreateQuotationFormValues {
 export interface PublicProposalSite {
   siteCode: string;
   description?: string;
+  siteDescription?: string;
   size?: string;
   city: string;
   type: string;

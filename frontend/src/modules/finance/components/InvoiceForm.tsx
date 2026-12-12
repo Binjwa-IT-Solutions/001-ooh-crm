@@ -953,7 +953,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                           Media Site
                         </span>
                         <p className="font-semibold text-slate-900">{item.name}</p>
-                        {item.description && <p className="text-[11px] text-slate-500">{item.description}</p>}
+                        {item.description && <p className="whitespace-pre-line text-[11px] text-slate-500">{item.description}</p>}
                       </td>
                       <td className="py-3 px-3 text-center text-slate-600">{item.hsn || '-'}</td>
                       <td className="py-3 px-3 text-center font-medium text-slate-900">{item.quantity}</td>

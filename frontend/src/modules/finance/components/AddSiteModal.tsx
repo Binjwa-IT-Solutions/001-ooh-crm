@@ -23,7 +23,10 @@ import {
 
 /** One site card as typed in the popup; kept on the invoice row so it can be re-edited. */
 export interface SiteLine {
+  /** The site name. */
   description: string;
+  /** Optional free-text description of the site; printed under the line's details. */
+  siteDescription?: string;
   /** Optional HSN/SAC code. */
   hsn: string;
   sizeHeight: string;
@@ -57,6 +60,7 @@ export interface SiteInvoiceLine {
 
 const emptyLine = (taxPercent = 18, taxType: InvoiceTaxType = 'GST'): SiteLine => ({
   description: '',
+  siteDescription: '',
   hsn: '',
   sizeHeight: '',
   sizeLength: '',
@@ -109,9 +113,11 @@ function toInvoiceLine(line: SiteLine): SiteInvoiceLine {
       ? `${fmtDate(line.startDate)} – ${fmtDate(line.endDate)}`
       : '',
   ].filter(Boolean);
+  // The typed site description goes on its own line under the size / duration details.
+  const note = (line.siteDescription ?? '').trim();
   return {
     name: line.description.trim(),
-    description: details.join(' · '),
+    description: [details.join(' · '), note].filter(Boolean).join('\n'),
     hsn: line.hsn.trim(),
     // The rate is the total for the duration, so the line is 1 × that total.
     quantity: 1,
@@ -414,6 +420,21 @@ export function AddSiteModal({
                       )}
                     </select>
                   </div>
+                </div>
+
+                {/* Optional site description */}
+                <div className="text-xs">
+                  <label className="mb-1 block text-[10px] font-bold uppercase text-gray-400">
+                    Site Description <span className="font-medium normal-case">(optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={item.siteDescription ?? ''}
+                    placeholder="Describe the site, e.g. facing main road, near Vijay Nagar square, front-lit, high traffic visibility"
+                    onChange={(e) => change(index, 'siteDescription', e.target.value)}
+                    className="w-full resize-y rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-900 outline-none placeholder:text-gray-400 focus:border-[#8B2424]"
+                  />
                 </div>
 
                 {/* Optional dates */}

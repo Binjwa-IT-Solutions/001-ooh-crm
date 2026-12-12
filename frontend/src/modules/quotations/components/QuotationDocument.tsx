@@ -317,6 +317,9 @@ export default function QuotationDocument({ quotation, onBack, onNext, onRefresh
                       {item.size && (
                         <div className="text-[10px] text-gray-500">Size: {item.size}</div>
                       )}
+                      {item.siteDescription && (
+                        <div className="mt-0.5 max-w-md whitespace-pre-line text-[11px] text-gray-500">{item.siteDescription}</div>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-center text-gray-600 dark:text-gray-300 whitespace-nowrap">
                       <span className="font-bold text-gray-800 dark:text-gray-200">{durationLabel(item.days)}</span>

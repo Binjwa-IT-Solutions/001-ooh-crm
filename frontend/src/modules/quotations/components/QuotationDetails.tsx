@@ -282,6 +282,9 @@ export default function QuotationDetails({
                           <div className="font-semibold text-gray-900 dark:text-white">{siteLabel}</div>
                           {siteObj?.city && <div className="text-[10px] text-gray-400">{siteObj.city}</div>}
                           {item.size && <div className="text-[10px] text-gray-500">Size: {item.size}</div>}
+                          {item.siteDescription && (
+                            <div className="mt-0.5 max-w-md whitespace-pre-line text-[11px] text-gray-500">{item.siteDescription}</div>
+                          )}
                         </td>
                         <td className="px-3 py-3 text-center text-gray-600 dark:text-gray-300 whitespace-nowrap">
                           <span className="font-bold text-gray-800 dark:text-gray-200">{durationLabel(item.days)}</span>

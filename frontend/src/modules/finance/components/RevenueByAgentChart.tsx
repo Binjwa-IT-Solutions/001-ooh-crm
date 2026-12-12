@@ -55,7 +55,9 @@ export function RevenueByAgentChart({ data }: RevenueByAgentChartProps) {
                 {isHovered && (
                   <div className="absolute -top-12 z-20 bg-gray-900 text-white text-xs px-2.5 py-1.5 rounded-lg shadow-lg pointer-events-none whitespace-nowrap">
                     <p className="font-bold">{displayName}</p>
-                    <p className="text-red-300">{formatPaise(item.revenue || 0)} ({item.campaignCount || 0} campaigns)</p>
+                    <p className="text-red-300">
+                      {formatPaise(item.revenue || 0)} ({item.campaignCount || 0} campaigns)
+                    </p>
                   </div>
                 )}
 
@@ -70,14 +72,17 @@ export function RevenueByAgentChart({ data }: RevenueByAgentChartProps) {
                     isTop
                       ? 'bg-gradient-to-t from-[#A4161A] to-[#E63946] shadow-sm'
                       : isHovered
-                      ? 'bg-gray-700'
-                      : 'bg-gray-300 hover:bg-gray-400'
+                        ? 'bg-gray-700'
+                        : 'bg-gray-300 hover:bg-gray-400'
                   }`}
                   style={{ height: `${heightPercent}%` }}
                 />
 
                 {/* Agent Name label */}
-                <span className="text-xs font-medium text-gray-700 mt-2 truncate w-full text-center" title={displayName}>
+                <span
+                  className="text-xs font-medium text-gray-700 mt-2 truncate w-full text-center"
+                  title={displayName}
+                >
                   {shortName}
                 </span>
               </div>

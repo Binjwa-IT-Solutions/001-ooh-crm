@@ -6,16 +6,19 @@ import { Plus, Trash2, X } from 'lucide-react';
 import {
   ASSET_CATEGORIES,
   EXPENSE_CATEGORIES,
-  EXPENSE_GST_RATES,
   EXPENSE_ITEM_SUGGESTIONS,
   EXPENSE_METHODS,
   EXPENSE_UNITS,
   computeExpenseTotals,
   expensesApi,
-  type ExpenseCategory,
+  expenseCategoryLabel,
+  expenseCategoryValue,
+  isPresetCategory,
   type ExpenseMethod,
 } from '../expenses';
 import { formatPaise } from '../utils/formatters';
+import { SearchSelect } from '@/shared/ui/search-select';
+import { INVOICE_TAX_OPTIONS, parseTaxKey, taxBreakdown, taxKey, taxSplitText, type InvoiceTaxType } from '../tax';
 
 const today = () => new Date().toISOString().slice(0, 10);
 /** "12,500.50" / "12500.5" → paise. Blank or invalid → 0. */
@@ -24,10 +27,13 @@ const toPaise = (rupees: string) => {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
 };
 
-type Row = { key: number; name: string; quantity: string; unit: string; rate: string; gstRate: number };
+type Row = { key: number; name: string; quantity: string; unit: string; rate: string; gstRate: number; gstType: InvoiceTaxType };
 
 let rowSeq = 0;
-const newRow = (): Row => ({ key: ++rowSeq, name: '', quantity: '1', unit: 'pcs', rate: '', gstRate: 0 });
+const newRow = (): Row => ({ key: ++rowSeq, name: '', quantity: '1', unit: 'pcs', rate: '', gstRate: 0, gstType: 'GST' });
+/** Select value for a row's tax: 'NONE' (0%) or an invoice tax key like 'GST-18' / 'IGST-5'. */
+const NO_GST = 'NONE';
+const rowTaxKey = (r: Pick<Row, 'gstRate' | 'gstType'>) => (r.gstRate > 0 ? taxKey(r.gstRate, r.gstType) : NO_GST);
 const isBlank = (r: Row) => !r.name.trim() && !r.rate.trim();
 
 /**
@@ -45,7 +51,8 @@ export function ExpenseModal({
   onSuccess: () => void;
 }) {
   // Bill details
-  const [category, setCategory] = useState<ExpenseCategory>('office_supplies');
+  // A preset key, or a category typed in by hand.
+  const [category, setCategory] = useState<string>('office_supplies');
   const [title, setTitle] = useState('');
   const [paidTo, setPaidTo] = useState('');
   const [vendorGstin, setVendorGstin] = useState('');
@@ -86,7 +93,7 @@ export function ExpenseModal({
     setError(null);
   }, [isOpen]);
 
-  const suggestions = EXPENSE_ITEM_SUGGESTIONS[category] ?? [];
+  const suggestions = (isPresetCategory(category) && EXPENSE_ITEM_SUGGESTIONS[category]) || [];
 
   const itemInputs = useMemo(
     () =>
@@ -96,6 +103,7 @@ export function ExpenseModal({
         unit: r.unit.trim() || 'pcs',
         rate: toPaise(r.rate),
         gstRate: r.gstRate,
+        gstType: r.gstType,
       })),
     [rows],
   );
@@ -125,6 +133,7 @@ export function ExpenseModal({
           if (hit) {
             next.unit = hit.unit;
             next.gstRate = hit.gst ?? 0;
+            next.gstType = r.gstType || 'GST';
           }
         }
         return next;
@@ -132,9 +141,10 @@ export function ExpenseModal({
     );
   const removeRow = (key: number) => setRows((rs) => (rs.length > 1 ? rs.filter((r) => r.key !== key) : [newRow()]));
 
-  const changeCategory = (c: ExpenseCategory) => {
+  const changeCategory = (picked: string) => {
+    const c = expenseCategoryValue(picked);
     setCategory(c);
-    setIsAsset(ASSET_CATEGORIES.includes(c));
+    setIsAsset(isPresetCategory(c) && ASSET_CATEGORIES.includes(c));
   };
 
   const autoTitle = (() => {
@@ -162,6 +172,7 @@ export function ExpenseModal({
     const items = used.map(({ i }) => i);
     const final = computeExpenseTotals({ items, ratesIncludeGst, otherCharges: toPaise(otherCharges), discount: toPaise(discount) });
     if (final.amount <= 0) return setError('The total must be more than ₹0. Check the discount.');
+    if (!category.trim()) return setError('Choose or type a category');
     if (!paidAt) return setError('Enter the payment date');
 
     setSubmitting(true);
@@ -196,6 +207,14 @@ export function ExpenseModal({
     'w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#6E1D1D] focus:border-[#6E1D1D] text-slate-900 transition-colors';
   const cell =
     'w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-[#6E1D1D] focus:border-[#6E1D1D] text-slate-900';
+  /*
+   * globals.css styles every <select> (14px text, large padding, unlayered so it beats
+   * Tailwind utilities). These "!" overrides make the selects match the inputs beside them.
+   */
+  const cellSelect =
+    'w-full !rounded-md !border !border-slate-200 !bg-white !py-1.5 !pl-2 !pr-7 !text-xs !leading-5 !text-slate-900 !bg-[length:0.875rem] !bg-[position:right_0.4rem_center] focus:!border-[#6E1D1D] focus:!ring-1 focus:!ring-[#6E1D1D] focus:!shadow-none';
+  const fieldSelect =
+    'w-full !rounded-lg !border !border-slate-200 !bg-white !py-2 !pl-3 !pr-8 !text-xs !leading-5 !text-slate-900 !bg-[position:right_0.6rem_center] focus:!border-[#6E1D1D] focus:!ring-1 focus:!ring-[#6E1D1D] focus:!shadow-none';
   const label = 'block text-xs font-semibold text-slate-700 mb-1.5';
   const sectionTitle = 'text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3';
   const smallMoney =
@@ -234,13 +253,16 @@ export function ExpenseModal({
                   <label className={label}>
                     Category <span className="text-red-500">*</span>
                   </label>
-                  <select value={category} onChange={(e) => changeCategory(e.target.value as ExpenseCategory)} className={field}>
-                    {EXPENSE_CATEGORIES.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
+                  <SearchSelect
+                    value={expenseCategoryLabel(category)}
+                    options={EXPENSE_CATEGORIES.map((c) => c.label)}
+                    placeholder="Pick or type a category"
+                    allowCustom
+                    emptyText="No match — keep typing and press Enter to use it"
+                    className={`${field} pr-9`}
+                    onChange={changeCategory}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">Pick from the list, or type your own and press Enter</p>
                 </div>
                 <div>
                   <label className={label}>Paid To (shop / vendor / person)</label>
@@ -327,7 +349,7 @@ export function ExpenseModal({
                       <th className="px-2 py-2.5 text-left w-32">
                         Rate / unit (₹) <span className="text-red-500">*</span>
                       </th>
-                      <th className="px-2 py-2.5 text-left w-20">GST</th>
+                      <th className="px-2 py-2.5 text-left w-36">Tax (GST / IGST)</th>
                       <th className="px-3 py-2.5 text-right w-32">Amount</th>
                       <th className="px-2 py-2.5 w-9" />
                     </tr>
@@ -382,21 +404,44 @@ export function ExpenseModal({
                           </td>
                           <td className="px-2 py-2">
                             <select
-                              value={r.gstRate}
-                              onChange={(e) => updateRow(r.key, { gstRate: Number(e.target.value) })}
-                              className={cell}
+                              value={rowTaxKey(r)}
+                              onChange={(e) => {
+                                if (e.target.value === NO_GST) return updateRow(r.key, { gstRate: 0, gstType: 'GST' });
+                                const { rate, type } = parseTaxKey(e.target.value);
+                                updateRow(r.key, { gstRate: rate, gstType: type });
+                              }}
+                              className={cellSelect}
+                              title={r.gstRate > 0 ? taxSplitText(r.gstRate, r.gstType) : 'No GST on this item'}
                             >
-                              {EXPENSE_GST_RATES.map((g) => (
-                                <option key={g} value={g}>
-                                  {g}%
+                              <option value={NO_GST}>No GST (0%)</option>
+                              <optgroup label="GST (CGST + SGST)">
+                                {INVOICE_TAX_OPTIONS.filter((o) => o.type === 'GST').map((o) => (
+                                  <option key={o.key} value={o.key}>
+                                    {o.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="IGST (inter-state)">
+                                {INVOICE_TAX_OPTIONS.filter((o) => o.type === 'IGST').map((o) => (
+                                  <option key={o.key} value={o.key}>
+                                    {o.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {/* Keep a rate that isn't in the list (e.g. 28%) visible */}
+                              {r.gstRate > 0 && !INVOICE_TAX_OPTIONS.some((o) => o.key === rowTaxKey(r)) && (
+                                <option value={rowTaxKey(r)}>
+                                  {r.gstRate}% {r.gstType}
                                 </option>
-                              ))}
+                              )}
                             </select>
                           </td>
                           <td className="px-3 py-2 pt-3 text-right">
                             <div className="font-mono font-semibold text-slate-900">{formatPaise(line?.total ?? 0)}</div>
                             {(line?.tax ?? 0) > 0 && (
-                              <div className="text-[10px] text-slate-400 font-mono">incl. GST {formatPaise(line.tax)}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                incl. {r.gstType} {formatPaise(line.tax)}
+                              </div>
                             )}
                           </td>
                           <td className="px-2 py-2 pt-2.5">
@@ -464,7 +509,7 @@ export function ExpenseModal({
                         setMethod(m);
                         if (m === 'cash') setTransactionId('');
                       }}
-                      className={field}
+                      className={fieldSelect}
                     >
                       {EXPENSE_METHODS.map((m) => (
                         <option key={m.value} value={m.value}>
@@ -527,10 +572,24 @@ export function ExpenseModal({
                     <span>Subtotal {ratesIncludeGst && <span className="text-slate-400">(before GST)</span>}</span>
                     <span className="font-mono">{formatPaise(totals.subtotal)}</span>
                   </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>GST</span>
-                    <span className="font-mono">{formatPaise(totals.taxAmount)}</span>
-                  </div>
+                  {(() => {
+                    const parts = taxBreakdown(
+                      rows.map((r, idx) => ({ rate: r.gstRate, type: r.gstType, tax: totals.lines[idx]?.tax ?? 0 })),
+                    );
+                    return parts.length ? (
+                      parts.map((p) => (
+                        <div key={p.label} className="flex justify-between text-slate-600">
+                          <span>{p.label}</span>
+                          <span className="font-mono">{formatPaise(Math.round(p.amount))}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex justify-between text-slate-600">
+                        <span>GST</span>
+                        <span className="font-mono">{formatPaise(0)}</span>
+                      </div>
+                    );
+                  })()}
                   <div className="flex items-center justify-between gap-3 text-slate-600">
                     <span>
                       Other charges <span className="text-slate-400">(delivery, installation)</span>

@@ -9,6 +9,8 @@ export const quotationLineSchema = z.object({
     objectId.optional(),
   ),
   description: z.string().trim().max(300).optional(),
+  /** Optional free-text note about the site (location details, visibility, lighting…). */
+  siteDescription: z.string().trim().max(1000).optional(),
   size: z.string().trim().max(60).optional(),
   // Total rate for the line's duration, in rupees (server converts to paise). Not multiplied by days.
   rate: z.preprocess(

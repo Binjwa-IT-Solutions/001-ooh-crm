@@ -466,7 +466,7 @@ export default function PurchaseOrderDetails({
                         {l.it.item || l.it.service || l.it.spaceType || "Media Service"}
                       </div>
                       {(l.it.description || l.it.city) && (
-                        <div className="text-xs text-slate-500">{l.it.description || l.it.city}</div>
+                        <div className="whitespace-pre-line text-xs text-slate-500">{l.it.description || l.it.city}</div>
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-600">{l.it.hsn || "—"}</td>

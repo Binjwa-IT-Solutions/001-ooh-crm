@@ -8,6 +8,8 @@ export interface IQuotationLine {
   /** null when the site was typed in by hand — `description` then holds its name. */
   siteId?: Types.ObjectId | null;
   description?: string;
+  /** Optional free-text note about the site, typed on the quotation. */
+  siteDescription?: string;
   /** Free-text display size, e.g. "20 x 10 ft" (height x length). */
   size?: string;
   /** Total price for the line's whole duration, in paise (not multiplied by days). */
@@ -72,6 +74,7 @@ const quotationLineSchema = new Schema<IQuotationLine>(
   {
     siteId: { type: Schema.Types.ObjectId, ref: 'Site', default: null },
     description: { type: String, trim: true },
+    siteDescription: { type: String, trim: true, default: '' },
     size: { type: String, trim: true, default: '' },
     rate: { type: Number, default: null },
     ratePerDay: { type: Number, default: null },

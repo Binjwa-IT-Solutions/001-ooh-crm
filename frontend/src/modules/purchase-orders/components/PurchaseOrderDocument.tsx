@@ -453,7 +453,7 @@ export default function PurchaseOrderDocument({
                           {item.item || item.service || "Media Service"}
                         </span>
                         {(item.description || item.city) && (
-                          <div className="text-[11px] text-gray-500">
+                          <div className="whitespace-pre-line text-[11px] text-gray-500">
                             {item.description || item.city}
                           </div>
                         )}

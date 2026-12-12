@@ -29,6 +29,8 @@ interface QuotationLineForm {
   siteId: string;
   /** Site name shown on the quotation — picked label or typed text. */
   description: string;
+  /** Optional free-text description of the site (location details, visibility, lighting…). */
+  siteDescription: string;
   /** Display size, typed by hand (feet). */
   sizeHeight: string;
   sizeLength: string;
@@ -70,6 +72,7 @@ function emptyLine(discountPercent = 0, taxPercent = 18): QuotationLineForm {
   return {
     siteId: "",
     description: "",
+    siteDescription: "",
     sizeHeight: "",
     sizeLength: "",
     rate: "",
@@ -208,6 +211,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
             return {
               siteId: siteObj?._id || (typeof item.siteId === "string" ? item.siteId : ""),
               description: item.description || siteObj?.location || siteObj?.name || "",
+              siteDescription: item.siteDescription || "",
               ...parseSize(item.size),
               // Old per-day quotes open with their total (days × rate/day) as the rate.
               rate: String(lineBaseAmount(item) / 100),
@@ -394,6 +398,7 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
             // No siteId = a site typed in by hand; its name travels in description.
             siteId: item.siteId || undefined,
             description: item.description.trim(),
+            siteDescription: item.siteDescription.trim(),
             size: composeSize(item.sizeHeight, item.sizeLength),
             rate: Number(item.rate || 0),
             days: computed.days ?? null,
@@ -816,6 +821,21 @@ export default function QuotationForm({ initialLeadId, initialQuote, onBack, onS
                       ))}
                     </select>
                   </div>
+                </div>
+
+                {/* Optional site description */}
+                <div className="text-xs">
+                  <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">
+                    Site Description <span className="normal-case font-medium">(optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={1000}
+                    value={item.siteDescription}
+                    onChange={(e) => handleLineItemChange(index, "siteDescription", e.target.value)}
+                    placeholder="Describe the site, e.g. facing main road, near Vijay Nagar square, front-lit, high traffic visibility"
+                    className="w-full resize-y rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-900 outline-none placeholder:text-gray-400 focus:border-[#8B2424] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+                  />
                 </div>
 
                 {/* Optional Calendar Dates (Expandable Drawer) */}
