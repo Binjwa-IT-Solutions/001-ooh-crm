@@ -1,5 +1,5 @@
 /** GST rates offered per site line on a quotation. */
-export const GST_RATES = [18, 12, 5, 0] as const;
+export const GST_RATES = [0, 5, 12, 18] as const;
 
 /**
  * The GST rate to print in a totals line: the shared rate when every line uses the

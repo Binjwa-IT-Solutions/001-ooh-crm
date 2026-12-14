@@ -31,9 +31,8 @@ type Row = { key: number; name: string; quantity: string; unit: string; rate: st
 
 let rowSeq = 0;
 const newRow = (): Row => ({ key: ++rowSeq, name: '', quantity: '1', unit: 'pcs', rate: '', gstRate: 0, gstType: 'GST' });
-/** Select value for a row's tax: 'NONE' (0%) or an invoice tax key like 'GST-18' / 'IGST-5'. */
-const NO_GST = 'NONE';
-const rowTaxKey = (r: Pick<Row, 'gstRate' | 'gstType'>) => (r.gstRate > 0 ? taxKey(r.gstRate, r.gstType) : NO_GST);
+/** Select value for a row's tax: an invoice tax key like 'GST-0' / 'GST-18' / 'IGST-5'. */
+const rowTaxKey = (r: Pick<Row, 'gstRate' | 'gstType'>) => taxKey(r.gstRate, r.gstType);
 const isBlank = (r: Row) => !r.name.trim() && !r.rate.trim();
 
 /**
@@ -406,14 +405,12 @@ export function ExpenseModal({
                             <select
                               value={rowTaxKey(r)}
                               onChange={(e) => {
-                                if (e.target.value === NO_GST) return updateRow(r.key, { gstRate: 0, gstType: 'GST' });
                                 const { rate, type } = parseTaxKey(e.target.value);
                                 updateRow(r.key, { gstRate: rate, gstType: type });
                               }}
                               className={cellSelect}
                               title={r.gstRate > 0 ? taxSplitText(r.gstRate, r.gstType) : 'No GST on this item'}
                             >
-                              <option value={NO_GST}>No GST (0%)</option>
                               <optgroup label="GST (CGST + SGST)">
                                 {INVOICE_TAX_OPTIONS.filter((o) => o.type === 'GST').map((o) => (
                                   <option key={o.key} value={o.key}>
