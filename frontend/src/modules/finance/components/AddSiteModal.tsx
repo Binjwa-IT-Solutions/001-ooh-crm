@@ -31,8 +31,11 @@ export interface SiteLine {
   hsn: string;
   sizeHeight: string;
   sizeLength: string;
-  /** Total for the whole duration, in rupees — not per day. */
+  /** Full price for the whole duration and the whole Quantity, in rupees — not per day, not per site. */
   rate: string;
+  /** How many identical sites (same details) are bought; the invoice line's Qty. Blank/old = 1.
+   *  It does NOT multiply the rate: the rate is already the full price. */
+  quantity?: string;
   days: string;
   hasCustomDates: boolean;
   startDate: string;
@@ -65,6 +68,7 @@ const emptyLine = (taxPercent = 18, taxType: InvoiceTaxType = 'GST'): SiteLine =
   sizeHeight: '',
   sizeLength: '',
   rate: '',
+  quantity: '1',
   days: '',
   hasCustomDates: false,
   startDate: '',
@@ -88,13 +92,22 @@ function daysOf(line: SiteLine): number | null {
   return typed >= 1 ? typed : null;
 }
 
+/** Whole number of identical sites; anything blank or below 1 counts as 1. */
+function qtyOf(line: SiteLine): number {
+  const q = Math.floor(Number(line.quantity));
+  return q >= 1 ? q : 1;
+}
+
 function compute(line: SiteLine) {
   const days = daysOf(line);
+  const qty = qtyOf(line);
+  // The typed rate is the full price; Quantity only splits it per site for the invoice's Rate column.
   const base = Math.max(0, Number(line.rate) || 0);
+  const unitRate = Math.round((base / qty) * 100) / 100;
   const disc = base * ((line.discountPercent || 0) / 100);
   const taxable = base - disc;
   const tax = taxable * ((line.taxPercent ?? 18) / 100);
-  return { days, base, disc, taxable, tax };
+  return { days, qty, unitRate, base, disc, taxable, tax };
 }
 
 const fmtDate = (iso: string) =>
@@ -103,7 +116,7 @@ const fmtDate = (iso: string) =>
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 function toInvoiceLine(line: SiteLine): SiteInvoiceLine {
-  const { days, base, disc } = compute(line);
+  const { days, qty, unitRate, disc } = compute(line);
   const h = line.sizeHeight.trim();
   const l = line.sizeLength.trim();
   const details = [
@@ -119,10 +132,11 @@ function toInvoiceLine(line: SiteLine): SiteInvoiceLine {
     name: line.description.trim(),
     description: [details.join(' · '), note].filter(Boolean).join('\n'),
     hsn: line.hsn.trim(),
-    // The rate is the total for the duration, so the line is 1 × that total.
-    quantity: 1,
+    // The typed rate is the full price; the invoice line is Qty × (full price ÷ Qty).
+    quantity: qty,
     unit: 'Nos',
-    rateRupees: base,
+    rateRupees: unitRate,
+    // The invoice's line discount is for the whole line (all Qty), not per unit.
     discountRupees: Math.round(disc * 100) / 100,
     taxPercent: line.taxPercent ?? 18,
     taxType: line.taxType ?? 'GST',
@@ -183,6 +197,14 @@ export function AddSiteModal({
       setError(`Site #${missingRate + 1}: enter the rate (total for the duration).`);
       return;
     }
+    const badQty = lines.findIndex((l) => {
+      const q = Number(l.quantity ?? '1');
+      return !(Number.isInteger(q) && q >= 1);
+    });
+    if (badQty >= 0) {
+      setError(`Site #${badQty + 1}: quantity must be a whole number, 1 or more.`);
+      return;
+    }
     const badDates = lines.findIndex(
       (l) => l.hasCustomDates && l.startDate && l.endDate && new Date(l.endDate) < new Date(l.startDate),
     );
@@ -206,7 +228,7 @@ export function AddSiteModal({
             <p className="mt-0.5 text-xs text-gray-500">
               {editing
                 ? 'Change, delete or add sites here — the invoice lines update when you save.'
-                : 'The rate is the total for the whole duration. Each site is added to the invoice as one line.'}
+                : 'The rate is the full price for the whole duration. Each site card is one invoice line; its Quantity becomes the line’s Qty.'}
             </p>
           </div>
           <button
@@ -323,8 +345,8 @@ export function AddSiteModal({
                   </div>
                 </div>
 
-                {/* Row 2: duration, rate, discount, tax */}
-                <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                {/* Row 2: duration, rate, quantity, discount, tax */}
+                <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-5">
                   <div>
                     <div className="mb-1 flex items-center justify-between">
                       <label className="block text-[10px] font-bold uppercase text-gray-400">
@@ -360,7 +382,7 @@ export function AddSiteModal({
                   <div>
                     <label
                       className="mb-1 block text-[10px] font-bold uppercase text-gray-400"
-                      title="Total price for this site for the whole duration — not multiplied by days"
+                      title="Full price for the whole duration and all the sites — not multiplied by days or by Quantity"
                     >
                       Rate (₹) * <span className="font-medium normal-case">total for duration</span>
                     </label>
@@ -370,6 +392,27 @@ export function AddSiteModal({
                       value={item.rate}
                       placeholder="e.g. 50000"
                       onChange={(e) => change(index, 'rate', e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      className="mb-1 block text-[10px] font-bold uppercase text-gray-400"
+                      title="How many sites with these same details — shown as Qty on the invoice; the Rate is not multiplied by it"
+                    >
+                      Quantity *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={item.quantity ?? '1'}
+                      placeholder="1"
+                      onChange={(e) => change(index, 'quantity', e.target.value)}
+                      onBlur={(e) => {
+                        const q = Math.floor(Number(e.target.value));
+                        change(index, 'quantity', String(q >= 1 ? q : 1));
+                      }}
                       className={inputCls}
                     />
                   </div>
@@ -412,7 +455,7 @@ export function AddSiteModal({
                           </option>
                         ))}
                       </optgroup>
-                      {/* Keep an older rate (e.g. 0%) visible if a site still has it */}
+                      {/* Keep an older rate (e.g. 28%) visible if a site still has it */}
                       {!INVOICE_TAX_OPTIONS.some((o) => o.key === taxKey(item.taxPercent, item.taxType ?? 'GST')) && (
                         <option value={taxKey(item.taxPercent, item.taxType ?? 'GST')}>
                           {item.taxPercent}% {item.taxType ?? 'GST'}
@@ -470,6 +513,12 @@ export function AddSiteModal({
                     <span>&bull;</span>
                     <span>
                       Base: <strong className="text-gray-800">{rupees(c.base)}</strong>
+                      {c.qty > 1 && (
+                        <span className="text-gray-400">
+                          {' '}
+                          ({c.qty} sites · {rupees(c.unitRate)} each)
+                        </span>
+                      )}
                     </span>
                     {c.disc > 0 && (
                       <>

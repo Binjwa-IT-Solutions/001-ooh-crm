@@ -1115,11 +1115,11 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                             }}
                             className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-[#6E1D1D]"
                           >
-                            <option value="18">18%</option>
-                            <option value="12">12%</option>
-                            <option value="5">5%</option>
-                            <option value="28">28%</option>
                             <option value="0">0%</option>
+                            <option value="5">5%</option>
+                            <option value="12">12%</option>
+                            <option value="18">18%</option>
+                            <option value="28">28%</option>
                             <option value="manual">Manual %</option>
                           </select>
                         )}

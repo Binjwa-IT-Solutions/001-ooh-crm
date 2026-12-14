@@ -24,15 +24,17 @@ const opt = (rate: number, type: InvoiceTaxType): TaxOption => ({
   label: `${rate}% ${type}`,
 });
 
-/** In the order Finance asked for. */
+/** Ascending rate within each group. */
 export const INVOICE_TAX_OPTIONS: TaxOption[] = [
+  opt(0, 'GST'),
   opt(5, 'GST'),
-  opt(18, 'GST'),
   opt(12, 'GST'),
+  opt(18, 'GST'),
   opt(40, 'GST'),
-  opt(18, 'IGST'),
-  opt(12, 'IGST'),
+  opt(0, 'IGST'),
   opt(5, 'IGST'),
+  opt(12, 'IGST'),
+  opt(18, 'IGST'),
   opt(40, 'IGST'),
 ];
 
