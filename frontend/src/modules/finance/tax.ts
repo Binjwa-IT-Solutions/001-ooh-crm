@@ -38,7 +38,19 @@ export const INVOICE_TAX_OPTIONS: TaxOption[] = [
   opt(40, 'IGST'),
 ];
 
-export const taxKey = (rate: number, type: InvoiceTaxType = 'GST') => `${type}-${rate}`;
+/**
+ * Paise between a line's exact base (Qty × the stored rate, which may carry a fraction
+ * of a paisa when a full price is split over a quantity) and Qty × the 2-decimal rate
+ * people see. E.g. ₹10,000 over 9 sites: shown 9 × ₹1,111.11 = ₹9,999.99 → +1 paisa.
+ * Shown openly as "Rate Rounding Adjustment" so the line still checks out by hand.
+ */
+export function rateRoundingPaise(quantity: number, ratePaise: number): number {
+  const qty = Number(quantity) || 0;
+  const rate = Math.round((Number(ratePaise) || 0) * 10000) / 10000;
+  return Math.round(qty * rate) - Math.round(qty * Math.round(rate));
+}
+
+export const taxKey =(rate: number, type: InvoiceTaxType = 'GST') => `${type}-${rate}`;
 
 export function parseTaxKey(key: string): { rate: number; type: InvoiceTaxType } {
   const [type, rate] = key.split('-');

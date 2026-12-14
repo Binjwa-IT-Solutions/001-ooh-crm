@@ -22,7 +22,7 @@ import {
 import { invoicesApi, bankAccountsApi, partiesApi, type FinanceParty } from '../api';
 import { PartyPicker, type PickedParty } from './PartyPicker';
 import { AddSiteModal, type SiteInvoiceLine, type SiteLine } from './AddSiteModal';
-import { taxBreakdown, taxLabel, taxSplitText, type InvoiceTaxType } from '../tax';
+import { rateRoundingPaise, taxBreakdown, taxLabel, taxSplitText, type InvoiceTaxType } from '../tax';
 import VendorForm, { type VendorFormExtras } from '@/modules/vendors/components/VendorForm';
 import { toVendorPayload } from '@/modules/vendors/validation';
 import type { VendorFormData } from '@/modules/vendors/types';
@@ -163,6 +163,12 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
   );
   const [tcsRupees, setTcsRupees] = useState<number>((initialInvoice?.tcs || 0) / 100);
   const [roundOffRupees, setRoundOffRupees] = useState<number>((initialInvoice?.roundOff || 0) / 100);
+  // Auto round-off: Round Off fills itself so the Total Invoice Amount is a whole rupee.
+  // On for new invoices; for a saved one, on only if its total already was a whole rupee
+  // (else it keeps the round-off it was saved with — tick Auto to switch).
+  const [autoRoundOff, setAutoRoundOff] = useState<boolean>(
+    initialInvoice ? (initialInvoice.totalAmount || 0) % 100 === 0 : true
+  );
 
   // Bank & terms
   const [bankName, setBankName] = useState(initialInvoice?.bankDetails?.bankName || 'HDFC Bank');
@@ -393,6 +399,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     let subtotalRupees = 0;
     let totalItemDiscountRupees = 0;
     let taxAmountRupees = 0;
+    let rateAdjustRupees = 0;
 
     const lineCalculations = items.map((item) => {
       const qty = Number(item.quantity) || 0;
@@ -405,9 +412,15 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       const tax = (taxable * taxPct) / 100;
       const total = taxable + tax;
 
+      // The Rate column shows 2 decimals (₹1,111.11) but the line keeps the exact price
+      // (₹10,000 ÷ 9). The paise gap between Qty × shown rate and the line's base is
+      // shown openly as "rate rounding", never hidden.
+      const rateAdjust = rateRoundingPaise(qty, rate * 100) / 100;
+
       subtotalRupees += base;
       totalItemDiscountRupees += disc;
       taxAmountRupees += tax;
+      rateAdjustRupees += rateAdjust;
 
       return {
         base,
@@ -415,8 +428,10 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
         taxable,
         tax,
         total,
+        rateAdjust,
       };
     });
+    rateAdjustRupees = Math.round(rateAdjustRupees * 100) / 100;
 
     // CGST / SGST / IGST rows for the summary, grouped by rate.
     const taxRows = taxBreakdown(
@@ -431,19 +446,47 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     const charges = Number(additionalChargesRupees) || 0;
     const taxableRupees = Math.max(0, subtotalRupees - totalItemDiscountRupees - overallDisc + charges);
     const tcs = Number(tcsRupees) || 0;
-    const roundOff = Number(roundOffRupees) || 0;
-    const grandTotalRupees = Math.max(0, taxableRupees + taxAmountRupees + tcs + roundOff);
+
+    // The total before round-off, in whole paise, worked out exactly as the backend
+    // saves it (calculateInvoiceTotals in invoice.service.ts), so the auto round-off
+    // shown here is the one that gets stored.
+    const paise = (r: unknown) => Math.round((Number(r) || 0) * 100);
+    let subtotalP = 0;
+    let itemDiscP = 0;
+    let taxP = 0;
+    for (const item of items) {
+      const qty = Math.max(0.001, Number(item.quantity) || 1);
+      const rateP = Math.max(0, Math.round((Number(item.rateRupees) || 0) * 100 * 10000) / 10000);
+      const baseP = Math.round(qty * rateP);
+      const discP = Math.max(0, paise(item.discountRupees));
+      const pct = item.taxPercent === '' ? 0 : Math.max(0, Math.min(100, Number(item.taxPercent) || 0));
+      subtotalP += baseP;
+      itemDiscP += discP;
+      taxP += Math.round((Math.max(0, baseP - discP) * pct) / 100);
+    }
+    const preRoundPaise =
+      Math.max(0, subtotalP - itemDiscP - Math.max(0, paise(overallDisc)) + Math.max(0, paise(charges))) +
+      taxP +
+      Math.max(0, paise(tcs));
+    const autoRoundOffPaise = Math.round(preRoundPaise / 100) * 100 - preRoundPaise;
+
+    const roundOff = autoRoundOff ? autoRoundOffPaise / 100 : Number(roundOffRupees) || 0;
+    const grandTotalRupees = autoRoundOff
+      ? Math.max(0, (preRoundPaise + autoRoundOffPaise) / 100)
+      : Math.max(0, taxableRupees + taxAmountRupees + tcs + roundOff);
 
     return {
       lineCalculations,
       subtotalRupees,
+      rateAdjustRupees,
       totalItemDiscountRupees,
       taxableRupees,
       taxAmountRupees,
       taxRows,
+      roundOffRupees: roundOff,
       grandTotalRupees,
     };
-  }, [items, discountRupees, additionalChargesRupees, tcsRupees, roundOffRupees]);
+  }, [items, discountRupees, additionalChargesRupees, tcsRupees, roundOffRupees, autoRoundOff]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -489,14 +532,15 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
           quantity: Number(i.quantity) || 1,
           unit: i.unit.trim() || 'Nos',
           discount: Math.round((Number(i.discountRupees) || 0) * 100), // convert to paise
-          rate: Math.round((Number(i.rateRupees) || 0) * 100), // convert to paise
+          // Paise, kept to 1/10000 paisa so a site's full price split over its Qty adds back up exactly.
+          rate: Math.round((Number(i.rateRupees) || 0) * 100 * 10000) / 10000,
           taxPercent: i.taxPercent === '' ? 0 : Math.max(0, Math.min(100, Number(i.taxPercent) || 0)),
           taxType: i.taxType ?? 'GST',
         })),
         discount: Math.round((Number(discountRupees) || 0) * 100),
         additionalCharges: Math.round((Number(additionalChargesRupees) || 0) * 100),
         tcs: Math.round((Number(tcsRupees) || 0) * 100),
-        roundOff: Math.round((Number(roundOffRupees) || 0) * 100),
+        roundOff: Math.round(calculations.roundOffRupees * 100),
         bankDetails: {
           bankName,
           accountNumber,
@@ -970,7 +1014,17 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                         </p>
                       </td>
                       <td className="py-3 px-3 text-right text-slate-600 font-medium">{money(calc.tax)}</td>
-                      <td className="py-3 px-3 text-right font-bold text-slate-900">{money(calc.total)}</td>
+                      <td className="py-3 px-3 text-right font-bold text-slate-900">
+                        {money(calc.total)}
+                        {calc.rateAdjust !== 0 && (
+                          <p
+                            className="text-[10px] font-medium text-amber-700"
+                            title="Qty × the rate shown differs from the exact price entered by this amount"
+                          >
+                            incl. {calc.rateAdjust > 0 ? '+' : '-'}₹{Math.abs(calc.rateAdjust).toFixed(2)} rate rounding
+                          </p>
+                        )}
+                      </td>
                       <td className="py-3 px-2 text-center">
                         <button
                           type="button"
@@ -1275,6 +1329,26 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
           </h3>
 
           <div className="space-y-2 text-xs">
+            {/* Qty × the 2-decimal rate shown, then the paise that makes it the exact price typed */}
+            {calculations.rateAdjustRupees !== 0 && (
+              <>
+                <div className="flex justify-between text-slate-500">
+                  <span>Qty × Rate (as shown):</span>
+                  <span className="font-medium text-slate-700">
+                    ₹{(calculations.subtotalRupees - calculations.rateAdjustRupees).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div
+                  className="flex justify-between text-amber-700"
+                  title="The Rate column is rounded to 2 decimals; this is the difference to the exact price entered for the site(s)."
+                >
+                  <span>Rate Rounding Adjustment ({calculations.rateAdjustRupees > 0 ? '+' : '-'}):</span>
+                  <span className="font-semibold">
+                    {calculations.rateAdjustRupees > 0 ? '+' : '-'}₹{Math.abs(calculations.rateAdjustRupees).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between text-slate-600">
               <span>Subtotal (Base Total):</span>
               <span className="font-semibold text-slate-900">
@@ -1364,17 +1438,45 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
             </div>
 
             <div className="flex items-center justify-between gap-3 text-slate-600">
-              <span>Round Off:</span>
+              <span className="flex items-center gap-2">
+                Round Off:
+                <label
+                  className="inline-flex cursor-pointer select-none items-center gap-1 text-[11px] text-slate-500"
+                  title="Round the Total Invoice Amount to the nearest rupee automatically"
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoRoundOff}
+                    onChange={(e) => {
+                      // Switching to manual starts from the current auto value.
+                      if (!e.target.checked) setRoundOffRupees(calculations.roundOffRupees);
+                      setAutoRoundOff(e.target.checked);
+                    }}
+                    className="rounded border-slate-300 text-[#6E1D1D] focus:ring-[#6E1D1D]"
+                  />
+                  Auto
+                </label>
+              </span>
               <div className="flex items-center gap-1 w-32">
                 <span className="text-slate-400">₹</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={roundOffRupees || ''}
-                  onChange={(e) => setRoundOffRupees(parseFloat(e.target.value) || 0)}
-                  placeholder="0.00"
-                  className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-right text-xs focus:border-[#6E1D1D] outline-none"
-                />
+                {autoRoundOff ? (
+                  <span
+                    className="w-full rounded border border-slate-100 bg-slate-50 px-2 py-1 text-right text-xs font-medium text-slate-700"
+                    title="Calculated automatically — untick Auto to type your own"
+                  >
+                    {calculations.roundOffRupees > 0 ? '+' : ''}
+                    {calculations.roundOffRupees.toFixed(2)}
+                  </span>
+                ) : (
+                  <input
+                    type="number"
+                    step="any"
+                    value={roundOffRupees || ''}
+                    onChange={(e) => setRoundOffRupees(parseFloat(e.target.value) || 0)}
+                    placeholder="0.00"
+                    className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-right text-xs focus:border-[#6E1D1D] outline-none"
+                  />
+                )}
               </div>
             </div>
 

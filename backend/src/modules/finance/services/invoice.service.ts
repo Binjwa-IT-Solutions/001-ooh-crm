@@ -186,7 +186,9 @@ function calculateTotals(
 
   const processedItems: IInvoiceItem[] = items.map((item) => {
     const qty = Math.max(0.001, item.quantity || 1);
-    const rate = Math.max(0, Math.round(item.rate || 0));
+    // Kept to 1/10000 paisa (not whole paise) so a full price split over a quantity
+    // (e.g. ₹10,000 ÷ 18 sites) multiplies back to exactly that price.
+    const rate = Math.max(0, Math.round((item.rate || 0) * 10000) / 10000);
     const lineDiscount = Math.max(0, Math.round(item.discount || 0));
     const baseAmount = Math.round(qty * rate);
     const taxableLineAmount = Math.max(0, baseAmount - lineDiscount);

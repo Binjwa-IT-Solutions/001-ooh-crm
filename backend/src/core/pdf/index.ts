@@ -773,7 +773,7 @@ export function renderQuotationBillBookPdf(options: QuotationBillBookPdfOptions)
         doc.text(item.days ? String(item.days) : '-', col.days.x, tableY + 7, { width: col.days.w, align: 'center' });
 
         // Rate
-        const rateFormatted = `Rs. ${(item.rate / 100).toLocaleString('en-IN')}`;
+        const rateFormatted = `Rs. ${(item.rate / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
         doc.text(rateFormatted, col.rate.x, tableY + 7, { width: col.rate.w, align: 'right' });
 
         // Disc
