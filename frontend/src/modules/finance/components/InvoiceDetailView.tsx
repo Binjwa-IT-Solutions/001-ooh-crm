@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { taxBreakdown, taxLabel } from '@/modules/finance/tax';
+import { rateRoundingPaise, taxBreakdown, taxLabel } from '@/modules/finance/tax';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -464,7 +464,20 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
                         <td className="py-3 px-3 text-right text-slate-800 font-medium">{formatPaiseAmount(item.rate)}</td>
                         <td className="py-3 px-3 text-right text-slate-600 font-medium">{taxLabel(item.taxPercent, item.taxType ?? 'GST')}</td>
                         <td className="py-3 px-3 text-right text-slate-600">{formatPaiseAmount(item.taxAmount)}</td>
-                        <td className="py-3 px-3 text-right font-bold text-slate-900">{formatPaiseAmount(item.amount)}</td>
+                        <td className="py-3 px-3 text-right font-bold text-slate-900">
+                          {formatPaiseAmount(item.amount)}
+                          {(() => {
+                            const adj = rateRoundingPaise(item.quantity, item.rate);
+                            return adj !== 0 ? (
+                              <p
+                                className="text-[10px] font-medium text-amber-700"
+                                title="Qty × the rate shown differs from the exact price entered by this amount"
+                              >
+                                incl. {adj > 0 ? '+' : '-'}{formatPaiseAmount(Math.abs(adj))} rate rounding
+                              </p>
+                            ) : null;
+                          })()}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -501,6 +514,29 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
 
           {/* Totals Box */}
           <div className="space-y-2 text-xs">
+            {/* Qty × the 2-decimal rate shown, then the paise that makes it the exact price entered */}
+            {(() => {
+              const adj = invoice.items.reduce((sum, item) => sum + rateRoundingPaise(item.quantity, item.rate), 0);
+              if (adj === 0) return null;
+              return (
+                <>
+                  <div className="flex justify-between text-slate-500">
+                    <span>Qty × Rate (as shown):</span>
+                    <span className="font-medium text-slate-700">{formatPaiseAmount(invoice.subtotal - adj)}</span>
+                  </div>
+                  <div
+                    className="flex justify-between text-amber-700"
+                    title="The Rate column is rounded to 2 decimals; this is the difference to the exact price entered for the site(s)."
+                  >
+                    <span>Rate Rounding Adjustment ({adj > 0 ? '+' : '-'}):</span>
+                    <span className="font-semibold">
+                      {adj > 0 ? '+' : '-'}
+                      {formatPaiseAmount(Math.abs(adj))}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
             <div className="flex justify-between text-slate-600">
               <span>Subtotal (Base Value):</span>
               <span className="font-semibold text-slate-900">{formatPaiseAmount(invoice.subtotal)}</span>

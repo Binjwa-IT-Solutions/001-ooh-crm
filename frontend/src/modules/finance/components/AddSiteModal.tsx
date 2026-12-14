@@ -103,7 +103,8 @@ function compute(line: SiteLine) {
   const qty = qtyOf(line);
   // The typed rate is the full price; Quantity only splits it per site for the invoice's Rate column.
   const base = Math.max(0, Number(line.rate) || 0);
-  const unitRate = Math.round((base / qty) * 100) / 100;
+  // Not rounded to paise: Qty × unitRate must give back exactly the typed price.
+  const unitRate = base / qty;
   const disc = base * ((line.discountPercent || 0) / 100);
   const taxable = base - disc;
   const tax = taxable * ((line.taxPercent ?? 18) / 100);

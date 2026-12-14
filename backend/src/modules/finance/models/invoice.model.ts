@@ -23,7 +23,11 @@ export interface IInvoiceItem {
   unit: string;
   /** Line item discount in integer paise */
   discount?: number;
-  /** Unit rate in integer paise */
+  /**
+   * Unit rate in paise — may carry a fraction of a paisa (to 1/10000) when a full
+   * price is split over a quantity, so quantity × rate gives back that exact price.
+   * Line amounts and totals are still whole paise.
+   */
   rate: number;
   taxPercent: number;
   /**
