@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Users,
   FileText,
+  FileBarChart,
   MapPin,
   Building2,
   ShoppingCart,
@@ -147,6 +148,15 @@ export const NAV_GROUPS: NavGroup[] = [
         roles: ['admin', 'superadmin', 'manager', 'finance'],
       },
       { href: '/finance/profit-dashboard', label: 'Profit Dashboard', icon: TrendingUp, permission: 'finance.view_leadership_reports' },
+      {
+        // Tax (GSTR-1 / B2B / B2CS / GSTR-2) and Ledger are tabs; the item is active on both.
+        href: '/finance/reports/tax',
+        label: 'Reports',
+        icon: FileBarChart,
+        permission: 'finance.view_reports',
+        roles: ['admin', 'superadmin', 'manager', 'finance'],
+        activeFor: ['/finance/reports/ledger'],
+      },
       {
         href: '/finance/invoices',
         label: 'Invoices',

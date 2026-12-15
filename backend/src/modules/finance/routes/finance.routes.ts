@@ -314,6 +314,36 @@ router.get(
   FinanceController.getSalesOverview
 );
 
+// Reports → Tax (GST returns): ?from=YYYY-MM-DD&to=YYYY-MM-DD
+router.get(
+  '/reports/gst/sales',
+  requireAuth,
+  requirePermission('finance.view_reports'),
+  FinanceController.getGstSalesReport
+);
+
+router.get(
+  '/reports/gst/purchase',
+  requireAuth,
+  requirePermission('finance.view_reports'),
+  FinanceController.getGstPurchaseReport
+);
+
+// Reports → Ledger: ?from=&to= optional (all time when left out)
+router.get(
+  '/reports/ledger',
+  requireAuth,
+  requirePermission('finance.view_reports'),
+  FinanceController.getLedgerParties
+);
+
+router.get(
+  '/reports/ledger/:key',
+  requireAuth,
+  requirePermission('finance.view_reports'),
+  FinanceController.getLedgerStatement
+);
+
 router.get(
   '/profit-overview/export',
   requireAuth,

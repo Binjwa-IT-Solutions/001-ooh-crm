@@ -102,7 +102,7 @@ export const clientService = {
     const [parties, leads] = await Promise.all([
       Client.find(partyQuery).sort({ createdAt: -1 }).limit(limit).lean(),
       Lead.find(leadQuery)
-        .select("companyName contactPerson mobile email companyAddress city state gstNumber panNumber clientType")
+        .select("companyName contactPerson mobile email companyAddress city state gstNumber panNumber clientType paymentTerms")
         .sort({ updatedAt: -1 })
         .limit(limit)
         .lean(),
@@ -122,6 +122,8 @@ export const clientService = {
         gstNumber: l.gstNumber,
         panNumber: l.panNumber,
         clientType: l.clientType,
+        // Sets the invoice's due date (invoice date + the terms' days).
+        paymentTerms: l.paymentTerms,
       })),
     };
   },

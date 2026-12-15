@@ -521,7 +521,11 @@ export default function VendorForm({
                 field="manualPaymentTerms"
                 label="Manual Payment Terms *"
                 value={form.manualPaymentTerms || ''}
-                placeholder="e.g. 50% advance, 50% after campaign"
+                placeholder={
+                  isClient
+                    ? 'e.g. 60 days (sets the invoice due date), or 50% advance, 50% after campaign'
+                    : 'e.g. 50% advance, 50% after campaign'
+                }
                 error={errors.manualPaymentTerms}
                 onChange={(v) => {
                   update('manualPaymentTerms', v);

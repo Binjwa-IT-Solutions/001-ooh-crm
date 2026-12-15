@@ -332,6 +332,8 @@ export interface PartyLeadOption {
   gstNumber?: string;
   panNumber?: string;
   clientType?: string;
+  /** "Net 30", "Net 45" or custom text — sets the invoice's due date. */
+  paymentTerms?: string;
 }
 
 export const partiesApi = {
@@ -405,6 +407,155 @@ export interface ProfitOverview {
 }
 
 export type InvoicePayState = 'paid' | 'partly_paid' | 'not_paid' | 'overdue';
+
+/* ------------------------------------------------ Reports → Tax (GST returns) */
+
+/** One row per invoice per tax rate. Amounts in rupees (2 decimals). */
+export interface GstRow {
+  invoiceId: string;
+  invoiceNumber: string;
+  /** Purchase only: the vendor's own bill number. */
+  originalInvoiceNumber?: string;
+  /** YYYY-MM-DD */
+  invoiceDate: string;
+  gstin: string;
+  name: string;
+  stateCode: string;
+  stateName: string;
+  invoiceValue: number;
+  /** False on an invoice's extra-rate rows. */
+  firstOfInvoice: boolean;
+  rate: number;
+  taxable: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  cess: number;
+  totalTax: number;
+}
+
+export interface GstTotals {
+  invoiceValue: number;
+  taxable: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  cess: number;
+  totalTax: number;
+}
+
+export interface B2csRow {
+  type: 'OE';
+  stateCode: string;
+  stateName: string;
+  rate: number;
+  taxable: number;
+  cess: number;
+}
+
+export interface SalesGstReport {
+  range: { from: string; to: string };
+  gstr1: { rows: GstRow[]; totals: GstTotals };
+  b2b: {
+    rows: GstRow[];
+    summary: { recipients: number; invoices: number; invoiceValue: number; taxable: number; cess: number };
+  };
+  b2cs: { rows: B2csRow[]; summary: { taxable: number; cess: number } };
+}
+
+export interface PurchaseGstReport {
+  range: { from: string; to: string };
+  gstr2: { rows: GstRow[]; totals: GstTotals };
+}
+
+/* ------------------------------------------------------ Reports → Ledger */
+
+export type LedgerVchType =
+  | 'Sales Invoice'
+  | 'Proforma Invoice'
+  | 'Purchase Order'
+  | 'Purchase Invoice'
+  | 'Receipt'
+  | 'Payment';
+
+/** One voucher in a party's account. Rupees. */
+export interface LedgerEntry {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  particulars: string;
+  vchType: LedgerVchType;
+  vchNo: string;
+  debit: number;
+  credit: number;
+  /** False for Proforma Invoices and Purchase Orders: listed, not in the balance. */
+  counted: boolean;
+  href?: string;
+}
+
+/** A client or vendor with its totals. balance = debit − credit (> 0 Dr: they owe us; < 0 Cr: we owe them). */
+export interface LedgerParty {
+  key: string;
+  kind: 'client' | 'vendor';
+  name: string;
+  gstin: string;
+  debit: number;
+  credit: number;
+  balance: number;
+  vouchers: number;
+  lastDate: string;
+}
+
+export interface LedgerRange {
+  from?: string;
+  to?: string;
+}
+
+export interface LedgerPartiesResponse {
+  range: LedgerRange;
+  parties: LedgerParty[];
+  totals: { debit: number; credit: number };
+}
+
+export interface LedgerStatement {
+  party: LedgerParty;
+  range: LedgerRange;
+  opening: number;
+  entries: LedgerEntry[];
+  totals: { debit: number; credit: number };
+  closing: number;
+  /** Our company, for the statement header (PDF / Excel). */
+  company: { name: string; addressLines: string[]; phone: string; email: string; gstin: string };
+  /** The party's address / contact, for the statement header. */
+  details: { address: string; phone: string; email: string };
+}
+
+const rangeQuery = (r: LedgerRange) => {
+  const q = new URLSearchParams();
+  if (r.from) q.set('from', r.from);
+  if (r.to) q.set('to', r.to);
+  const s = q.toString();
+  return s ? `?${s}` : '';
+};
+
+export const reportsApi = {
+  /** Every client and vendor with debit / credit / balance (all time when no range). */
+  async ledgerParties(range: LedgerRange = {}): Promise<LedgerPartiesResponse> {
+    return api.get<LedgerPartiesResponse>(`/api/finance/reports/ledger${rangeQuery(range)}`);
+  },
+  /** One party's account: opening balance, vouchers, closing balance. */
+  async ledgerStatement(key: string, range: LedgerRange = {}): Promise<LedgerStatement> {
+    return api.get<LedgerStatement>(`/api/finance/reports/ledger/${encodeURIComponent(key)}${rangeQuery(range)}`);
+  },
+  /** GSTR-1, B2B and B2CS — sales invoices (not proformas, not cancelled) dated from..to (inclusive). */
+  async gstSales(from: string, to: string): Promise<SalesGstReport> {
+    return api.get<SalesGstReport>(`/api/finance/reports/gst/sales?from=${from}&to=${to}`);
+  },
+  /** GSTR-2 — purchase invoices dated from..to (inclusive). */
+  async gstPurchase(from: string, to: string): Promise<PurchaseGstReport> {
+    return api.get<PurchaseGstReport>(`/api/finance/reports/gst/purchase?from=${from}&to=${to}`);
+  },
+};
 
 /** Sales Revenue Dashboard data. All amounts in paise. */
 export interface SalesOverview {

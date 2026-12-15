@@ -20,6 +20,32 @@ import {
   expenseBreakdownQuerySchema,
 } from '../validators/finance.validator.js';
 import { UnauthorizedError, ValidationError } from '../../../core/errors/index.js';
+import { gstReportsService, type GstRange } from '../services/gstReports.service.js';
+import { ledgerService, type LedgerRange } from '../services/ledger.service.js';
+
+/** Optional ?from=&to= (YYYY-MM-DD, inclusive); both left out = all time. */
+function ledgerRange(query: Request['query']): LedgerRange {
+  const from = query.from ? String(query.from) : '';
+  const to = query.to ? String(query.to) : '';
+  if ((from && !ISO_DAY.test(from)) || (to && !ISO_DAY.test(to))) {
+    throw new ValidationError('Give dates as YYYY-MM-DD');
+  }
+  if (from && to && from > to) throw new ValidationError('The "from" date is after the "to" date');
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive) for Reports → Tax. */
+function gstRange(query: Request['query']): GstRange {
+  const from = String(query.from ?? '');
+  const to = String(query.to ?? '');
+  if (!ISO_DAY.test(from) || !ISO_DAY.test(to) || isNaN(Date.parse(from)) || isNaN(Date.parse(to))) {
+    throw new ValidationError('Give the period as from=YYYY-MM-DD and to=YYYY-MM-DD');
+  }
+  if (from > to) throw new ValidationError('The "from" date is after the "to" date');
+  return { from, to };
+}
 
 function overviewRange(raw: unknown): ProfitOverviewRange {
   const v = String(raw || 'all');
@@ -174,6 +200,30 @@ export class FinanceController {
     if (!req.ctx) throw new UnauthorizedError();
     const result = await salesOverviewService.get(overviewRange(req.query.range));
     res.status(200).json(result);
+  }
+
+  /** Reports → Tax → Sales: GSTR-1, B2B and B2CS for the period. */
+  static async getGstSalesReport(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json(await gstReportsService.sales(gstRange(req.query)));
+  }
+
+  /** Reports → Tax → Purchase: GSTR-2 for the period. */
+  static async getGstPurchaseReport(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json(await gstReportsService.purchase(gstRange(req.query)));
+  }
+
+  /** Reports → Ledger: every client and vendor with debit / credit / balance. */
+  static async getLedgerParties(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json(await ledgerService.parties(ledgerRange(req.query)));
+  }
+
+  /** Reports → Ledger → one party: opening balance, vouchers, closing balance. */
+  static async getLedgerStatement(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json(await ledgerService.statement(String(req.params.key), ledgerRange(req.query)));
   }
 
   /** Every row behind one dashboard card source, for its Export button. */
