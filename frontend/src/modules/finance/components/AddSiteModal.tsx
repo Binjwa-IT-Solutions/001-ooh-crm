@@ -218,9 +218,15 @@ export function AddSiteModal({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={editing ? 'Edit Sites' : 'Add Site'} className="max-w-5xl!">
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editing ? 'Edit Sites' : 'Add Site'}
+      // Never taller than the screen: header, totals and buttons stay put; only the site list scrolls.
+      className="max-w-5xl! flex max-h-[calc(100dvh-2rem)] flex-col"
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex shrink-0 items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold text-gray-900">
               <Calendar className="h-4 w-4 text-[#8B2424]" />
@@ -243,7 +249,7 @@ export function AddSiteModal({
         </div>
 
 
-        <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1">
+        <div className="min-h-32 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
           {lines.length === 0 && (
             <p className="rounded-xl border border-dashed border-gray-300 px-4 py-6 text-center text-xs text-gray-500">
               All sites removed. Save to take them off the invoice, or use <strong>Add Site</strong> to add one.
@@ -546,7 +552,7 @@ export function AddSiteModal({
         </div>
 
         {/* Totals + actions */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex shrink-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-h-[1rem] text-xs font-medium text-red-600">{error}</div>
           <div className="w-full space-y-1.5 rounded-xl border border-gray-200 bg-gray-50 p-4 text-xs sm:w-80">
             <div className="flex justify-between text-gray-600">
@@ -580,7 +586,7 @@ export function AddSiteModal({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
+        <div className="flex shrink-0 justify-end gap-2 border-t border-gray-100 pt-3">
           <button
             type="button"
             onClick={onClose}

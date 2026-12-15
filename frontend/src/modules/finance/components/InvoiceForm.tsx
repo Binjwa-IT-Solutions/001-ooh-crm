@@ -31,7 +31,8 @@ import type { Invoice, InvoiceType, InvoiceStatus, BankAccount } from '../types'
 import { RecentPricesWidget } from './RecentPricesWidget';
 import { BankAccountModal } from './BankAccountModal';
 import { api } from '@/shared/api/client';
-import { formatCurrency } from '../utils/formatters';
+import { formatCurrency, formatDate } from '../utils/formatters';
+import { addDaysToDate, paymentTermsDays } from '../payment-terms';
 import { DEFAULT_PLACE_OF_SUPPLY, placeOfSupplyFromGstin } from '@/shared/company';
 
 interface LineItemState {
@@ -99,11 +100,24 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
   const [invoiceDate, setInvoiceDate] = useState<string>(
     initialInvoice?.invoiceDate ? initialInvoice.invoiceDate.split('T')[0] : new Date().toISOString().split('T')[0]
   );
-  const [dueDate, setDueDate] = useState<string>(
-    initialInvoice?.dueDate
-      ? initialInvoice.dueDate.split('T')[0]
-      : new Date(Date.now() + (defaultType === 'proforma' ? 7 : 15) * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+  // Due Date = Invoice Date + the party's payment-term days (Net 30 → 30, Manual "60 days" → 60),
+  // recalculated when either changes — until someone types a due date by hand (kept as typed).
+  // A saved invoice opens with its saved due date, treated as typed.
+  const [dueDateTyped, setDueDateTyped] = useState<string | null>(
+    initialInvoice?.dueDate ? initialInvoice.dueDate.split('T')[0] : null
   );
+  /** The selected party's payment terms text (for the hint), and its day count when it has one. */
+  const [partyTerms, setPartyTerms] = useState<{ text: string; days: number | null } | null>(null);
+  const defaultDueDays = type === 'proforma' ? 7 : 15;
+  const dueDays = partyTerms?.days ?? defaultDueDays;
+  const autoDueDate = addDaysToDate(invoiceDate, dueDays);
+  const dueDate = dueDateTyped ?? autoDueDate;
+  /** A new party: its terms decide the due date again (a typed date is dropped). */
+  const applyPartyTerms = (terms?: string | null) => {
+    const text = (terms ?? '').trim();
+    setPartyTerms(text ? { text, days: paymentTermsDays(text) } : null);
+    setDueDateTyped(null);
+  };
 
   // Campaign
   const [campaignId, setCampaignId] = useState<string>(initialInvoice?.campaignId || '');
@@ -257,6 +271,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       party.billingSameAsPermanent === false ? party.billingAddress || '' : ''
     );
     if (party.gstNumber) setGstin(party.gstNumber);
+    applyPartyTerms(party.paymentTerms);
     if (party.primaryContact?.name) setContactPerson(party.primaryContact.name);
     if (party.primaryContact?.phone) setContactMobile(party.primaryContact.phone);
     if (party.primaryContact?.email) setContactEmail(party.primaryContact.email);
@@ -309,6 +324,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     if (lead.mobile) setContactMobile(lead.mobile);
     if (lead.email) setContactEmail(lead.email);
     if (lead.gstNumber) setGstin(lead.gstNumber);
+    applyPartyTerms(lead.paymentTerms);
     // Place of supply = the client's state (GSTIN's first two digits first, then the lead's state).
     const leadPos = placeOfSupplyFromGstin(lead.gstNumber) || lead.state;
     if (leadPos) setPlaceOfSupply(leadPos);
@@ -682,6 +698,8 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                   // No client = no permanent address; keep what's typed but make it editable.
                   setPermanentAddress('');
                   setBillingSameAsPermanent(false);
+                  // No party = no payment terms: back to the default due date (unless typed).
+                  setPartyTerms(null);
                 }}
               />
               <p className="mt-1 text-[11px] text-slate-400">
@@ -859,9 +877,35 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                 type="date"
                 required
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => setDueDateTyped(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#6E1D1D] outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-400">
+                {dueDateTyped !== null ? (
+                  <>
+                    Set by hand.{' '}
+                    {autoDueDate && dueDateTyped !== autoDueDate && (
+                      <button
+                        type="button"
+                        onClick={() => setDueDateTyped(null)}
+                        className="font-semibold text-[#6E1D1D] hover:underline"
+                      >
+                        Use {partyTerms?.days != null ? partyTerms.text : `${defaultDueDays} days`} ({formatDate(autoDueDate)})
+                      </button>
+                    )}
+                  </>
+                ) : partyTerms?.days != null ? (
+                  <>
+                    Payment terms <strong className="text-slate-600">{partyTerms.text}</strong>: {dueDays} days after the invoice date.
+                  </>
+                ) : partyTerms ? (
+                  <>
+                    Payment terms &ldquo;{partyTerms.text}&rdquo; have no day count, so {defaultDueDays} days after the invoice date.
+                  </>
+                ) : (
+                  <>{defaultDueDays} days after the invoice date. Pick a party to use its payment terms.</>
+                )}
+              </p>
             </div>
 
             <div>
