@@ -64,8 +64,35 @@ export const marketingApi = {
   updateTaskStatus: (id: string, status: string, reason?: string) =>
     api.patch<MarketingTaskItem>(`/api/marketing/tasks/${id}/status`, { status, reason }),
 
-  updateTask: (id: string, data: Partial<MarketingTaskItem>) =>
-    api.patch<MarketingTaskItem>(`/api/marketing/tasks/${id}`, data),
+  /** Edit details. '' clears dueDate / postUrl. Managers may also change assignedTo. */
+  updateTask: (
+    id: string,
+    data: {
+      title?: string;
+      description?: string;
+      type?: string;
+      assignedTo?: string;
+      priority?: string;
+      dueDate?: string;
+      isContent?: boolean;
+      platform?: string;
+      postUrl?: string;
+      city?: string;
+      status?: string;
+      actualHours?: number;
+      completionNote?: string;
+    },
+  ) => api.patch<MarketingTaskItem>(`/api/marketing/tasks/${id}`, data),
+
+  /** Attach finished work (images / videos / PDFs) to a task. */
+  uploadTaskMedia: (id: string, files: File[]) => {
+    const form = new FormData();
+    files.forEach((f) => form.append('files', f));
+    return api.post<{ _id: string; media: import('./types').MarketingTaskMedia[] }>(`/api/marketing/tasks/${id}/media`, form);
+  },
+
+  removeTaskMedia: (id: string, mediaId: string) =>
+    api.delete<{ _id: string; media: import('./types').MarketingTaskMedia[] }>(`/api/marketing/tasks/${id}/media/${mediaId}`),
 
   // 4. Budget & Spend
   getBudget: (month?: string) =>

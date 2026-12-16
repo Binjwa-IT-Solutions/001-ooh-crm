@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { RequireAuth } from '@/shared/auth/require-auth';
-import { useAuth } from '@/shared/auth/auth-context';
 import {
   FileText,
   Plus,
@@ -23,7 +22,6 @@ import {
   History,
   ChevronDown,
   ArrowRight,
-  ArrowLeft,
   Sparkles,
   Building2,
   CreditCard,
@@ -34,12 +32,14 @@ import { invoicesApi } from '@/modules/finance/api';
 import type { Invoice, InvoiceEditLog } from '@/modules/finance/types';
 import { formatCurrency, formatDate, formatPaiseAmount } from '@/modules/finance/utils/formatters';
 import { InvoiceEditHistoryModal } from '@/modules/finance/components/InvoiceEditHistoryModal';
+import { useInvoiceAccess } from '@/modules/finance/invoice-access';
 import QuotationForm from '@/modules/quotations/components/QuotationForm';
 import PurchaseOrderForm from '@/modules/purchase-orders/components/PurchaseOrderForm';
 import { quotationsApi } from '@/modules/quotations/api';
 import {
   convertToPurchaseInvoice,
   createPurchaseOrder,
+  deletePurchaseOrder,
   getPurchaseOrders,
   issuePurchaseOrder,
   updatePurchaseOrder,
@@ -47,6 +47,7 @@ import {
 import { getVendorName, getCampaignName } from '@/modules/purchase-orders/format';
 import {
   isPurchaseInvoice,
+  purchaseDocNumber,
   type PurchaseOrder,
   type PurchaseOrderFormData,
 } from '@/modules/purchase-orders/types';
@@ -57,21 +58,33 @@ type InvoiceTab = 'sales' | 'proforma' | 'quotations' | 'purchase_orders' | 'pur
 function InvoicesManagementContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, hasPermission } = useAuth();
+  // RBAC: the Operations team views this page; the Ops Manager may also create Proforma
+  // Invoices and Purchase Orders. Sales / Purchase Invoices and conversions are Finance's.
+  const access = useInvoiceAccess();
+  const {
+    canManageSales,
+    canCreateProforma,
+    canCreateQuotation,
+    canManagePO,
+    canManagePI,
+    canSeeQuotations,
+  } = access;
 
-  // RBAC Permission checks for document creation
-  const canCreateInvoice = hasPermission('finance.manage') || user?.role === 'finance' || user?.role === 'admin';
-  const canCreateQuotation = hasPermission('quotations.create') || user?.role === 'finance' || user?.role === 'admin';
-  const canCreatePO = hasPermission('purchase_orders.manage') || user?.role === 'finance' || user?.role === 'admin';
-  const hasAnyCreationPermission = canCreateInvoice || canCreateQuotation || canCreatePO;
-
-  const creationOptionsCount = 4;
+  /** What the user may create, in menu order. */
+  const creationOptions = [
+    canManageSales && 'sales',
+    canCreateProforma && 'proforma',
+    canSeeQuotations && canCreateQuotation && 'quotation',
+    canManagePO && 'purchase_order',
+    canManagePI && 'purchase_invoice',
+  ].filter(Boolean) as Array<'sales' | 'proforma' | 'quotation' | 'purchase_order' | 'purchase_invoice'>;
+  const hasAnyCreationPermission = creationOptions.length > 0;
 
   const tabParam = searchParams.get('tab');
   const initialTab: InvoiceTab =
     tabParam === 'proforma'
       ? 'proforma'
-      : tabParam === 'quotations'
+      : tabParam === 'quotations' && canSeeQuotations
       ? 'quotations'
       : tabParam === 'purchase_orders' || tabParam === 'purchase-orders'
       ? 'purchase_orders'
@@ -141,14 +154,14 @@ function InvoicesManagementContent() {
     if (action === 'create-quotation' && canCreateQuotation) {
       setEditingQuote(null);
       setActiveCreationForm('quotation');
-    } else if (action === 'create-po' && canCreatePO) {
+    } else if (action === 'create-po' && canManagePO) {
       setEditingPO(null);
       setActiveCreationForm('purchase_order');
-    } else if (action === 'create-pi' && canCreatePO) {
+    } else if (action === 'create-pi' && canManagePI) {
       setEditingPO(null);
       setActiveCreationForm('purchase_invoice');
     }
-  }, [searchParams, canCreateQuotation, canCreatePO]);
+  }, [searchParams, canCreateQuotation, canManagePO, canManagePI]);
 
   // Initial tab badge counts loader
   useEffect(() => {
@@ -162,10 +175,12 @@ function InvoicesManagementContent() {
       .then((res) => setProformaCount(res.total || 0))
       .catch(() => {});
 
-    quotationsApi
-      .list({ limit: 1 })
-      .then((res) => setQuotationsCount(res.meta?.total || (res.quotations ? res.quotations.length : 0)))
-      .catch(() => {});
+    if (canSeeQuotations) {
+      quotationsApi
+        .list({ limit: 1 })
+        .then((res) => setQuotationsCount(res.meta?.total || (res.quotations ? res.quotations.length : 0)))
+        .catch(() => {});
+    }
 
     getPurchaseOrders()
       .then((res) => {
@@ -522,6 +537,18 @@ function InvoicesManagementContent() {
     }
   };
 
+  const handleDeletePurchaseOrder = async (po: PurchaseOrder) => {
+    const label = isPurchaseInvoice(po) ? 'Purchase Invoice' : 'Purchase Order';
+    const num = purchaseDocNumber(po);
+    if (!confirm(`Are you sure you want to delete ${label} ${num}?`)) return;
+    try {
+      await deletePurchaseOrder(po._id);
+      await fetchPurchaseOrders();
+    } catch (err) {
+      alert((err instanceof Error && err.message) || `Failed to delete ${label.toLowerCase()}`);
+    }
+  };
+
   const openHistory = (invoice: Invoice) => {
     setHistoryInvoiceNum(invoice.invoiceNumber);
     setHistoryItems(invoice.editHistory || []);
@@ -546,40 +573,6 @@ function InvoicesManagementContent() {
   if (activeCreationForm === 'quotation') {
     return (
       <div className="space-y-6 max-w-7xl mx-auto pb-16">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleCloseCreationForm}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Invoices</span>
-            </button>
-            <div className="h-4 w-px bg-slate-200 hidden sm:block" />
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  {editingQuote ? 'Edit Quotation Proposal' : 'Create Quotation Proposal'}
-                </h2>
-                <span className="rounded-full bg-[#F8E6E6] px-2.5 py-0.5 text-[10px] font-bold text-[#6E1D1D] border border-[#F0C7C7]">
-                  Sales Module
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Generate branded proposals with inventory selection and live GST calculation
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleCloseCreationForm}
-            className="text-xs font-semibold text-slate-500 hover:text-slate-800 self-end sm:self-center"
-          >
-            Cancel
-          </button>
-        </div>
-
         <QuotationForm
           initialQuote={editingQuote}
           onBack={handleCloseCreationForm}
@@ -593,42 +586,6 @@ function InvoicesManagementContent() {
     const formIsPI = editingPO ? isPurchaseInvoice(editingPO) : activeCreationForm === 'purchase_invoice';
     return (
       <div className="space-y-6 max-w-7xl mx-auto pb-16">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleCloseCreationForm}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Invoices</span>
-            </button>
-            <div className="h-4 w-px bg-slate-200 hidden sm:block" />
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  {editingPO ? 'Edit' : 'Create'} {formIsPI ? 'Purchase Invoice' : 'Purchase Order'}
-                </h2>
-                <span className="rounded-full bg-[#F8E6E6] px-2.5 py-0.5 text-[10px] font-bold text-[#6E1D1D] border border-[#F0C7C7]">
-                  {formIsPI ? 'Finance Module' : 'Operations Module'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {formIsPI
-                  ? "Vendor's bill with vendor details, line items and tax: saved straight as a Purchase Invoice"
-                  : 'Procurement purchase order with vendor details, line items, and payment terms'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleCloseCreationForm}
-            className="text-xs font-semibold text-slate-500 hover:text-slate-800 self-end sm:self-center"
-          >
-            Cancel
-          </button>
-        </div>
-
         <PurchaseOrderForm
           order={editingPO}
           kind={formIsPI ? 'purchase_invoice' : 'purchase_order'}
@@ -679,167 +636,86 @@ function InvoicesManagementContent() {
         </div>
 
         {/* Create Document Split/Dropdown Button */}
-        {hasAnyCreationPermission && (
-          <div className="relative">
-            <div className="inline-flex rounded-lg shadow-sm">
-              {activeTab === 'quotations' ? (
-                canCreateQuotation ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingQuote(null);
-                      setActiveCreationForm('quotation');
-                    }}
-                    className="inline-flex items-center gap-2 rounded-l-lg bg-[#6E1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#581717] transition-all cursor-pointer"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Create Quotation
-                  </button>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-l-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-                    <span className="w-2 h-2 rounded-full bg-amber-500" />
-                    Read-Only Access
-                  </span>
-                )
-              ) : activeTab === 'purchase_orders' || activeTab === 'purchase_invoices' ? (
-                canCreatePO ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPO(null);
-                      setActiveCreationForm(activeTab === 'purchase_invoices' ? 'purchase_invoice' : 'purchase_order');
-                    }}
-                    className="inline-flex items-center gap-2 rounded-l-lg bg-[#6E1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#581717] transition-all cursor-pointer"
-                  >
-                    <Plus className="h-4 w-4" />
-                    {activeTab === 'purchase_invoices' ? 'Create Purchase Invoice' : 'Create Purchase Order'}
-                  </button>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-l-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-                    <span className="w-2 h-2 rounded-full bg-amber-500" />
-                    Read-Only Access
-                  </span>
-                )
-              ) : activeTab === 'proforma' ? (
-                <Link
-                  href="/finance/invoices/new?type=proforma"
-                  className="inline-flex items-center gap-2 rounded-l-lg bg-[#6E1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#581717] transition-all"
+        {hasAnyCreationPermission && (() => {
+          // The main button creates the active tab's document when the user may; the
+          // arrow lists everything they may create.
+          const tabOption =
+            activeTab === 'sales' ? 'sales'
+            : activeTab === 'proforma' ? 'proforma'
+            : activeTab === 'quotations' ? 'quotation'
+            : activeTab === 'purchase_orders' ? 'purchase_order'
+            : 'purchase_invoice';
+          const primary = creationOptions.includes(tabOption) ? tabOption : creationOptions[0];
+          const meta: Record<typeof primary, { label: string; hint: string; icon: React.ReactNode }> = {
+            sales: { label: 'Create Sales Invoice', hint: 'Tax Invoice for client billing & GST', icon: <FileText className="h-4 w-4 text-[#6E1D1D] flex-shrink-0" /> },
+            proforma: { label: 'Create Proforma Invoice', hint: 'Estimate / Quote for approval', icon: <FileText className="h-4 w-4 text-slate-500 flex-shrink-0" /> },
+            quotation: { label: 'Create Quotation', hint: 'Sales proposal with inventory', icon: <Sparkles className="h-4 w-4 text-amber-600 flex-shrink-0" /> },
+            purchase_order: { label: 'Create Purchase Order', hint: 'Procurement order for vendors', icon: <Building2 className="h-4 w-4 text-rose-700 flex-shrink-0" /> },
+            purchase_invoice: { label: 'Create Purchase Invoice', hint: "Vendor's bill, without a PO first", icon: <FileText className="h-4 w-4 text-rose-700 flex-shrink-0" /> },
+          };
+          const startCreate = (option: typeof primary) => {
+            setCreateDropdownOpen(false);
+            if (option === 'sales') router.push('/finance/invoices/new');
+            else if (option === 'proforma') router.push('/finance/invoices/new?type=proforma');
+            else if (option === 'quotation') {
+              setEditingQuote(null);
+              setActiveCreationForm('quotation');
+            } else {
+              setEditingPO(null);
+              setActiveCreationForm(option);
+            }
+          };
+          const single = creationOptions.length === 1;
+          return (
+            <div className="relative">
+              <div className="inline-flex rounded-lg shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => startCreate(primary)}
+                  className={`inline-flex items-center gap-2 ${single ? 'rounded-lg' : 'rounded-l-lg'} bg-[#6E1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#581717] transition-all cursor-pointer`}
                 >
                   <Plus className="h-4 w-4" />
-                  Create Proforma Invoice
-                </Link>
-              ) : (
-                <Link
-                  href="/finance/invoices/new"
-                  className="inline-flex items-center gap-2 rounded-l-lg bg-[#6E1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#581717] transition-all"
-                >
-                  <Plus className="h-4 w-4" />
-                  Create Sales Invoice
-                </Link>
+                  {meta[primary].label}
+                </button>
+                {!single && (
+                  <button
+                    type="button"
+                    onClick={() => setCreateDropdownOpen((prev) => !prev)}
+                    className="inline-flex items-center rounded-r-lg bg-[#581717] px-2.5 py-2 text-xs font-semibold text-white hover:bg-[#481212] transition-colors border-l border-white/20 cursor-pointer"
+                    title="More creation options"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {createDropdownOpen && !single && (
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={() => setCreateDropdownOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-1 z-30 w-64 rounded-xl bg-white p-1.5 shadow-xl border border-slate-200 text-xs">
+                    {creationOptions.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        onClick={() => startCreate(option)}
+                        className="w-full text-left flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-700 hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors cursor-pointer"
+                      >
+                        {meta[option].icon}
+                        <div>
+                          <p className="font-semibold">{meta[option].label}</p>
+                          <p className="text-[10px] text-slate-500">{meta[option].hint}</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
-
-              <button
-                type="button"
-                onClick={() => setCreateDropdownOpen((prev) => !prev)}
-                className="inline-flex items-center rounded-r-lg bg-[#581717] px-2.5 py-2 text-xs font-semibold text-white hover:bg-[#481212] transition-colors border-l border-white/20 cursor-pointer"
-                title="More creation options"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
             </div>
-
-            {createDropdownOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-20"
-                  onClick={() => setCreateDropdownOpen(false)}
-                />
-                <div className="absolute right-0 mt-1 z-30 w-64 rounded-xl bg-white p-1.5 shadow-xl border border-slate-200 text-xs">
-                  {canCreateInvoice && (
-                    <>
-                      <Link
-                        href="/finance/invoices/new"
-                        onClick={() => setCreateDropdownOpen(false)}
-                        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-700 hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors"
-                      >
-                        <FileText className="h-4 w-4 text-[#6E1D1D] flex-shrink-0" />
-                        <div>
-                          <p className="font-semibold">Create Sales Invoice</p>
-                          <p className="text-[10px] text-slate-500">Tax Invoice for client billing & GST</p>
-                        </div>
-                      </Link>
-                      <Link
-                        href="/finance/invoices/new?type=proforma"
-                        onClick={() => setCreateDropdownOpen(false)}
-                        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-700 hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors"
-                      >
-                        <FileText className="h-4 w-4 text-slate-500 flex-shrink-0" />
-                        <div>
-                          <p className="font-semibold">Create Proforma Invoice</p>
-                          <p className="text-[10px] text-slate-500">Estimate / Quote for approval</p>
-                        </div>
-                      </Link>
-                    </>
-                  )}
-
-                  {canCreateQuotation && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreateDropdownOpen(false);
-                        setEditingQuote(null);
-                        setActiveCreationForm('quotation');
-                      }}
-                      className="w-full text-left flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-700 hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors cursor-pointer"
-                    >
-                      <Sparkles className="h-4 w-4 text-amber-600 flex-shrink-0" />
-                      <div>
-                        <p className="font-semibold">Create Quotation</p>
-                        <p className="text-[10px] text-slate-500">Sales proposal with inventory</p>
-                      </div>
-                    </button>
-                  )}
-
-                  {canCreatePO && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreateDropdownOpen(false);
-                        setEditingPO(null);
-                        setActiveCreationForm('purchase_order');
-                      }}
-                      className="w-full text-left flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-700 hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors cursor-pointer"
-                    >
-                      <Building2 className="h-4 w-4 text-rose-700 flex-shrink-0" />
-                      <div>
-                        <p className="font-semibold">Create Purchase Order</p>
-                        <p className="text-[10px] text-slate-500">Procurement order for vendors</p>
-                      </div>
-                    </button>
-                  )}
-
-                  {canCreatePO && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreateDropdownOpen(false);
-                        setEditingPO(null);
-                        setActiveCreationForm('purchase_invoice');
-                      }}
-                      className="w-full text-left flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-700 hover:bg-[#F8E6E6] hover:text-[#6E1D1D] transition-colors cursor-pointer"
-                    >
-                      <FileText className="h-4 w-4 text-rose-700 flex-shrink-0" />
-                      <div>
-                        <p className="font-semibold">Create Purchase Invoice</p>
-                        <p className="text-[10px] text-slate-500">Vendor&apos;s bill, without a PO first</p>
-                      </div>
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Tabs Navigation */}
@@ -880,6 +756,7 @@ function InvoicesManagementContent() {
           )}
         </button>
 
+        {canSeeQuotations && (
         <button
           type="button"
           onClick={() => handleTabChange('quotations')}
@@ -897,6 +774,7 @@ function InvoicesManagementContent() {
             </span>
           )}
         </button>
+        )}
 
         <button
           type="button"
@@ -1208,7 +1086,7 @@ function InvoicesManagementContent() {
                   ? 'Try adjusting your search terms or filter.'
                   : 'Create your first invoice to get started.'}
               </p>
-              {canCreateInvoice && (
+              {(activeTab === 'proforma' ? canCreateProforma : canManageSales) && (
                 <Link
                   href={activeTab === 'proforma' ? '/finance/invoices/new?type=proforma' : '/finance/invoices/new'}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#6E1D1D] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#581717]"
@@ -1303,7 +1181,7 @@ function InvoicesManagementContent() {
                           </Link>
 
                           {/* Convert to Sales Invoice (for proforma) */}
-                          {activeTab === 'proforma' && (
+                          {activeTab === 'proforma' && access.canConvertProforma && (
                             <button
                               type="button"
                               onClick={() => handleConvertToSalesInvoice(inv.id)}
@@ -1315,13 +1193,15 @@ function InvoicesManagementContent() {
                           )}
 
                           {/* Edit */}
-                          <Link
-                            href={`/finance/invoices/${inv.id}/edit`}
-                            className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
-                            title="Edit"
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Link>
+                          {access.canEditInvoice(activeTab === 'proforma' ? 'proforma' : 'sales_invoice') && (
+                            <Link
+                              href={`/finance/invoices/${inv.id}/edit`}
+                              className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
+                              title="Edit"
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Link>
+                          )}
 
                           {/* History */}
                           <button
@@ -1334,14 +1214,16 @@ function InvoicesManagementContent() {
                           </button>
 
                           {/* Duplicate */}
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicate(inv.id)}
-                            className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
-                            title="Duplicate"
-                          >
-                            <Copy className="h-4 w-4" />
-                          </button>
+                          {access.canDuplicate && (
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicate(inv.id)}
+                              className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
+                              title="Duplicate"
+                            >
+                              <Copy className="h-4 w-4" />
+                            </button>
+                          )}
 
                           {/* Download PDF */}
                           <a
@@ -1355,14 +1237,16 @@ function InvoicesManagementContent() {
                           </a>
 
                           {/* Delete */}
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(inv.id, inv.invoiceNumber)}
-                            className="p-1 text-slate-400 hover:text-red-600 rounded hover:bg-slate-100"
-                            title="Delete"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {access.canDeleteInvoice && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(inv.id, inv.invoiceNumber)}
+                              className="p-1 text-slate-400 hover:text-red-600 rounded hover:bg-slate-100"
+                              title="Delete"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1604,7 +1488,7 @@ function InvoicesManagementContent() {
                   ? 'Create a purchase invoice, or convert an issued purchase order when the vendor bills you.'
                   : 'Create your first purchase order to get started.'}
               </p>
-              {canCreatePO && (
+              {(isPITab ? canManagePI : canManagePO) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1715,7 +1599,7 @@ function InvoicesManagementContent() {
                             </Link>
 
                             {/* Convert to Purchase Invoice (for issued POs) */}
-                            {canCreatePO && convertible && (
+                            {access.canConvertPO && convertible && (
                               <button
                                 type="button"
                                 onClick={() => handleConvertToPurchaseInvoice(po)}
@@ -1727,7 +1611,7 @@ function InvoicesManagementContent() {
                             )}
 
                             {/* Edit (drafts only; issued POs are locked) */}
-                            {canCreatePO && po.status === 'Draft' && (
+                            {(isPITab ? canManagePI : canManagePO) && po.status === 'Draft' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1758,6 +1642,18 @@ function InvoicesManagementContent() {
                             >
                               <ExternalLink className="h-4 w-4" />
                             </Link>
+
+                            {/* Delete (not once payments are recorded against it) */}
+                            {access.canDeleteInvoice && paidAmt === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePurchaseOrder(po)}
+                                className="p-1 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
+                                title={isPITab ? 'Delete Purchase Invoice' : 'Delete Purchase Order'}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

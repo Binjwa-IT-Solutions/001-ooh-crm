@@ -17,6 +17,27 @@ import { leadsApi } from '@/modules/leads/api';
 import { useCampaigns } from '../hooks/useCampaigns';
 import CampaignForm from './CampaignForm';
 import type { Campaign, CampaignFilters } from '../types';
+import { CAMPAIGN_STATUS_GROUPS, campaignStatusGroup, isRejectedCampaign } from '../status';
+
+type CampaignTab = 'all' | 'live' | 'closed' | 'renewals' | 'rejected';
+
+/** Live: "Campaign Live" (and the legacy InProgress / Approved values). */
+function isLiveCampaign(status?: string | null) {
+  return status === 'InProgress' || status === 'Approved' || campaignStatusGroup(status) === 'Campaign Live';
+}
+
+/** Closed: ended / completed. Rejected campaigns have their own tab. */
+function isClosedCampaign(status?: string | null) {
+  return campaignStatusGroup(status) === 'Campaign End';
+}
+
+function isEndingSoon(c: Campaign) {
+  if (isClosedCampaign(c.status) || !c.endDate) return false;
+  const end = new Date(c.endDate).getTime();
+  if (isNaN(end)) return false;
+  const diffDays = Math.ceil((end - Date.now()) / (1000 * 60 * 60 * 24));
+  return diffDays >= 0 && diffDays <= 7;
+}
 
 const STATUS_STYLES: Record<string, string> = {
   Draft: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
@@ -37,8 +58,9 @@ function formatDate(dateStr?: string | null) {
   });
 }
 
-function formatRupees(amount: number): string {
-  return `₹${(amount || 0).toLocaleString('en-IN')}`;
+/** Contracted value is stored in paise; show it in rupees. */
+function formatRupees(paise: number): string {
+  return `₹${((paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }
 
 function getDurationCount(startDateStr?: string | null, endDateStr?: string | null): string {
@@ -110,9 +132,12 @@ export default function MyCampaignsPage() {
   const canManage = hasPermission('campaigns.manage');
   const isManagerOrAdmin = ['admin', 'manager'].includes(user?.role?.toLowerCase() || '');
   const isSalesAgent = ['sales_agent', 'sales_manager'].includes(user?.role?.toLowerCase() || '');
+  // The operations team creates campaigns from the Operations "Campaigns" page, not here.
+  const isOps = ['ops', 'ops_manager'].includes(user?.role?.toLowerCase() || '');
+  const canCreate = canManage && !isOps;
 
   // Active top tab
-  const [activeTab, setActiveTab] = useState<'all' | 'live' | 'closed' | 'renewals'>('all');
+  const [activeTab, setActiveTab] = useState<CampaignTab>('all');
 
   // Filters
   const [search, setSearch] = useState('');
@@ -120,6 +145,7 @@ export default function MyCampaignsPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [agentOptions, setAgentOptions] = useState<{ _id: string; name: string; email: string; role: string }[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 25;
@@ -163,59 +189,46 @@ export default function MyCampaignsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const { campaigns, loading, error, reload, addCampaign } = useCampaigns(apiFilters);
 
-  // Compute live KPI summary stats
+  // Compute live KPI summary stats. Rejected campaigns only count on the Rejected tab.
   const counts = useMemo(() => {
-    let all = campaigns.length;
+    let all = 0;
     let live = 0;
     let closed = 0;
     let renewals = 0;
-    const now = Date.now();
+    let rejected = 0;
 
     for (const c of campaigns) {
-      if (c.status === 'InProgress' || c.status === 'Approved') {
-        live++;
-      } else if (c.status === 'Completed' || c.status === 'Cancelled') {
-        closed++;
+      if (isRejectedCampaign(c.status)) {
+        rejected++;
+        continue;
       }
-
-      if (c.status !== 'Completed' && c.status !== 'Cancelled' && c.endDate) {
-        const end = new Date(c.endDate).getTime();
-        if (!isNaN(end)) {
-          const diffDays = Math.ceil((end - now) / (1000 * 60 * 60 * 24));
-          if (diffDays >= 0 && diffDays <= 7) {
-            renewals++;
-          }
-        }
-      }
+      all++;
+      if (isLiveCampaign(c.status)) live++;
+      else if (isClosedCampaign(c.status)) closed++;
+      if (isEndingSoon(c)) renewals++;
     }
 
-    return { all, live, closed, renewals };
+    return { all, live, closed, renewals, rejected };
   }, [campaigns]);
 
-  // Filter campaigns by active tab
+  // Filter campaigns by active tab, then by the Status filter
   const displayedCampaigns = useMemo(() => {
     return campaigns.filter((c) => {
-      if (activeTab === 'live') {
-        return c.status === 'InProgress' || c.status === 'Approved';
-      }
-      if (activeTab === 'closed') {
-        return c.status === 'Completed' || c.status === 'Cancelled';
-      }
-      if (activeTab === 'renewals') {
-        if (c.status === 'Completed' || c.status === 'Cancelled' || !c.endDate) return false;
-        const end = new Date(c.endDate).getTime();
-        const diffDays = Math.ceil((end - Date.now()) / (1000 * 60 * 60 * 24));
-        return diffDays >= 0 && diffDays <= 7;
-      }
+      if (activeTab === 'rejected') return isRejectedCampaign(c.status);
+      if (isRejectedCampaign(c.status)) return false;
+      if (statusFilter && campaignStatusGroup(c.status) !== statusFilter) return false;
+      if (activeTab === 'live') return isLiveCampaign(c.status);
+      if (activeTab === 'closed') return isClosedCampaign(c.status);
+      if (activeTab === 'renewals') return isEndingSoon(c);
       return true;
     });
-  }, [campaigns, activeTab]);
+  }, [campaigns, activeTab, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(displayedCampaigns.length / ITEMS_PER_PAGE));
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, city, startDate, endDate, selectedAgentId, activeTab]);
+  }, [search, city, startDate, endDate, selectedAgentId, activeTab, statusFilter]);
 
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
   const endIndex = Math.min(startIndex + ITEMS_PER_PAGE, displayedCampaigns.length);
@@ -229,10 +242,13 @@ export default function MyCampaignsPage() {
     setStartDate('');
     setEndDate('');
     setSelectedAgentId('');
+    setStatusFilter('');
     setActiveTab('all');
   };
 
-  const hasActiveFilters = Boolean(search || city || startDate || endDate || selectedAgentId || activeTab !== 'all');
+  const hasActiveFilters = Boolean(
+    search || city || startDate || endDate || selectedAgentId || statusFilter || activeTab !== 'all',
+  );
 
   return (
     <div className="space-y-6 pb-8">
@@ -258,7 +274,7 @@ export default function MyCampaignsPage() {
             <span>Refresh</span>
           </button>
 
-          {canManage ? (
+          {canCreate ? (
             <button
               type="button"
               onClick={() => setShowCreateModal(true)}
@@ -267,7 +283,7 @@ export default function MyCampaignsPage() {
               <Plus className="w-3.5 h-3.5" />
               <span>Create Campaign</span>
             </button>
-          ) : (
+          ) : !canManage && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
               <span className="w-2 h-2 rounded-full bg-amber-500" />
               Read-Only Access
@@ -334,6 +350,21 @@ export default function MyCampaignsPage() {
               {counts.renewals}
             </span>
           )}
+        </button>
+
+        {/* Rejected campaigns: only here, never in the other tabs */}
+        <button
+          onClick={() => setActiveTab('rejected')}
+          className={`h-11 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'rejected'
+              ? 'border-primary text-primary font-semibold'
+              : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-300'
+          }`}
+        >
+          <span>Rejected</span>
+          <span className="rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-xs font-bold dark:bg-rose-950 dark:text-rose-300">
+            {counts.rejected}
+          </span>
         </button>
       </div>
 
@@ -414,7 +445,7 @@ export default function MyCampaignsPage() {
 
       {/* Filter Card - Consistent with Leads and Quotations */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+        <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4 ${activeTab !== 'rejected' && isManagerOrAdmin && agentOptions.length > 0 ? 'xl:grid-cols-6' : 'xl:grid-cols-5'}`}>
           {/* Search */}
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -445,6 +476,28 @@ export default function MyCampaignsPage() {
               className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-primary focus:ring-1 focus:ring-primary dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </div>
+
+          {/* Status (not on the Rejected tab, which holds one status) */}
+          {activeTab !== 'rejected' && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Status
+              </label>
+              <Dropdown
+                showArrow={false}
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={[
+                  { value: '', label: 'All Statuses' },
+                  ...CAMPAIGN_STATUS_GROUPS.filter((st) => st !== 'Rejected').map((st) => ({
+                    value: st,
+                    label: st,
+                  })),
+                ]}
+                triggerClassName="h-10 px-3 text-sm"
+              />
+            </div>
+          )}
 
           {/* From Date */}
           <div className="space-y-1.5">
@@ -788,7 +841,7 @@ export default function MyCampaignsPage() {
         </div>
       </div>
 
-      {canManage && showCreateModal && (
+      {canCreate && showCreateModal && (
         <CampaignForm
           onClose={() => setShowCreateModal(false)}
           onSuccess={async (data) => {

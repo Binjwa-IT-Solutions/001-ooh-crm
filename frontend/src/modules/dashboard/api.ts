@@ -1,6 +1,6 @@
 import { api } from '@/shared/api/client';
 import type { AdminDashboardData } from './types';
-import type { HrDashboardData, MyDashboard, OpsDashboardData } from './role-types';
+import type { HrDashboardData, MarketingDashboardData, MyDashboard, OpsDashboardData, SalesDashboardData } from './role-types';
 
 export const dashboardApi = {
   async getOverview(): Promise<AdminDashboardData> {
@@ -15,5 +15,11 @@ export const dashboardApi = {
   },
   async getOps(): Promise<OpsDashboardData> {
     return (await api.get<{ success: boolean; data: OpsDashboardData }>('/api/dashboard/ops')).data;
+  },
+  async getSales(): Promise<SalesDashboardData> {
+    return (await api.get<{ success: boolean; data: SalesDashboardData }>('/api/dashboard/sales')).data;
+  },
+  async getMarketing(): Promise<MarketingDashboardData> {
+    return (await api.get<{ success: boolean; data: MarketingDashboardData }>('/api/dashboard/marketing')).data;
   },
 };

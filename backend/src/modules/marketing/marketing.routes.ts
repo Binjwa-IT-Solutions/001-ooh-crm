@@ -4,6 +4,8 @@ import { requireAuth } from '../../core/auth/auth-middleware.js';
 import { requirePermission } from '../../core/rbac/index.js';
 import { MarketingController } from './marketing.controller.js';
 import { requireMarketingAccess } from './marketing.access.js';
+import { uploadMany } from '../../core/files/index.js';
+import { MARKETING_MEDIA_MAX_BYTES, MARKETING_MEDIA_MIME_TYPES } from './marketing.validator.js';
 
 export const marketingRoutes = Router();
 
@@ -24,6 +26,9 @@ marketingRoutes.post('/tasks', asyncHandler(MarketingController.createTask));
 marketingRoutes.get('/tasks', asyncHandler(MarketingController.listTasks));
 marketingRoutes.patch('/tasks/:id/status', asyncHandler(MarketingController.updateTaskStatus));
 marketingRoutes.patch('/tasks/:id', asyncHandler(MarketingController.updateTask));
+// Finished work on a task (optional; usually added when marking it Done).
+marketingRoutes.post('/tasks/:id/media', uploadMany('files', 3, MARKETING_MEDIA_MIME_TYPES, MARKETING_MEDIA_MAX_BYTES), asyncHandler(MarketingController.addTaskMedia));
+marketingRoutes.delete('/tasks/:id/media/:mediaId', asyncHandler(MarketingController.removeTaskMedia));
 
 // 3. Budget & Spend
 marketingRoutes.post('/budget', manage, asyncHandler(MarketingController.setBudget));

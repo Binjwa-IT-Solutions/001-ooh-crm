@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import CampaignFilters from "./CampaignFilters";
 import CampaignForm from "./CampaignForm";
@@ -11,6 +11,11 @@ import {
   useCampaigns,
 } from "../hooks/useCampaigns";
 import { useAuth } from "@/shared/auth/auth-context";
+import {
+  CAMPAIGN_STATUS_GROUPS,
+  campaignStatusGroup,
+  isRejectedCampaign,
+} from "../status";
 
 import type {
   Campaign,
@@ -24,6 +29,11 @@ export default function CampaignPage() {
   // Finance can create campaigns, but not edit them or change their status.
   const canCreate = canManage || hasPermission("finance.manage");
   const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  // Sub-pages: the main list, and "Rejected" (?view=rejected) with only rejected campaigns.
+  const view: "active" | "rejected" =
+    searchParams.get("view") === "rejected" ? "rejected" : "active";
   const urlLeadId = searchParams.get("leadId") || "";
 const shouldCreate = searchParams.get("create") === "true";
 const urlSearch = searchParams.get("search") || "";
@@ -159,24 +169,16 @@ useEffect(() => {
         !filters.city ||
         (campaign.city || "").trim().toLowerCase() === filters.city.trim().toLowerCase();
 
+      // Rejected campaigns only show on the Rejected sub-page.
+      const viewMatch =
+        view === "rejected"
+          ? isRejectedCampaign(campaign.status)
+          : !isRejectedCampaign(campaign.status);
+
       const statusMatch =
-        !filters.status || (() => {
-          const fs = filters.status.trim().toLowerCase();
-          const cs = (campaign.status || "").trim().toLowerCase();
-          if (fs === "campaign end") {
-            return cs === "campaign end" || cs === "complete" || cs === "completed";
-          }
-          if (fs === "in progress") {
-            return cs === "in progress" || cs === "inprogress" || cs === "draft" || cs === "approved";
-          }
-          if (fs === "campaign live") {
-            return cs === "campaign live";
-          }
-          if (fs === "rejected") {
-            return cs === "rejected" || cs === "cancelled" || cs === "campaign rejected";
-          }
-          return cs === fs;
-        })();
+        !filters.status ||
+        (campaignStatusGroup(campaign.status) ??
+          (campaign.status || "").trim()) === filters.status;
 
       const managerMatch =
         !filters.manager || (() => {
@@ -192,6 +194,7 @@ useEffect(() => {
         })();
 
       return (
+        viewMatch &&
         searchMatch &&
         stateMatch &&
         cityMatch &&
@@ -199,7 +202,23 @@ useEffect(() => {
         managerMatch
       );
     });
-  }, [campaigns, filters]);
+  }, [campaigns, filters, view]);
+
+  const viewCounts = useMemo(() => {
+    const rejected = campaigns.filter((c) => isRejectedCampaign(c.status)).length;
+    return { active: campaigns.length - rejected, rejected };
+  }, [campaigns]);
+
+  function changeView(next: "active" | "rejected") {
+    if (next === view) return;
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === "rejected") params.set("view", "rejected");
+    else params.delete("view");
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname);
+    // A status picked on one sub-page means nothing on the other.
+    setFilters((prev) => ({ ...prev, status: undefined }));
+  }
 
   const activeCampaign = useMemo(() => {
     if (!filteredCampaigns.length) return null;
@@ -285,11 +304,13 @@ useEffect(() => {
         <div className="mb-6 flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">
-              Campaigns
+              {view === "rejected" ? "Rejected Campaigns" : "Campaigns"}
             </h1>
 
             <p className="mt-1 text-sm text-gray-500">
-              Manage campaigns and their lifecycle.
+              {view === "rejected"
+                ? "Campaigns that were rejected or cancelled."
+                : "Manage campaigns and their lifecycle."}
             </p>
           </div>
 
@@ -319,9 +340,49 @@ useEffect(() => {
           </div>
         </div>
 
+        {/* SUB-PAGES */}
+        <div className="mb-5 flex gap-2 border-b border-gray-200">
+          {(
+            [
+              { key: "active", label: "Campaigns", count: viewCounts.active },
+              { key: "rejected", label: "Rejected", count: viewCounts.rejected },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => changeView(tab.key)}
+              className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
+                view === tab.key
+                  ? "border-[#8B2424] text-[#8B2424]"
+                  : "border-transparent text-gray-500 hover:text-gray-900"
+              }`}
+            >
+              {tab.label}
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                  view === tab.key
+                    ? tab.key === "rejected"
+                      ? "bg-rose-100 text-rose-700"
+                      : "bg-[#F9DADA] text-[#8B2424]"
+                    : "bg-gray-100 text-gray-600"
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          ))}
+        </div>
+
         {/* FILTERS */}
         <div className="mb-6">
           <CampaignFilters
+            // The Rejected sub-page holds one status, so it needs no status filter.
+            statusOptions={
+              view === "rejected"
+                ? []
+                : CAMPAIGN_STATUS_GROUPS.filter((s) => s !== "Rejected")
+            }
             filters={filters}
             stateOptions={stateOptions}
             cityOptions={cityOptions}

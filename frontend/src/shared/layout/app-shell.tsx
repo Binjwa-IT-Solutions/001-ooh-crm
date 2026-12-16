@@ -73,6 +73,9 @@ const SALES_ONLY = ['sales_manager', 'sales_agent'];
  */
 const NOT_FOR_SALES_OR_FINANCE = [...SALES_ONLY, 'finance'];
 
+/** The Operations team (Executive + Manager). */
+const OPS_TEAM = ['ops', 'ops_manager'];
+
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Overview',
@@ -119,6 +122,8 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Purchase Orders',
         icon: ShoppingCart,
         permission: 'purchase_orders.view',
+        // Operations works with POs from Finance → Invoices (Purchase Orders tab) instead.
+        hideForRoles: OPS_TEAM,
       },
       {
         href: '/campaigns',
@@ -132,7 +137,8 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Escalations',
         icon: ArrowUpRight,
         permission: 'tasks.view',
-        roles: ['admin', 'superadmin', 'manager', 'ops', 'ops_manager'],
+        // Not for the Operations team (decided 2026-12-15).
+        roles: ['admin', 'superadmin', 'manager'],
       },
       { href: '/proofs', label: 'Proofs', icon: Camera, permission: 'proofs.view', hideForRoles: SALES_ONLY },
     ],
@@ -162,7 +168,8 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Invoices',
         icon: FileText,
         permission: 'finance.view_payments',
-        roles: ['admin', 'superadmin', 'manager', 'finance'],
+        // Operations: view-only (the Ops Manager may also create Proformas and POs).
+        roles: ['admin', 'superadmin', 'manager', 'finance', ...OPS_TEAM],
       },
       {
         href: '/finance/payments',

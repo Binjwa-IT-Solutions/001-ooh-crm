@@ -53,10 +53,10 @@ const ALLOWED_MIME_TYPES = new Set([
  * Memory is correct here because the size limit is small; do not raise the
  * limit far without switching to a streaming upload.
  */
-const createUpload = (allowedTypes: Set<string> = ALLOWED_MIME_TYPES) => {
+const createUpload = (allowedTypes: Set<string> = ALLOWED_MIME_TYPES, maxBytes = config.storage.maxUploadBytes) => {
   return multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: config.storage.maxUploadBytes, files: 10 },
+    limits: { fileSize: maxBytes, files: 10 },
     fileFilter: (_req, file, callback) => {
       if (!allowedTypes.has(file.mimetype)) {
         callback(new ValidationError(`Files of type ${file.mimetype} are not accepted`));
@@ -76,9 +76,13 @@ export const uploadSingle = (field: string, customAllowedTypes?: string[]) => {
   return defaultUpload.single(field);
 };
 
-export const uploadMany = (field: string, max = 10, customAllowedTypes?: string[]) => {
-  if (customAllowedTypes) {
-    return createUpload(new Set(customAllowedTypes)).array(field, max);
+/**
+ * `maxBytes` raises the per-file limit for one route (e.g. marketing videos). Files are
+ * held in memory, so pair a large limit with a small `max` (files per request).
+ */
+export const uploadMany = (field: string, max = 10, customAllowedTypes?: string[], maxBytes?: number) => {
+  if (customAllowedTypes || maxBytes) {
+    return createUpload(customAllowedTypes ? new Set(customAllowedTypes) : ALLOWED_MIME_TYPES, maxBytes).array(field, max);
   }
   return defaultUpload.array(field, max);
 };

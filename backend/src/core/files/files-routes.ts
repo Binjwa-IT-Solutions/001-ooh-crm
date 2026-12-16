@@ -52,6 +52,20 @@ router.get(
       res.setHeader('Content-Type', 'image/jpeg');
     } else if (lowerKey.endsWith('.webp')) {
       res.setHeader('Content-Type', 'image/webp');
+    } else if (lowerKey.endsWith('.gif')) {
+      res.setHeader('Content-Type', 'image/gif');
+    } else if (lowerKey.endsWith('.mp4')) {
+      res.setHeader('Content-Type', 'video/mp4');
+    } else if (lowerKey.endsWith('.mov')) {
+      res.setHeader('Content-Type', 'video/quicktime');
+    } else if (lowerKey.endsWith('.webm')) {
+      res.setHeader('Content-Type', 'video/webm');
+    } else if (lowerKey.endsWith('.mkv')) {
+      res.setHeader('Content-Type', 'video/x-matroska');
+    } else if (lowerKey.endsWith('.avi')) {
+      res.setHeader('Content-Type', 'video/x-msvideo');
+    } else if (lowerKey.endsWith('.3gp')) {
+      res.setHeader('Content-Type', 'video/3gpp');
     } else if (lowerKey.endsWith('.svg')) {
       res.setHeader('Content-Type', 'image/svg+xml');
     } else if (lowerKey.endsWith('.csv')) {

@@ -23,7 +23,7 @@ import { getCompanyProfile } from "../settings/company-profile.js";
 import { getSitesByIds } from "../sites/site.service.js";
 import { PaymentOut } from "../finance/models/paymentOut.model.js";
 import { paymentOutService } from "../finance/services/paymentOut.service.js";
-import { ValidationError } from "../../core/errors/index.js";
+import { ConflictError, NotFoundError, ValidationError } from "../../core/errors/index.js";
 
 type RequestContext = NonNullable<Request["ctx"]>;
 
@@ -199,6 +199,7 @@ function documentFields(input: CreatePurchaseOrderInput | UpdatePurchaseOrderInp
   if (input.bankDetails !== undefined) out.bankDetails = input.bankDetails;
   if (input.termsAndConditions !== undefined) out.termsAndConditions = input.termsAndConditions;
   if (input.vendorInvoiceNumber !== undefined) out.vendorInvoiceNumber = input.vendorInvoiceNumber;
+  if (input.roundOff !== undefined) out.roundOff = round2(input.roundOff);
   return out;
 }
 
@@ -234,7 +235,8 @@ async function generatePONumber(): Promise<string> {
 export async function listPurchaseOrders(
   filters: PurchaseOrderListQuery = {},
 ) {
-  const query: Record<string, any> = {};
+  // Deleted POs / Purchase Invoices are gone from every list.
+  const query: Record<string, any> = { deletedAt: null };
 
   if (filters.status && filters.status.trim()) {
     query.status = filters.status.trim();
@@ -342,7 +344,7 @@ export async function getPurchaseOrderById(
   }
 
   const po =
-    await PurchaseOrder.findById(id)
+    await PurchaseOrder.findOne({ _id: id, deletedAt: null })
       .populate(
         "vendorId",
         "name city state status contactPerson mobile email",
@@ -663,7 +665,9 @@ export async function createPurchaseOrder(
   const taxedLines = lineItems.length > 0 && input.lineItems!.some((li) => li.rate !== undefined);
   const totals = taxedLines ? purchaseOrderTotals(lineItems) : null;
 
-  let totalAmount = totals?.totalAmount ?? (Number(input.totalAmount) || 0);
+  // Round Off (±) goes on top of subtotal + tax.
+  const roundOff = totals ? round2(Number(input.roundOff) || 0) : 0;
+  let totalAmount = totals ? round2(totals.totalAmount + roundOff) : Number(input.totalAmount) || 0;
   if (!totalAmount) {
     if (lineItems.length > 0) {
       totalAmount = calculateTotal(lineItems);
@@ -841,12 +845,15 @@ export async function updatePurchaseOrder(
       const totals = purchaseOrderTotals(existing.lineItems);
       existing.subtotal = totals.subtotal;
       existing.gstAmount = totals.gstAmount;
-      existing.totalAmount = totals.totalAmount;
+      existing.totalAmount = round2(totals.totalAmount + (existing.roundOff || 0));
     } else {
       existing.totalAmount = calculateTotal(existing.lineItems);
       existing.subtotal = existing.totalAmount;
       existing.gstAmount = 0;
     }
+  } else if (input.roundOff !== undefined && existing.lineItems.some((li) => li.rate !== undefined)) {
+    // Only the Round Off changed.
+    existing.totalAmount = round2((existing.subtotal || 0) + (existing.gstAmount || 0) + (existing.roundOff || 0));
   } else if (input.totalAmount !== undefined) {
     existing.totalAmount = Number(input.totalAmount) || 0;
   } else if (!existing.totalAmount) {
@@ -934,6 +941,29 @@ export async function cancelPurchaseOrder(
 
   return getPurchaseOrderById(id);
 }
+/* =========================================================
+   DELETE (soft) — a PO or Purchase Invoice with vendor payments
+   can't be deleted until those payments are removed.
+========================================================= */
+
+export async function deletePurchaseOrder(id: string, ctx: RequestContext) {
+  if (!mongoose.isValidObjectId(id)) throw new NotFoundError("Purchase order not found");
+  const po = await PurchaseOrder.findOne({ _id: id, deletedAt: null });
+  if (!po) throw new NotFoundError("Purchase order not found");
+
+  const payments = await PaymentOut.countDocuments({ poId: po._id, deletedAt: null });
+  if (payments > 0) {
+    throw new ConflictError(
+      `This ${po.documentType === "purchase_invoice" ? "purchase invoice" : "purchase order"} has ${payments} vendor payment${payments === 1 ? "" : "s"}. Remove them first, then delete it.`,
+    );
+  }
+
+  po.deletedAt = new Date();
+  po.updatedBy = getUserId(ctx);
+  await po.save();
+  return { _id: String(po._id) };
+}
+
 /* =========================================================
    CONVERT TO PURCHASE INVOICE
    In place, like Proforma → Sales Invoice: the record, its lines and

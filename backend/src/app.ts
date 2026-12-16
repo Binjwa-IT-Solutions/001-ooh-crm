@@ -86,6 +86,7 @@ import { leadRoutes } from './modules/leads/leads.routes.js';
 
 import vendorRoutes from './modules/vendors/vendor.routes.js';
 import siteRoutes from './modules/sites/site.routes.js';
+import powAtrRoutes from './modules/pow-atrs/pow-atr.routes.js';
 import campaignRoutes from './modules/campaigns/campaign.routes.js';
 import escalationRoutes from './modules/escalations/escalation.routes.js';
 import purchaseOrderRoutes from './modules/purchase-orders/purchase-order.routes.js';
@@ -106,6 +107,8 @@ app.use('/api/leads', leadRoutes);
 
 app.use('/api/vendors', vendorRoutes);
 app.use('/api/sites', siteRoutes);
+// Proof of Work ATRs (second ATR type on the Operation ATR page)
+app.use('/api/pow-atrs', powAtrRoutes);
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api', escalationRoutes);
 

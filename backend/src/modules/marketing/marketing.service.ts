@@ -18,6 +18,8 @@ import { Lead, type LeadSource } from '../leads/leads.model.js';
 import { Invoice } from '../finance/models/invoice.model.js';
 import { ForbiddenError } from '../../core/errors/index.js';
 import { marketingVisibleUserIds } from './marketing.access.js';
+import { fileService } from '../../core/files/index.js';
+import { roleHasPermission } from '../../core/rbac/permissions.js';
 
 /** Throws unless this user may see / change work assigned to `assigneeId`. */
 async function assertCanActOn(assigneeId: unknown, ctx: RequestContext): Promise<void> {
@@ -25,6 +27,39 @@ async function assertCanActOn(assigneeId: unknown, ctx: RequestContext): Promise
   if (visible && !visible.includes(String(assigneeId))) {
     throw new ForbiddenError('This task belongs to someone outside your team');
   }
+}
+
+type UpdateTaskInput = {
+  title?: string;
+  description?: string;
+  type?: string;
+  assignedTo?: string;
+  priority?: string;
+  startDate?: string | null;
+  dueDate?: string | null;
+  estimatedHours?: number;
+  actualHours?: number;
+  isContent?: boolean;
+  platform?: string;
+  postUrl?: string;
+  city?: string;
+  status?: string;
+  completionNote?: string;
+};
+
+/** Stored keys → fetchable URLs (signed URLs expire, so this runs at read time). */
+async function withMediaUrls(media: IMarketingTask['media'] | undefined) {
+  return Promise.all(
+    (media ?? []).map(async (m) => ({
+      _id: String(m._id),
+      name: m.name,
+      contentType: m.contentType,
+      size: m.size,
+      uploadedBy: m.uploadedBy ? String(m.uploadedBy) : null,
+      uploadedAt: m.uploadedAt,
+      url: await fileService.url(m.key),
+    })),
+  );
 }
 
 export class MarketingService {
@@ -201,15 +236,16 @@ export class MarketingService {
 
     // Check aging/stale flag
     const now = new Date();
-    return tasks.map((t) => {
+    return Promise.all(tasks.map(async (t) => {
       const isPastDue = t.dueDate && new Date(t.dueDate) < now && t.status !== 'Done';
       const isStale = t.status === 'In Progress' && (now.getTime() - new Date(t.updatedAt).getTime()) > (3 * 24 * 60 * 60 * 1000);
       return {
         ...t,
+        media: await withMediaUrls(t.media),
         isPastDue: Boolean(isPastDue),
         staleAlert: Boolean(isStale),
       };
-    });
+    }));
   }
 
   static async updateTaskStatus(
@@ -242,29 +278,115 @@ export class MarketingService {
       task.carryForwardCount = (task.carryForwardCount || 0) + 1;
     }
 
+    if (newStatus === 'Done' && task.status !== 'Done') {
+      task.completedAt = new Date();
+      task.completedBy = new Types.ObjectId(ctx.user.id);
+    } else if (newStatus !== 'Done') {
+      task.completedAt = null;
+      task.completedBy = null;
+    }
     task.status = newStatus;
     await task.save();
     return task;
   }
 
-  static async updateTask(taskId: string, input: any, ctx: RequestContext): Promise<IMarketingTask> {
+  /**
+   * Edit a task's details. A Marketing Manager (or GM / admin) edits any task in
+   * their scope — including who it's assigned to; anyone else only the tasks they
+   * created themselves (and never reassigns them).
+   */
+  static async updateTask(taskId: string, input: UpdateTaskInput, ctx: RequestContext): Promise<IMarketingTask> {
     if (!Types.ObjectId.isValid(taskId)) throw new NotFoundError('Task not found');
     const task = await MarketingTask.findOne({ _id: new Types.ObjectId(taskId), deletedAt: null });
     if (!task) throw new NotFoundError('Task not found');
     await assertCanActOn(task.assignedTo, ctx);
 
-    if (input.title) task.title = input.title;
+    const isManager = roleHasPermission(ctx.user.role, 'marketing.manage');
+    if (!isManager && String(task.assignedBy ?? '') !== ctx.user.id) {
+      // The assignee may still record their own output on a task their manager gave them:
+      // the live post / Drive link, hours worked and a completion note. Everything else stays with the manager.
+      const OWN_OUTPUT_FIELDS = new Set(['postUrl', 'actualHours', 'completionNote']);
+      const touched = Object.keys(input).filter((k) => input[k as keyof UpdateTaskInput] !== undefined);
+      const isOwnOutputOnly = touched.length > 0 && touched.every((k) => OWN_OUTPUT_FIELDS.has(k));
+      if (!isOwnOutputOnly || String(task.assignedTo) !== ctx.user.id) {
+        throw new ForbiddenError('Only your manager can edit a task they assigned to you');
+      }
+    }
+
+    if (input.assignedTo !== undefined && input.assignedTo !== String(task.assignedTo)) {
+      if (!isManager) throw new ForbiddenError('Only a manager can reassign a task');
+      if (!Types.ObjectId.isValid(input.assignedTo)) throw new ValidationError('Pick a valid team member');
+      await assertCanActOn(input.assignedTo, ctx);
+      task.assignedTo = new Types.ObjectId(input.assignedTo);
+    }
+
+    if (input.title !== undefined) task.title = input.title.trim();
     if (input.description !== undefined) task.description = input.description;
     if (input.type) task.type = input.type;
     if (input.priority) task.priority = input.priority;
-    if (input.dueDate) task.dueDate = new Date(input.dueDate);
-    if (input.postUrl !== undefined) task.postUrl = input.postUrl;
-    if (input.platform) task.platform = input.platform;
+    if (input.startDate !== undefined) task.startDate = input.startDate ? new Date(input.startDate) : undefined;
+    if (input.dueDate !== undefined) task.dueDate = input.dueDate ? new Date(input.dueDate) : undefined;
+    if (input.estimatedHours !== undefined) task.estimatedHours = input.estimatedHours;
     if (input.actualHours !== undefined) task.actualHours = input.actualHours;
-    if (input.status) task.status = input.status;
+    if (input.isContent !== undefined) task.isContent = input.isContent;
+    if (input.platform !== undefined) task.platform = input.platform || undefined;
+    if (input.postUrl !== undefined) task.postUrl = input.postUrl || undefined;
+    if (input.city !== undefined) task.city = input.city || 'Indore';
+    if (input.completionNote !== undefined) task.completionNote = input.completionNote;
+    if (input.status && input.status !== task.status) {
+      if (input.status === 'Done') {
+        task.completedAt = new Date();
+        task.completedBy = new Types.ObjectId(ctx.user.id);
+      } else {
+        task.completedAt = null;
+        task.completedBy = null;
+      }
+      task.status = input.status;
+    }
 
     await task.save();
     return task;
+  }
+
+  /** Attach finished work (images, videos, PDFs) — the assignee or anyone who manages them. */
+  static async addTaskMedia(taskId: string, files: Express.Multer.File[], ctx: RequestContext) {
+    if (!Types.ObjectId.isValid(taskId)) throw new NotFoundError('Task not found');
+    if (!files.length) throw new ValidationError('Choose at least one file to upload');
+    const task = await MarketingTask.findOne({ _id: new Types.ObjectId(taskId), deletedAt: null });
+    if (!task) throw new NotFoundError('Task not found');
+    await assertCanActOn(task.assignedTo, ctx);
+    if (task.media.length + files.length > 20) throw new ValidationError('A task can hold at most 20 files');
+
+    for (const file of files) {
+      const stored = await fileService.save(file, { folder: 'marketing-tasks', ctx });
+      task.media.push({
+        key: stored.key,
+        name: stored.originalName,
+        contentType: stored.contentType,
+        size: stored.size,
+        uploadedBy: new Types.ObjectId(ctx.user.id),
+        uploadedAt: new Date(),
+      } as IMarketingTask['media'][number]);
+    }
+    await task.save();
+    return { _id: String(task._id), media: await withMediaUrls(task.toObject().media) };
+  }
+
+  /** Remove one file: whoever uploaded it, or a manager. */
+  static async removeTaskMedia(taskId: string, mediaId: string, ctx: RequestContext) {
+    if (!Types.ObjectId.isValid(taskId) || !Types.ObjectId.isValid(mediaId)) throw new NotFoundError('File not found');
+    const task = await MarketingTask.findOne({ _id: new Types.ObjectId(taskId), deletedAt: null });
+    if (!task) throw new NotFoundError('Task not found');
+    await assertCanActOn(task.assignedTo, ctx);
+    const item = task.media.find((m) => String(m._id) === mediaId);
+    if (!item) throw new NotFoundError('File not found');
+    if (String(item.uploadedBy ?? '') !== ctx.user.id && !roleHasPermission(ctx.user.role, 'marketing.manage')) {
+      throw new ForbiddenError('Only the person who uploaded this file or a manager can remove it');
+    }
+    task.media = task.media.filter((m) => String(m._id) !== mediaId);
+    await task.save();
+    await fileService.remove(item.key).catch(() => undefined);
+    return { _id: String(task._id), media: await withMediaUrls(task.toObject().media) };
   }
 
   static async getTeamMembers(ctx: RequestContext): Promise<any[]> {

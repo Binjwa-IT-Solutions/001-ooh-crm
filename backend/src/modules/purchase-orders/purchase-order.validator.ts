@@ -70,6 +70,8 @@ const documentFields = {
   termsAndConditions: z.array(z.string().trim().max(500)).max(30).optional(),
   /** The vendor's own bill number (Purchase Invoices). */
   vendorInvoiceNumber: z.string().trim().max(60).optional(),
+  /** Rupees, ±: added to subtotal + tax (Round Off). */
+  roundOff: z.number().min(-1000).max(1000).optional(),
 };
 
 /**

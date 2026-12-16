@@ -60,6 +60,17 @@ export class MarketingController {
     res.status(200).json(task);
   }
 
+  static async addTaskMedia(req: Request, res: Response) {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const result = await MarketingService.addTaskMedia(req.params.id as string, files, req.ctx!);
+    res.status(201).json(result);
+  }
+
+  static async removeTaskMedia(req: Request, res: Response) {
+    const result = await MarketingService.removeTaskMedia(req.params.id as string, req.params.mediaId as string, req.ctx!);
+    res.status(200).json(result);
+  }
+
   static async getTeamMembers(req: Request, res: Response) {
     const members = await MarketingService.getTeamMembers(req.ctx!);
     res.status(200).json({ data: members });

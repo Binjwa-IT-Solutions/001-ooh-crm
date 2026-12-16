@@ -23,13 +23,14 @@ function formatDate(value?: string | Date | null) {
   });
 }
 
-function formatValue(value?: number | null) {
-  if (value === undefined || value === null) return "₹0";
+/** Contracted value is stored in paise; show it in rupees. */
+function formatValue(paise?: number | null) {
+  if (paise === undefined || paise === null) return "₹0";
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 0,
-  }).format(value);
+  }).format(paise / 100);
 }
 
 function getDurationCount(startDateStr?: string, endDateStr?: string): string {
@@ -273,6 +274,12 @@ export default function CampaignDetailModal({
                   </span>
                 )}
               </div>
+              <div className="text-xs text-gray-600">
+                Media Type:{" "}
+                <span className="font-semibold text-gray-900">
+                  {campaign.mediaType || "—"}
+                </span>
+              </div>
             </div>
 
             {/* Card 3: Manager & Duration */}
@@ -365,21 +372,47 @@ export default function CampaignDetailModal({
               <div className="mb-2 text-xs font-bold uppercase tracking-wider text-gray-500">
                 Assigned Sites ({campaign.siteIds.length})
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {campaign.siteIds.map((site: any, idx: number) => {
-                  const sName =
-                    typeof site === "object" && site
-                      ? site.name || site.code || `Site ${idx + 1}`
-                      : `#${String(site).slice(-6)}`;
-                  return (
-                    <span
-                      key={typeof site === "object" ? site._id || idx : site}
-                      className="inline-flex items-center rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-700"
-                    >
-                      📍 {sName}
-                    </span>
-                  );
-                })}
+              <div className="overflow-x-auto rounded-lg border border-gray-100">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-50 text-[11px] uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">#</th>
+                      <th className="px-3 py-2 font-semibold">ATR No.</th>
+                      <th className="px-3 py-2 font-semibold">Location</th>
+                      <th className="px-3 py-2 font-semibold">City / State</th>
+                      <th className="px-3 py-2 font-semibold">Media Type</th>
+                      <th className="px-3 py-2 font-semibold text-right">Qty</th>
+                      <th className="px-3 py-2 font-semibold">Vendor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {campaign.siteIds.map((site, idx) => {
+                      // An id that didn't resolve (site deleted) comes back as a bare string.
+                      if (typeof site !== "object" || !site) {
+                        return (
+                          <tr key={String(site) || idx}>
+                            <td className="px-3 py-2 text-gray-400">{idx + 1}</td>
+                            <td colSpan={6} className="px-3 py-2 text-gray-400">
+                              Site not found (#{String(site).slice(-6)})
+                            </td>
+                          </tr>
+                        );
+                      }
+                      const place = [site.city, site.state].filter(Boolean).join(", ");
+                      return (
+                        <tr key={site._id || idx} className="text-gray-700">
+                          <td className="px-3 py-2 text-gray-400">{idx + 1}</td>
+                          <td className="px-3 py-2 font-mono font-semibold text-gray-900">{site.atrNo || "—"}</td>
+                          <td className="px-3 py-2">📍 {site.location || "—"}</td>
+                          <td className="px-3 py-2">{place || "—"}</td>
+                          <td className="px-3 py-2">{site.mediaType || "—"}</td>
+                          <td className="px-3 py-2 text-right">{site.quantity ?? "—"}</td>
+                          <td className="px-3 py-2">{site.vendorName || "—"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}

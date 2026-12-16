@@ -4,6 +4,8 @@ import { asyncHandler } from '../../core/http/asyncHandler.js';
 import { requireRole } from '../../core/rbac/index.js';
 import { dashboardController } from './dashboard.controller.js';
 import { getHrDashboard, getMyDashboard, getOpsDashboard } from './role-dashboards.service.js';
+import { getSalesDashboard } from './sales-dashboard.service.js';
+import { getMarketingDashboard } from './marketing-dashboard.service.js';
 
 const router = Router();
 
@@ -29,8 +31,25 @@ router.get(
   '/ops',
   requireAuth,
   requireRole(['ops', 'ops_manager', 'admin', 'manager']),
-  asyncHandler(async (_req, res) => {
-    res.json({ success: true, data: await getOpsDashboard() });
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await getOpsDashboard(req.ctx!) });
+  }),
+);
+router.get(
+  '/sales',
+  requireAuth,
+  requireRole(['sales_agent', 'sales_manager', 'admin', 'manager']),
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await getSalesDashboard(req.ctx!) });
+  }),
+);
+
+router.get(
+  '/marketing',
+  requireAuth,
+  requireRole(['marketing_executive', 'marketing_manager', 'admin', 'manager']),
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await getMarketingDashboard(req.ctx!) });
   }),
 );
 

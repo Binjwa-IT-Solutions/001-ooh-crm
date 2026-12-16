@@ -38,6 +38,16 @@ export interface ICampaign extends BaseDocument {
   // All money is stored in paise.
   contractedValue: number;
 
+  // ATL (above the line) or BTL (below the line).
+  mediaType?: "ATL" | "BTL";
+
+  /**
+   * Site cards typed in the campaign form (the invoice "Add Site" popup's shape: site name,
+   * size, rate, qty, duration / dates, discount %, GST). Optional. Picking the campaign on an
+   * invoice turns them into the invoice's lines.
+   */
+  siteItems?: CampaignSiteItem[];
+
   status: CampaignStatus;
 
   assignedManager?: Types.ObjectId;
@@ -45,6 +55,44 @@ export interface ICampaign extends BaseDocument {
   isPowUpdated?: boolean;
   powUpdatedAt?: Date;
 }
+
+export interface CampaignSiteItem {
+  description: string;
+  siteDescription?: string;
+  hsn?: string;
+  sizeHeight?: string;
+  sizeLength?: string;
+  /** Full price for the whole duration and quantity, in rupees (as typed). */
+  rate: string;
+  quantity?: string;
+  days?: string;
+  hasCustomDates?: boolean;
+  startDate?: string;
+  endDate?: string;
+  discountPercent?: number;
+  taxPercent?: number;
+  taxType?: "GST" | "IGST";
+}
+
+const campaignSiteItemSchema = new Schema<CampaignSiteItem>(
+  {
+    description: { type: String, required: true, trim: true },
+    siteDescription: { type: String, default: "" },
+    hsn: { type: String, default: "" },
+    sizeHeight: { type: String, default: "" },
+    sizeLength: { type: String, default: "" },
+    rate: { type: String, required: true },
+    quantity: { type: String, default: "1" },
+    days: { type: String, default: "" },
+    hasCustomDates: { type: Boolean, default: false },
+    startDate: { type: String, default: "" },
+    endDate: { type: String, default: "" },
+    discountPercent: { type: Number, default: 0 },
+    taxPercent: { type: Number, default: 18 },
+    taxType: { type: String, enum: ["GST", "IGST"], default: "GST" },
+  },
+  { _id: false },
+);
 
 const campaignSchema = new Schema<ICampaign>(
   {
@@ -132,6 +180,18 @@ const campaignSchema = new Schema<ICampaign>(
       type: Number,
       required: true,
       min: 0,
+      default: 0,
+    },
+
+    mediaType: {
+      type: String,
+      enum: ["ATL", "BTL"],
+      default: undefined,
+    },
+
+    siteItems: {
+      type: [campaignSiteItemSchema],
+      default: [],
     },
 
     status: {

@@ -16,6 +16,8 @@ interface Props {
   };
   stateOptions?: string[];
   cityOptions?: string[];
+  /** Statuses to offer; empty hides the Status filter. Default: all four. */
+  statusOptions?: readonly string[];
   onChange: (filters: Props["filters"]) => void;
   onReset: () => void;
 }
@@ -31,9 +33,18 @@ export default function CampaignFilters({
   filters,
   stateOptions = [],
   cityOptions = [],
+  statusOptions,
   onChange,
   onReset,
 }: Props) {
+  const statusList = useMemo(
+    () =>
+      statusOptions
+        ? STATUS_OPTIONS.filter((s) => statusOptions.includes(s.value))
+        : STATUS_OPTIONS,
+    [statusOptions],
+  );
+  const showStatus = statusList.length > 0;
   const [managers, setManagers] = useState<ManagerOption[]>([]);
 
   useEffect(() => {
@@ -76,11 +87,11 @@ export default function CampaignFilters({
   }, [cityOptions]);
 
   const statusDropdownOptions = useMemo(() => {
-    return STATUS_OPTIONS.map((st) => ({
+    return statusList.map((st) => ({
       label: st.label,
       value: st.value,
     }));
-  }, []);
+  }, [statusList]);
 
   const statusDisplayValue = useMemo(() => {
     if (!filters.status) return "All Statuses";
@@ -170,8 +181,9 @@ export default function CampaignFilters({
       </div>
 
       {/* Filters Grid: Status, Manager, State, City */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${showStatus ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
         {/* 1. Status Filter */}
+        {showStatus && (
         <SearchableFilterDropdown
           label="Status"
           value={filters.status ?? ""}
@@ -186,6 +198,7 @@ export default function CampaignFilters({
             })
           }
         />
+        )}
 
         {/* 2. Manager Filter */}
         <SearchableFilterDropdown
