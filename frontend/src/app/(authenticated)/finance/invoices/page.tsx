@@ -40,6 +40,7 @@ import {
   convertToPurchaseInvoice,
   createPurchaseOrder,
   deletePurchaseOrder,
+  duplicatePurchaseOrder,
   getPurchaseOrders,
   issuePurchaseOrder,
   updatePurchaseOrder,
@@ -247,7 +248,8 @@ function InvoicesManagementContent() {
         const res = await createPurchaseOrder(data);
         order = res.data;
       }
-      if (issueImmediately && order?._id) {
+      // Only a draft is issued; editing an issued document keeps its status.
+      if (issueImmediately && order?._id && order.status === 'Draft') {
         try {
           const issueRes = await issuePurchaseOrder(order._id);
           if (issueRes?.data) {
@@ -547,6 +549,46 @@ function InvoicesManagementContent() {
     } catch (err) {
       alert((err instanceof Error && err.message) || `Failed to delete ${label.toLowerCase()}`);
     }
+  };
+
+  const handleDuplicatePurchaseOrder = async (po: PurchaseOrder) => {
+    const label = isPurchaseInvoice(po) ? 'Purchase Invoice' : 'Purchase Order';
+    try {
+      const res = await duplicatePurchaseOrder(po._id);
+      await fetchPurchaseOrders();
+      const copy = res.data;
+      setCreationNotification({
+        type: 'purchase_order',
+        title: `${label} duplicated`,
+        message: `${purchaseDocNumber(po)} was copied to a new draft ${copy ? purchaseDocNumber(copy) : ''}.`,
+        viewHref: copy?._id ? `/purchase-orders?id=${copy._id}&step=3` : '/purchase-orders',
+        docNumber: copy ? purchaseDocNumber(copy) : undefined,
+      });
+    } catch (err) {
+      alert((err instanceof Error && err.message) || `Failed to duplicate ${label.toLowerCase()}`);
+    }
+  };
+
+  /** Audit trail for a PO / Purchase Invoice. Records made before the trail existed get their key dates. */
+  const openPurchaseHistory = (po: PurchaseOrder) => {
+    const fromTrail: InvoiceEditLog[] = (po.editHistory ?? []).map((h) => ({
+      modifiedBy: h.modifiedBy || h.modifiedByName ? { id: h.modifiedBy ?? '', name: h.modifiedByName || 'Unknown user' } : null,
+      modifiedAt: h.modifiedAt,
+      changesSummary: h.changesSummary,
+      note: h.note,
+    }));
+    const legacy: (InvoiceEditLog | null)[] = [
+      po.createdAt ? { modifiedBy: null, modifiedAt: po.createdAt, changesSummary: 'Created' } : null,
+      po.issuedAt ? { modifiedBy: null, modifiedAt: po.issuedAt, changesSummary: 'Issued' } : null,
+      po.convertedAt
+        ? { modifiedBy: null, modifiedAt: po.convertedAt, changesSummary: `Converted to Purchase Invoice ${po.purchaseInvoiceNumber ?? ''}` }
+        : null,
+    ];
+    const items = fromTrail.length > 0 ? fromTrail : legacy.filter((x): x is InvoiceEditLog => x !== null);
+    setHistoryInvoiceNum(purchaseDocNumber(po));
+    // Newest first, like the invoice trail.
+    setHistoryItems([...items].reverse());
+    setHistoryModalOpen(true);
   };
 
   const openHistory = (invoice: Invoice) => {
@@ -1610,8 +1652,8 @@ function InvoicesManagementContent() {
                               </button>
                             )}
 
-                            {/* Edit (drafts only; issued POs are locked) */}
-                            {(isPITab ? canManagePI : canManagePO) && po.status === 'Draft' && (
+                            {/* Edit (like Sales Invoices: also after issue — logged on the audit trail; not once cancelled) */}
+                            {(isPITab ? canManagePI : canManagePO) && po.status !== 'Cancelled' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1625,11 +1667,34 @@ function InvoicesManagementContent() {
                               </button>
                             )}
 
-                            {/* PDF / Document */}
-                            <Link
-                              href={`/purchase-orders?id=${po._id}&step=4`}
+                            {/* History */}
+                            <button
+                              type="button"
+                              onClick={() => openPurchaseHistory(po)}
                               className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
-                              title={isPITab ? 'View / Download Invoice Document' : 'View / Download PO Document'}
+                              title="Audit Trail"
+                            >
+                              <History className="h-4 w-4" />
+                            </button>
+
+                            {/* Duplicate → new draft */}
+                            {(isPITab ? canManagePI : canManagePO) && (
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicatePurchaseOrder(po)}
+                                className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
+                                title="Duplicate"
+                              >
+                                <Copy className="h-4 w-4" />
+                              </button>
+                            )}
+
+                            {/* Download PDF: opens the document and its save-as-PDF / print dialog */}
+                            <Link
+                              href={`/purchase-orders?id=${po._id}&step=4&print=1`}
+                              target="_blank"
+                              className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-100"
+                              title="Download PDF"
                             >
                               <Download className="h-4 w-4" />
                             </Link>

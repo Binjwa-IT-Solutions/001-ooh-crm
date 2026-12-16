@@ -121,6 +121,14 @@ router.post(
   controller.cancel,
 );
 
+/* Duplicate → a new Draft copy. Copying a Purchase Invoice needs finance.manage (like creating one). */
+router.post(
+  "/:id/duplicate",
+  canManage,
+  guardPurchaseInvoiceDoc,
+  controller.duplicate,
+);
+
 /* Delete (soft), like deleting a Sales / Proforma Invoice: Finance (finance.delete_payment). */
 router.delete(
   "/:id",

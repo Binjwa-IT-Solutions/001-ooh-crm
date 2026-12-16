@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import {
   PurchaseOrder,
   type IPurchaseOrderLineItem,
+  type IPurchaseOrderHistoryEntry,
 } from "./purchase-order.model.js";
 import { Vendor } from "../vendors/vendor.model.js";
 import Campaign from "../campaigns/campaign.model.js";
@@ -42,6 +43,46 @@ function getUserId(
 
   return new mongoose.Types.ObjectId(userId);
 }
+
+/** Adds a line to the audit trail (shown by the Audit Trail button on the Invoices page). */
+function logHistory(
+  doc: { editHistory?: IPurchaseOrderHistoryEntry[] },
+  ctx: RequestContext,
+  changesSummary: string,
+  note = "",
+) {
+  doc.editHistory = doc.editHistory ?? [];
+  doc.editHistory.push({
+    modifiedBy: getUserId(ctx) ?? null,
+    modifiedByName: ctx.user?.name ?? "",
+    modifiedAt: new Date(),
+    changesSummary,
+    note,
+  });
+}
+
+/** Same as logHistory, for when the document isn't loaded for saving. */
+async function pushHistory(id: string, ctx: RequestContext, changesSummary: string, note = "") {
+  await PurchaseOrder.updateOne(
+    { _id: id },
+    {
+      $push: {
+        editHistory: {
+          modifiedBy: getUserId(ctx) ?? null,
+          modifiedByName: ctx.user?.name ?? "",
+          modifiedAt: new Date(),
+          changesSummary,
+          note,
+        },
+      },
+    },
+  );
+}
+
+const docLabel = (doc: { documentType?: string }) =>
+  doc.documentType === "purchase_invoice" ? "Purchase Invoice" : "Purchase Order";
+
+const rupeeText = (n: number | undefined) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 function calculateDays(
   from: Date,
@@ -462,6 +503,7 @@ export async function recordPurchaseOrderPayment(
     },
     ctx as any,
   );
+  await pushHistory(id, ctx, `Payment recorded: ${rupeeText(input.amount)}${input.method ? ` (${input.method})` : ""}`);
 
   return {
     order: await getPurchaseOrderById(id),
@@ -479,7 +521,9 @@ export async function deletePurchaseOrderPayment(id: string, paymentId: string, 
     deletedAt: null,
   });
   if (!linked) throw new ValidationError("This payment isn't on this purchase order");
+  const payment = await PaymentOut.findById(paymentId).select("amount").lean();
   await paymentOutService.deletePaymentOut(paymentId, ctx as any);
+  await pushHistory(id, ctx, `Payment removed: ${rupeeText((payment?.amount ?? 0) / 100)}`);
   return {
     order: await getPurchaseOrderById(id),
     payments: await listPurchaseOrderPayments(id),
@@ -728,6 +772,16 @@ export async function createPurchaseOrder(
     totalAmount,
     status: "Draft",
 
+    editHistory: [
+      {
+        modifiedBy: userId ?? null,
+        modifiedByName: ctx.user?.name ?? "",
+        modifiedAt: new Date(),
+        changesSummary: `${direct ? "Purchase Invoice" : "Purchase Order"} created (${rupeeText(totalAmount)})`,
+        note: "",
+      },
+    ],
+
     createdBy: userId,
     updatedBy: userId,
   });
@@ -759,11 +813,25 @@ export async function updatePurchaseOrder(
     );
   }
 
-  if (existing.status !== "Draft") {
-    throw new Error(
-      "Only Draft purchase orders can be edited",
-    );
+  // Like Sales Invoices: editable after it's issued (every change goes on the audit trail),
+  // but not once cancelled.
+  if (existing.status === "Cancelled") {
+    throw new ConflictError(`A cancelled ${docLabel(existing).toLowerCase()} can't be edited`);
   }
+  const before = {
+    vendor: existing.vendorName ?? "",
+    campaign: existing.campaignName ?? "",
+    date: existing.poDate ? existing.poDate.toISOString().slice(0, 10) : "",
+    total: existing.totalAmount ?? 0,
+    lines: existing.lineItems?.length ?? 0,
+    roundOff: existing.roundOff ?? 0,
+    status: existing.status,
+    vendorBill: existing.vendorInvoiceNumber ?? "",
+    terms: JSON.stringify(existing.termsAndConditions ?? []),
+    bank: JSON.stringify(existing.bankDetails ?? {}),
+    place: existing.placeOfSupply ?? "",
+  };
+  const wasDraft = existing.status === "Draft";
 
   /* UPDATE VENDOR */
   if (input.vendorId) {
@@ -798,8 +866,9 @@ export async function updatePurchaseOrder(
   if (existing.documentType === "purchase_invoice" && input.poDate) {
     existing.purchaseInvoiceDate = new Date(input.poDate);
   }
-  // Drafts pick up the latest Company settings for "Bill From".
-  existing.set(await companySnapshot());
+  // Drafts pick up the latest Company settings for "Bill From"; an issued document keeps
+  // the details it was issued with.
+  if (wasDraft) existing.set(await companySnapshot());
 
   if (input.city !== undefined) existing.city = input.city;
   if (input.spaceType !== undefined) existing.spaceType = input.spaceType;
@@ -860,11 +929,112 @@ export async function updatePurchaseOrder(
     existing.totalAmount = negotiatedRate;
   }
 
+  // Not below what's already been paid to the vendor.
+  if (!wasDraft) {
+    const paidAgg = await PaymentOut.aggregate<{ total: number }>([
+      { $match: { poId: existing._id, deletedAt: null } },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+    const paidRupees = (paidAgg[0]?.total ?? 0) / 100;
+    if (paidRupees > 0 && (existing.totalAmount ?? 0) + 0.005 < paidRupees) {
+      throw new ValidationError(
+        `The total (${rupeeText(existing.totalAmount)}) can't be less than the ${rupeeText(paidRupees)} already paid to the vendor`,
+      );
+    }
+  }
+
+  const changes: string[] = [];
+  if (before.vendor !== (existing.vendorName ?? "")) changes.push(`Vendor: ${before.vendor || "—"} → ${existing.vendorName}`);
+  if (before.campaign !== (existing.campaignName ?? "")) changes.push(`Campaign: ${before.campaign || "—"} → ${existing.campaignName || "—"}`);
+  const newDate = existing.poDate ? existing.poDate.toISOString().slice(0, 10) : "";
+  if (before.date !== newDate) changes.push(`Date: ${before.date || "—"} → ${newDate || "—"}`);
+  if (Math.abs(before.total - (existing.totalAmount ?? 0)) > 0.004) {
+    changes.push(`Total: ${rupeeText(before.total)} → ${rupeeText(existing.totalAmount)}`);
+  }
+  if (before.lines !== (existing.lineItems?.length ?? 0)) changes.push(`Line items: ${before.lines} → ${existing.lineItems?.length ?? 0}`);
+  else if (input.lineItems) changes.push("Line items updated");
+  if (Math.abs(before.roundOff - (existing.roundOff ?? 0)) > 0.004) changes.push(`Round off: ${rupeeText(before.roundOff)} → ${rupeeText(existing.roundOff)}`);
+  if (before.status !== existing.status) changes.push(`Status: ${before.status} → ${existing.status}`);
+  if (before.vendorBill !== (existing.vendorInvoiceNumber ?? "")) changes.push(`Vendor bill no.: ${before.vendorBill || "—"} → ${existing.vendorInvoiceNumber || "—"}`);
+  if (before.place !== (existing.placeOfSupply ?? "")) changes.push("Place of supply updated");
+  if (before.terms !== JSON.stringify(existing.termsAndConditions ?? [])) changes.push("Terms & conditions updated");
+  if (before.bank !== JSON.stringify(existing.bankDetails ?? {})) changes.push("Bank details updated");
+  logHistory(existing, ctx, changes.length ? changes.join("; ") : `${docLabel(existing)} saved (no field changes)`, wasDraft ? "" : "Edited after issue");
+
   existing.updatedBy = getUserId(ctx);
 
   await existing.save();
 
   return getPurchaseOrderById(id);
+}
+
+/* =========================================================
+   DUPLICATE — a new Draft copy (new number, today's date),
+   like "Duplicate" on Sales Invoices.
+========================================================= */
+
+export async function duplicatePurchaseOrder(id: string, ctx: RequestContext) {
+  if (!mongoose.isValidObjectId(id)) throw new NotFoundError("Purchase order not found");
+  const source = await PurchaseOrder.findOne({ _id: id, deletedAt: null }).lean();
+  if (!source) throw new NotFoundError("Purchase order not found");
+
+  const vendor = await findActiveVendorById(String(source.vendorId));
+  if (!vendor || vendor.status !== "Active") {
+    throw new ValidationError(`Vendor "${source.vendorName ?? ""}" is no longer active — pick another vendor before reusing this ${docLabel(source).toLowerCase()}`);
+  }
+
+  const isPI = source.documentType === "purchase_invoice";
+  const userId = getUserId(ctx);
+  const sourceNumber = isPI ? source.purchaseInvoiceNumber || source.poNumber : source.poNumber;
+
+  // Drop identity, numbering, lifecycle and audit fields; keep the commercial content.
+  const {
+    _id: _omitId,
+    poNumber: _omitPo,
+    purchaseInvoiceNumber: _omitPi,
+    purchaseInvoiceDate: _omitPiDate,
+    vendorInvoiceNumber: _omitBill,
+    convertedAt: _omitConv,
+    convertedBy: _omitConvBy,
+    issuedAt: _omitIssued,
+    pdfKey: _omitPdf,
+    editHistory: _omitHistory,
+    createdAt: _omitCreated,
+    updatedAt: _omitUpdated,
+    deletedAt: _omitDeleted,
+    ...content
+  } = source as typeof source & { createdAt?: Date; updatedAt?: Date; deletedAt?: Date | null };
+  void [_omitId, _omitPo, _omitPi, _omitPiDate, _omitBill, _omitConv, _omitConvBy, _omitIssued, _omitPdf, _omitHistory, _omitCreated, _omitUpdated, _omitDeleted];
+
+  for (let attempt = 0; ; attempt += 1) {
+    const number = isPI ? await generatePurchaseInvoiceNumber() : await generatePONumber();
+    try {
+      const copy = await PurchaseOrder.create({
+        ...content,
+        ...(await companySnapshot()),
+        poNumber: number,
+        pricingId: `PR-${number.replace(/^MO-P[OI]-/i, "")}`,
+        ...(isPI ? { documentType: "purchase_invoice", purchaseInvoiceNumber: number, purchaseInvoiceDate: new Date() } : {}),
+        vendorName: vendor.name,
+        poDate: new Date(),
+        status: "Draft",
+        editHistory: [
+          {
+            modifiedBy: userId ?? null,
+            modifiedByName: ctx.user?.name ?? "",
+            modifiedAt: new Date(),
+            changesSummary: `Duplicated from ${sourceNumber}`,
+            note: "",
+          },
+        ],
+        createdBy: userId,
+        updatedBy: userId,
+      });
+      return getPurchaseOrderById(String(copy._id));
+    } catch (err: any) {
+      if (err?.code !== 11000 || attempt >= 4) throw err;
+    }
+  }
 }
 
 /* =========================================================
@@ -899,6 +1069,7 @@ export async function issuePurchaseOrder(
   po.status = "Issued";
   po.issuedAt = new Date();
   po.updatedBy = getUserId(ctx);
+  logHistory(po, ctx, `${docLabel(po)} issued`);
 
   await po.save();
 
@@ -934,6 +1105,7 @@ export async function cancelPurchaseOrder(
     );
   }
 
+  logHistory(po, ctx, `Status: ${po.status} → Cancelled`, `${docLabel(po)} cancelled`);
   po.status = "Cancelled";
   po.updatedBy = getUserId(ctx);
 
@@ -1015,6 +1187,16 @@ export async function convertToPurchaseInvoice(
     po.convertedAt = new Date();
     po.convertedBy = getUserId(ctx);
     po.updatedBy = getUserId(ctx);
+    if (attempt === 0) {
+      logHistory(
+        po,
+        ctx,
+        `Converted from Purchase Order ${po.poNumber} to Purchase Invoice ${po.purchaseInvoiceNumber}${po.vendorInvoiceNumber ? ` (vendor bill ${po.vendorInvoiceNumber})` : ""}`,
+      );
+    } else {
+      po.editHistory![po.editHistory!.length - 1].changesSummary =
+        `Converted from Purchase Order ${po.poNumber} to Purchase Invoice ${po.purchaseInvoiceNumber}${po.vendorInvoiceNumber ? ` (vendor bill ${po.vendorInvoiceNumber})` : ""}`;
+    }
     try {
       await po.save();
       break;

@@ -153,6 +153,11 @@ export async function deletePurchaseOrder(id: string) {
   return api.delete<{ success: boolean; message?: string }>(`/api/purchase-orders/${id}`);
 }
 
+/** A new Draft copy with its own number (like Duplicate on Sales Invoices). */
+export async function duplicatePurchaseOrder(id: string): Promise<PurchaseOrderResponse> {
+  return api.post<PurchaseOrderResponse>(`/api/purchase-orders/${id}/duplicate`, {});
+}
+
 export async function cancelPurchaseOrder(
   id: string,
 ): Promise<PurchaseOrderResponse> {
