@@ -116,7 +116,14 @@ const fmtDate = (iso: string) =>
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
-function toInvoiceLine(line: SiteLine): SiteInvoiceLine {
+/** A site card's figures in rupees: price, discount, taxable value, tax and total. */
+export function siteLineTotals(line: SiteLine) {
+  const { qty, base, disc, taxable, tax } = compute(line);
+  return { qty, base, disc, taxable, tax, total: taxable + tax };
+}
+
+/** One site card → one invoice line (also used when an invoice loads a campaign's sites). */
+export function toInvoiceLine(line: SiteLine): SiteInvoiceLine {
   const { days, qty, unitRate, disc } = compute(line);
   const h = line.sizeHeight.trim();
   const l = line.sizeLength.trim();

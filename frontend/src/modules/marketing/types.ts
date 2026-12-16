@@ -39,8 +39,24 @@ export interface MarketingTaskItem {
   isPastDue?: boolean;
   staleAlert?: boolean;
   carryForwardCount?: number;
+  /** Finished work uploaded on the task (optional). */
+  media?: MarketingTaskMedia[];
+  completedAt?: string | null;
+  /** Note left when the task was finished. */
+  completionNote?: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface MarketingTaskMedia {
+  _id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  uploadedBy: string | null;
+  uploadedAt: string;
+  /** Protected file URL — open with openProtectedFile(resolveFileUrl(url)). */
+  url: string;
 }
 
 export interface MarketingSpendItem {

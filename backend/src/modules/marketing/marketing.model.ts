@@ -52,7 +52,33 @@ export interface IMarketingTask extends BaseDocument {
   city?: string;
   staleAlert?: boolean;
   carryForwardCount: number;
+  /** Finished work (images, videos, PDFs) uploaded by the assignee or their manager — optional. */
+  media: IMarketingTaskMedia[];
+  completedAt?: Date | null;
+  completedBy?: Types.ObjectId | null;
+  /** Note left when finishing the task (what was delivered, where it's posted…). */
+  completionNote?: string;
 }
+
+export interface IMarketingTaskMedia {
+  _id: Types.ObjectId;
+  /** Storage key (see core/files) — resolved to a URL when read. */
+  key: string;
+  name: string;
+  contentType: string;
+  size: number;
+  uploadedBy?: Types.ObjectId | null;
+  uploadedAt: Date;
+}
+
+const marketingTaskMediaSchema = new Schema<IMarketingTaskMedia>({
+  key: { type: String, required: true },
+  name: { type: String, trim: true, default: '' },
+  contentType: { type: String, default: '' },
+  size: { type: Number, default: 0 },
+  uploadedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  uploadedAt: { type: Date, default: Date.now },
+});
 
 const marketingTaskSchema = new Schema<IMarketingTask>(
   {
@@ -79,6 +105,10 @@ const marketingTaskSchema = new Schema<IMarketingTask>(
     city: { type: String, trim: true, default: 'Indore' },
     staleAlert: { type: Boolean, default: false },
     carryForwardCount: { type: Number, default: 0 },
+    media: { type: [marketingTaskMediaSchema], default: [] },
+    completedAt: { type: Date, default: null },
+    completedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    completionNote: { type: String, trim: true, default: '' },
   },
   { timestamps: true }
 );

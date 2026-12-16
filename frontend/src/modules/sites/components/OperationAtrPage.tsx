@@ -8,6 +8,7 @@ import { ROLE_LABELS } from "@/modules/users/types";
 import { getAtrTeam, type AtrTeamResponse, type AtrTeamRow } from "../api";
 import { rangeForPreset, type DatePreset } from "./SiteFilters";
 import SitesPage, { SummaryCard } from "./SitesPage";
+import PowAtrSection from "./PowAtrSection";
 
 /* ------------------------------------------------------------------ */
 /* OPERATION ATR — same flow as Sales ATR:                             */
@@ -19,6 +20,9 @@ import SitesPage, { SummaryCard } from "./SitesPage";
 /* ------------------------------------------------------------------ */
 
 type Tab = "team" | "all" | "mine";
+
+/** The two kinds of ATR the Operations team fills. */
+type AtrType = "availability" | "pow";
 
 const DATE_PRESETS: { value: DatePreset; label: string }[] = [
   { value: "today", label: "Today" },
@@ -288,13 +292,15 @@ export default function OperationAtrPage() {
 
   // Default follows the role (which may arrive after first render) until a tab is picked
   const [chosenTab, setActiveTab] = useState<Tab | null>(null);
+  const [atrType, setAtrType] = useState<AtrType>("availability");
+  const isPow = atrType === "pow";
   const activeTab: Tab = chosenTab && tabs.some((t) => t.id === chosenTab) ? chosenTab : tabs[0].id;
 
   // "+ Add Operation ATR" opens the form in My ATRs (or All ATRs when there is no My ATRs tab)
   const canManage = hasPermission("sites.manage");
   const [addRequest, setAddRequest] = useState(0);
   const openAddForm = () => {
-    if (activeTab === "team") setActiveTab(tabs.some((t) => t.id === "mine") ? "mine" : "all");
+    if (activeTab === "team" && !isPow) setActiveTab(tabs.some((t) => t.id === "mine") ? "mine" : "all");
     setAddRequest((n) => n + 1);
   };
   const clearAddRequest = useCallback(() => setAddRequest(0), []);
@@ -304,7 +310,11 @@ export default function OperationAtrPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">Operation ATR</h1>
-          <p className="mt-1 text-sm text-[#667085]">Media availability ATRs filled by the Operations team</p>
+          <p className="mt-1 text-sm text-[#667085]">
+            {isPow
+              ? "Proof of Work ATRs filled by the Operations team"
+              : "Media availability ATRs filled by the Operations team"}
+          </p>
         </div>
         {canManage ? (
           <button
@@ -312,7 +322,7 @@ export default function OperationAtrPage() {
             onClick={openAddForm}
             className="rounded-lg bg-[#8B2424] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#741D1D]"
           >
-            + Add Operation ATR
+            {isPow ? "+ Add POW ATR" : "+ Add Operation ATR"}
           </button>
         ) : (
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
@@ -320,6 +330,30 @@ export default function OperationAtrPage() {
             Read-Only Access
           </span>
         )}
+      </div>
+
+      {/* ATR type: media availability (the usual one) or Proof of Work */}
+      <div className="inline-flex rounded-lg border border-[#E8E8EC] bg-[#F9FAFB] p-1">
+        {(
+          [
+            { id: "availability", label: "Operation ATR" },
+            { id: "pow", label: "Proof of Work ATR" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => {
+              setAtrType(t.id);
+              setAddRequest(0);
+            }}
+            className={`rounded-md px-4 py-1.5 text-sm font-semibold transition ${
+              atrType === t.id ? "bg-white text-[#8B2424] shadow-sm" : "text-[#667085] hover:text-[#1F2937]"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {tabs.length > 1 && (
@@ -341,7 +375,16 @@ export default function OperationAtrPage() {
         </div>
       )}
 
-      {activeTab === "team" && canSeeTeam ? (
+      {isPow ? (
+        // My ATRs = own; My Team / All ATRs = everything the server lets this viewer see.
+        <PowAtrSection
+          key={`pow-${activeTab}`}
+          creatorId={activeTab === "mine" && user ? user.id : undefined}
+          initialPreset={activeTab === "mine" ? "today" : ""}
+          addRequest={addRequest}
+          onAddHandled={clearAddRequest}
+        />
+      ) : activeTab === "team" && canSeeTeam ? (
         <TeamPerformance canPickTeam={isTopLevel} />
       ) : activeTab === "mine" && user ? (
         <SitesPage key={`mine-${user.id}`} creatorId={user.id} initialPreset="today" addRequest={addRequest} onAddHandled={clearAddRequest} />

@@ -26,6 +26,7 @@ import {
 import { createVendorForPO, getCampaignOptionsForPO, getVendorOptionsForPO, uploadVendorDocumentsForPO } from '../api';
 import { AddSiteModal, type SiteInvoiceLine, type SiteLine } from '@/modules/finance/components/AddSiteModal';
 import { taxBreakdown, taxLabel, taxSplitText, type InvoiceTaxType } from '@/modules/finance/tax';
+import { autoRoundOff, signedRupees } from '../totals';
 import VendorForm, { type VendorFormExtras } from '@/modules/vendors/components/VendorForm';
 import { toVendorPayload } from '@/modules/vendors/validation';
 import type { VendorFormData } from '@/modules/vendors/types';
@@ -51,7 +52,11 @@ interface PoRow {
   name: string;
   description: string;
   hsn: string;
+  /** Identical sites (the popup's Quantity). */
+  quantity: number;
+  /** Per unit: the popup's full price ÷ Quantity. */
   rateRupees: number;
+  /** For the whole line. */
   discountRupees: number;
   taxPercent: number;
   taxType: InvoiceTaxType;
@@ -92,6 +97,7 @@ const rowFromSite = (s: SiteInvoiceLine): PoRow => ({
   name: s.name,
   description: s.description,
   hsn: s.hsn,
+  quantity: s.quantity || 1,
   rateRupees: s.rateRupees,
   discountRupees: s.discountRupees,
   taxPercent: s.taxPercent,
@@ -99,10 +105,13 @@ const rowFromSite = (s: SiteInvoiceLine): PoRow => ({
   site: s.site,
 });
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 /** A saved PO line back into a row. Older lines (no site card) get one built from their values. */
 function rowFromSaved(li: PurchaseOrderLineItem): PoRow {
   const qty = li.qty || 1;
-  const base = (li.rate ?? li.ratePerDay ?? (li.negotiatedRatePerDay || 0) * (li.days || 1)) * qty;
+  const unitRate = li.rate ?? li.ratePerDay ?? (li.negotiatedRatePerDay || 0) * (li.days || 1);
+  const base = round2(unitRate * qty);
   const discount = li.discount || 0;
   const taxPercent = li.tax ?? 0;
   const taxType: InvoiceTaxType = li.taxType === 'IGST' ? 'IGST' : 'GST';
@@ -128,7 +137,8 @@ function rowFromSaved(li: PurchaseOrderLineItem): PoRow {
     name,
     description: li.description || li.city || '',
     hsn: li.hsn || '',
-    rateRupees: base,
+    quantity: qty,
+    rateRupees: unitRate,
     discountRupees: discount,
     taxPercent,
     taxType,
@@ -184,6 +194,13 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
   const [rows, setRows] = useState<PoRow[]>([]);
   const [siteModalMode, setSiteModalMode] = useState<'add' | 'edit' | null>(null);
   const [siteNotice, setSiteNotice] = useState<string | null>(null);
+  // Round Off: automatic (to the whole rupee) unless the saved one was typed by hand.
+  const [roundOffAuto, setRoundOffAuto] = useState(
+    () =>
+      !order ||
+      Math.abs((order.roundOff || 0) - autoRoundOff((order.subtotal || 0) + (order.gstAmount || 0))) < 0.005,
+  );
+  const [roundOffTyped, setRoundOffTyped] = useState(() => String(order?.roundOff ?? 0));
 
 
   // Terms & Conditions
@@ -427,17 +444,22 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
 
   const calc = useMemo(() => {
     const lines = rows.map((r) => {
-      const taxable = Math.max(0, r.rateRupees - r.discountRupees);
-      const tax = Math.round(((taxable * r.taxPercent) / 100) * 100) / 100;
-      return { taxable, tax };
+      // Qty × Rate gives back the typed full price; the discount is for the whole line.
+      const gross = round2(r.quantity * r.rateRupees);
+      const taxable = Math.max(0, round2(gross - r.discountRupees));
+      const tax = round2((taxable * r.taxPercent) / 100);
+      return { gross, taxable, tax };
     });
-    const gross = rows.reduce((a, r) => a + r.rateRupees, 0);
-    const discount = rows.reduce((a, r) => a + r.discountRupees, 0);
-    const subtotal = lines.reduce((a, l) => a + l.taxable, 0);
-    const tax = lines.reduce((a, l) => a + l.tax, 0);
+    const gross = round2(lines.reduce((a, l) => a + l.gross, 0));
+    const discount = round2(rows.reduce((a, r) => a + r.discountRupees, 0));
+    const subtotal = round2(lines.reduce((a, l) => a + l.taxable, 0));
+    const tax = round2(lines.reduce((a, l) => a + l.tax, 0));
     const taxRows = taxBreakdown(rows.map((r, i) => ({ rate: r.taxPercent, type: r.taxType, tax: lines[i].tax })));
-    return { lines, gross, discount, subtotal, tax, taxRows, total: subtotal + tax };
-  }, [rows]);
+    const beforeRound = round2(subtotal + tax);
+    const typed = Number(roundOffTyped);
+    const roundOff = roundOffAuto ? autoRoundOff(beforeRound) : Number.isFinite(typed) ? round2(typed) : 0;
+    return { lines, gross, discount, subtotal, tax, taxRows, beforeRound, roundOff, total: round2(beforeRound + roundOff) };
+  }, [rows, roundOffAuto, roundOffTyped]);
 
   /* ------------------------------------------------------------------ Terms */
 
@@ -503,9 +525,10 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
         service: r.name,
         description: r.description,
         hsn: r.hsn,
-        qty: 1,
+        qty: r.quantity,
         unit: 'Nos',
-        rate: r.rateRupees,
+        // Per unit, kept precise so Qty × Rate gives back the typed price.
+        rate: Math.round(r.rateRupees * 1e6) / 1e6,
         discount: r.discountRupees,
         tax: r.taxPercent,
         taxType: r.taxType,
@@ -533,6 +556,7 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
       lineItems,
       subtotal: calc.subtotal,
       gstAmount: calc.tax,
+      roundOff: calc.roundOff,
       totalAmount: calc.total,
       termsAndConditions: terms.filter((t) => t.trim().length > 0),
     };
@@ -1008,6 +1032,7 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
                 <th className="px-4 py-3 text-center w-12">No.</th>
                 <th className="px-4 py-3 min-w-[220px]">Items</th>
                 <th className="px-4 py-3 w-24">HSN/SAC</th>
+                <th className="px-4 py-3 w-16 text-right">Qty</th>
                 <th className="px-4 py-3 w-28 text-right">Rate (₹)</th>
                 <th className="px-4 py-3 w-28 text-right">Discount (₹)</th>
                 <th className="px-4 py-3 w-36">Tax</th>
@@ -1018,7 +1043,7 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
             <tbody className="divide-y divide-gray-100 text-sm">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-gray-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-sm text-gray-500">
                     No site is selected yet.{' '}
                     <button
                       type="button"
@@ -1038,8 +1063,14 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
                       {r.description && <p className="mt-0.5 whitespace-pre-line text-xs text-gray-500">{r.description}</p>}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-gray-600">{r.hsn || '—'}</td>
+                    <td className="px-4 py-3.5 text-right text-xs font-semibold text-gray-800">{r.quantity}</td>
                     <td className="px-4 py-3.5 text-right text-xs font-semibold text-gray-800">
                       {rupees(r.rateRupees)}
+                      {r.quantity > 1 && (
+                        <p className="text-[10px] font-normal text-gray-400">
+                          × {r.quantity} = {rupees(calc.lines[index]?.gross ?? 0)}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-right text-xs text-gray-700">
                       {r.discountRupees ? rupees(r.discountRupees) : '—'}
@@ -1050,6 +1081,9 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
                     </td>
                     <td className="px-4 py-3.5 text-right font-bold text-gray-900">
                       {rupees(calc.lines[index]?.taxable ?? 0)}
+                      <p className="text-[10px] font-normal text-gray-400">
+                        + tax {rupees(calc.lines[index]?.tax ?? 0)}
+                      </p>
                     </td>
                     <td className="px-4 py-3.5 text-center">
                       <button
@@ -1125,21 +1159,19 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
             <div className="w-full max-w-sm space-y-2 rounded-xl bg-gray-50/70 p-4 border border-gray-200">
               <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Summary &amp; Calculations</p>
               <div className="flex items-center justify-between text-xs text-gray-600">
-                <span className="font-medium">Gross amount</span>
+                <span className="font-medium">Sub Total (Qty × Rate)</span>
                 <span className="font-semibold text-gray-900">{rupees(calc.gross)}</span>
               </div>
-              {calc.discount > 0 && (
-                <div className="flex items-center justify-between text-xs text-gray-600">
-                  <span className="font-medium">Discount (−)</span>
-                  <span className="font-semibold text-gray-900">{rupees(calc.discount)}</span>
-                </div>
-              )}
               <div className="flex items-center justify-between text-xs text-gray-600">
-                <span className="font-medium">Taxable amount</span>
+                <span className="font-medium">Discount (−)</span>
+                <span className="font-semibold text-gray-900">{calc.discount > 0 ? `−${rupees(calc.discount)}` : rupees(0)}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-gray-600">
+                <span className="font-medium">Taxable Amount</span>
                 <span className="font-semibold text-gray-900">{rupees(calc.subtotal)}</span>
               </div>
               {calc.taxRows.map((t) => (
-                <div key={t.label} className="flex items-center justify-between text-xs text-gray-500">
+                <div key={t.label} className="flex items-center justify-between pl-3 text-xs text-gray-500">
                   <span>{t.label}</span>
                   <span>{rupees(t.amount)}</span>
                 </div>
@@ -1147,6 +1179,39 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
               <div className="flex items-center justify-between text-xs text-gray-600">
                 <span className="font-medium">Total Tax (+)</span>
                 <span className="font-semibold text-gray-900">{rupees(calc.tax)}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-gray-600">
+                <span className="font-medium">Amount before Round Off</span>
+                <span className="font-semibold text-gray-900">{rupees(calc.beforeRound)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs text-gray-600">
+                <span className="flex items-center gap-2 font-medium">
+                  Round Off (±)
+                  <label className="inline-flex items-center gap-1 text-[11px] font-normal text-gray-500">
+                    <input
+                      type="checkbox"
+                      checked={roundOffAuto}
+                      onChange={(e) => {
+                        setRoundOffAuto(e.target.checked);
+                        if (!e.target.checked) setRoundOffTyped(String(calc.roundOff));
+                      }}
+                      className="h-3.5 w-3.5 accent-[#A8333B]"
+                    />
+                    Auto
+                  </label>
+                </span>
+                {roundOffAuto ? (
+                  <span className="font-semibold text-gray-900">{signedRupees(calc.roundOff)}</span>
+                ) : (
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={roundOffTyped}
+                    onChange={(e) => setRoundOffTyped(e.target.value)}
+                    className="h-7 w-24 rounded-md border border-gray-300 bg-white px-2 text-right text-xs font-semibold text-gray-900 outline-none focus:border-[#A8333B]"
+                    aria-label="Round off"
+                  />
+                )}
               </div>
               <div className="border-t border-gray-200 pt-2 flex items-center justify-between">
                 <span className="text-sm font-bold text-gray-900">Total Amount</span>

@@ -5,6 +5,24 @@ const objectId = z
   .string()
   .regex(/^[0-9a-fA-F]{24}$/, "Invalid ObjectId");
 
+/** One site card from the campaign form's "Add Site" popup (same shape as on invoices). */
+const siteItemSchema = z.object({
+  description: z.string().trim().min(1, "Site name is required").max(300),
+  siteDescription: z.string().max(2000).optional(),
+  hsn: z.string().trim().max(20).optional(),
+  sizeHeight: z.string().trim().max(20).optional(),
+  sizeLength: z.string().trim().max(20).optional(),
+  rate: z.string().trim().max(20).refine((r) => Number(r) > 0, "Site rate must be above 0"),
+  quantity: z.string().trim().max(10).optional(),
+  days: z.string().trim().max(10).optional(),
+  hasCustomDates: z.boolean().optional(),
+  startDate: z.string().trim().max(10).optional(),
+  endDate: z.string().trim().max(10).optional(),
+  discountPercent: z.number().min(0).max(100).optional(),
+  taxPercent: z.number().min(0).max(100).optional(),
+  taxType: z.enum(["GST", "IGST"]).optional(),
+});
+
 const campaignBaseSchema = z.object({
   name: z
     .string()
@@ -38,10 +56,18 @@ const campaignBaseSchema = z.object({
     .optional()
     .default([]),
 
+  // Optional, in paise; a campaign saved without it gets 0.
   contractedValue: z
     .number()
     .int()
-    .nonnegative(),
+    .nonnegative()
+    .optional(),
+
+  // Media type: ATL (above the line) or BTL (below the line). Optional.
+  mediaType: z.enum(["ATL", "BTL"]).optional(),
+
+  // Optional site cards (Add Site popup); an invoice linked to the campaign can load them.
+  siteItems: z.array(siteItemSchema).max(200).optional(),
 
   status: z.nativeEnum(CampaignStatus).optional(),
 

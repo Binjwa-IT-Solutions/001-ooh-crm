@@ -207,6 +207,15 @@ export async function deletePayment(req: Request, res: Response, next: NextFunct
     next(error);
   }
 }
+export async function remove(req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await purchaseOrderService.deletePurchaseOrder(String(req.params.id), req.ctx!);
+    res.status(200).json({ success: true, message: "Deleted", data });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function convertToPurchaseInvoice(req: Request, res: Response, next: NextFunction) {
   try {
     const input = convertToPurchaseInvoiceSchema.parse(req.body ?? {});

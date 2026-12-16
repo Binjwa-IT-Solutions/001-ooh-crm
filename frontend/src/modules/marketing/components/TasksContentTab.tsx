@@ -19,10 +19,21 @@ import {
   History,
   LayoutGrid,
   LayoutList,
+  Pencil,
+  Upload,
 } from 'lucide-react';
 import { useAuth } from '@/shared/auth/auth-context';
 import { marketingApi } from '../api';
 import type { MarketingTaskItem, MarketingTeamMember } from '../types';
+import { CompleteTaskModal, TaskMediaChips } from './TaskMedia';
+import { TaskDetailModal } from './TaskDetailModal';
+
+/** Clicks on controls inside a card or row do their own thing — they don't open the details. */
+function isInteractive(target: EventTarget | null) {
+  return target instanceof HTMLElement && !!target.closest('button, a, select, input, textarea, label');
+}
+
+const CITY_OPTIONS = ['Jaipur', 'Delhi NCR', 'Mumbai', 'Bangalore', 'Pune', 'Hyderabad'];
 
 const STATUS_COLUMNS = [
   { key: 'To Do', label: 'To Do', color: 'border-slate-300 bg-slate-50/70' },
@@ -72,6 +83,13 @@ export default function TasksContentTab() {
   const [platform, setPlatform] = useState('Instagram');
   const [postUrl, setPostUrl] = useState('');
   const [city, setCity] = useState('All');
+
+  // Editing an existing task (null = creating a new one)
+  const [editingTask, setEditingTask] = useState<MarketingTaskItem | null>(null);
+  // Task opened in the details popup (looked up in `tasks`, so it refreshes after a reload)
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+  // Mark-done / add-media popup
+  const [mediaTask, setMediaTask] = useState<{ task: MarketingTaskItem; mode: 'complete' | 'attach' } | null>(null);
 
   // Assignee searchable combobox state in modal
   const [isAssigneeDropdownOpen, setIsAssigneeDropdownOpen] = useState(false);
@@ -133,6 +151,14 @@ export default function TasksContentTab() {
   }, []);
 
   const handleStatusChange = async (taskId: string, newStatus: string) => {
+    // Marking Done opens a popup with an optional media upload.
+    if (newStatus === 'Done') {
+      const task = tasks.find((t) => t._id === taskId);
+      if (task && task.status !== 'Done') {
+        setMediaTask({ task, mode: 'complete' });
+        return;
+      }
+    }
     try {
       setErrorMessage(null);
       await marketingApi.updateTaskStatus(taskId, newStatus);
@@ -143,10 +169,82 @@ export default function TasksContentTab() {
     }
   };
 
+  /** Managers edit any task in their team; others only tasks they created themselves. */
+  const canEditTask = (task: MarketingTaskItem) =>
+    isManagerOrAdmin || (!!user?.id && task.assignedBy?._id === user.id);
+
+  const resetForm = () => {
+    setEditingTask(null);
+    setTitle('');
+    setDescription('');
+    setType('Video Editing');
+    setPriority('Medium');
+    setDueDate('');
+    setPostUrl('');
+    setIsContent(false);
+    setPlatform('Instagram');
+    setCity('All');
+    setAssignedTo('');
+    setAssigneeSearchQuery('');
+  };
+
+  const openCreate = () => {
+    resetForm();
+    setShowCreateModal(true);
+  };
+
+  const openEdit = (task: MarketingTaskItem) => {
+    setEditingTask(task);
+    setTitle(task.title);
+    setDescription(task.description ?? '');
+    setType(task.type);
+    setPriority(task.priority);
+    setDueDate(task.dueDate ? task.dueDate.slice(0, 10) : '');
+    setAssignedTo(task.assignedTo?._id ?? '');
+    setIsContent(Boolean(task.isContent));
+    setPlatform(task.platform || 'Instagram');
+    setPostUrl(task.postUrl ?? '');
+    setCity(task.city || 'All');
+    setAssigneeSearchQuery('');
+    setShowCreateModal(true);
+  };
+
+  const closeModal = () => {
+    setShowCreateModal(false);
+    resetForm();
+  };
+
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
       alert('Please provide a task title');
+      return;
+    }
+
+    if (editingTask) {
+      try {
+        setSubmitting(true);
+        setErrorMessage(null);
+        await marketingApi.updateTask(editingTask._id, {
+          title: title.trim(),
+          description,
+          type,
+          priority,
+          dueDate: dueDate || '',
+          ...(isManagerOrAdmin && assignedTo && assignedTo !== editingTask.assignedTo?._id ? { assignedTo } : {}),
+          isContent,
+          platform: isContent ? platform : undefined,
+          postUrl: isContent ? postUrl : undefined,
+          city: city !== 'All' ? city : undefined,
+        });
+        closeModal();
+        await loadTasks();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to update task';
+        setErrorMessage(msg);
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -167,13 +265,7 @@ export default function TasksContentTab() {
         city: city !== 'All' ? city : undefined,
       });
 
-      setShowCreateModal(false);
-      setTitle('');
-      setDescription('');
-      setPostUrl('');
-      setIsContent(false);
-      setAssignedTo('');
-      setAssigneeSearchQuery('');
+      closeModal();
       await loadTasks();
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Failed to create task';
@@ -660,10 +752,8 @@ export default function TasksContentTab() {
             <button
               type="button"
               onClick={() => {
-                if (!assignedTo && user?.id) {
-                  setAssignedTo(user.id);
-                }
-                setShowCreateModal(true);
+                openCreate();
+                if (user?.id) setAssignedTo(user.id);
               }}
               className="px-3.5 py-1.5 bg-[#8B2424] hover:bg-[#721c1c] text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
             >
@@ -756,7 +846,16 @@ export default function TasksContentTab() {
                   colTasks.map((task) => (
                     <div
                       key={task._id}
-                      className="bg-white p-3.5 rounded-lg border border-slate-200/80 shadow-xs hover:shadow-md transition space-y-2.5"
+                      role="button"
+                      tabIndex={0}
+                      title="Click to see full details"
+                      onClick={(e) => {
+                        if (!isInteractive(e.target)) setDetailTaskId(task._id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && e.target === e.currentTarget) setDetailTaskId(task._id);
+                      }}
+                      className="bg-white p-3.5 rounded-lg border border-slate-200/80 shadow-xs hover:shadow-md hover:border-[#8B2424]/30 transition space-y-2.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B2424]"
                     >
                       {/* Tags row */}
                       <div className="flex items-center justify-between gap-1">
@@ -788,9 +887,19 @@ export default function TasksContentTab() {
                       </div>
 
                       {/* Title & Description */}
-                      <h4 className="text-xs font-bold text-slate-900 leading-snug">
-                        {task.title}
-                      </h4>
+                      <div className="flex items-start justify-between gap-2">
+                        <h4 className="text-xs font-bold text-slate-900 leading-snug">{task.title}</h4>
+                        {canEditTask(task) && (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(task)}
+                            className="shrink-0 p-1 -m-1 text-slate-400 hover:text-[#8B2424] rounded cursor-pointer"
+                            title="Edit task"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                       {task.description && (
                         <p className="text-[11px] text-slate-600 line-clamp-2">
                           {task.description}
@@ -816,6 +925,21 @@ export default function TasksContentTab() {
                             </a>
                           )}
                         </div>
+                      )}
+
+                      <TaskMediaChips
+                        media={task.media}
+                        taskId={task._id}
+                        canRemove={(m) => isManagerOrAdmin || m.uploadedBy === user?.id}
+                        onRemoved={loadTasks}
+                      />
+                      {task.completionNote && (
+                        <p
+                          className="text-[11px] text-slate-600 bg-emerald-50/60 border border-emerald-100 rounded px-2 py-1 line-clamp-3 whitespace-pre-line"
+                          title={task.completionNote}
+                        >
+                          📝 {task.completionNote}
+                        </p>
                       )}
 
                       {/* Assignee & Delegated By Info */}
@@ -924,6 +1048,15 @@ export default function TasksContentTab() {
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                             Completed
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => setMediaTask({ task, mode: 'attach' })}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#8B2424] hover:underline cursor-pointer"
+                            title="Upload media for this task"
+                          >
+                            <Upload className="w-3 h-3" />
+                            Media
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleStatusChange(task._id, 'In Progress')}
@@ -1076,11 +1209,28 @@ export default function TasksContentTab() {
                   </tr>
                 ) : (
                   listTasks.map((task) => (
-                    <tr key={task._id} className="hover:bg-slate-50/80 transition">
+                    <tr
+                      key={task._id}
+                      onClick={(e) => {
+                        if (!isInteractive(e.target)) setDetailTaskId(task._id);
+                      }}
+                      title="Click to see full details"
+                      className="hover:bg-slate-50/80 transition cursor-pointer"
+                    >
                       {/* Task & Brief */}
                       <td className="px-4 py-3 max-w-xs">
                         <div className="flex items-center gap-2">
                           <p className="font-bold text-slate-900 leading-snug">{task.title}</p>
+                          {canEditTask(task) && (
+                            <button
+                              type="button"
+                              onClick={() => openEdit(task)}
+                              className="shrink-0 p-0.5 text-slate-400 hover:text-[#8B2424] rounded cursor-pointer"
+                              title="Edit task"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {task.staleAlert && (
                             <span
                               className="text-[9px] font-bold text-amber-800 bg-amber-100 border border-amber-200 px-1.5 py-0.2 rounded shrink-0"
@@ -1105,6 +1255,21 @@ export default function TasksContentTab() {
                             <ExternalLink className="w-3 h-3" />
                             <span>View Asset / Link</span>
                           </a>
+                        )}
+                        {task.completionNote && (
+                          <p className="text-[11px] text-slate-600 mt-1 line-clamp-2" title={task.completionNote}>
+                            📝 {task.completionNote}
+                          </p>
+                        )}
+                        {(task.media?.length ?? 0) > 0 && (
+                          <div className="mt-1">
+                            <TaskMediaChips
+                              media={task.media}
+                              taskId={task._id}
+                              canRemove={(m) => isManagerOrAdmin || m.uploadedBy === user?.id}
+                              onRemoved={loadTasks}
+                            />
+                          </div>
                         )}
                       </td>
 
@@ -1245,13 +1410,23 @@ export default function TasksContentTab() {
                             📤 Submit
                           </button>
                         ) : task.status === 'Done' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleStatusChange(task._id, 'In Progress')}
-                            className="text-[11px] text-slate-400 hover:text-slate-700 underline cursor-pointer"
-                          >
-                            Reopen
-                          </button>
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setMediaTask({ task, mode: 'attach' })}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#8B2424] bg-[#F8E6E6]/60 hover:bg-[#F8E6E6] rounded-md cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                              Media
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStatusChange(task._id, 'In Progress')}
+                              className="text-[11px] text-slate-400 hover:text-slate-700 underline cursor-pointer"
+                            >
+                              Reopen
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-slate-400">-</span>
                         )}
@@ -1271,12 +1446,12 @@ export default function TasksContentTab() {
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
-                <Plus className="w-5 h-5 text-[#8B2424]" />
-                Create New Marketing Task
+                {editingTask ? <Pencil className="w-5 h-5 text-[#8B2424]" /> : <Plus className="w-5 h-5 text-[#8B2424]" />}
+                {editingTask ? 'Edit Marketing Task' : 'Create New Marketing Task'}
               </h3>
               <button
                 type="button"
-                onClick={() => setShowCreateModal(false)}
+                onClick={closeModal}
                 className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
               >
                 ✕
@@ -1350,7 +1525,7 @@ export default function TasksContentTab() {
                   <label className="block text-xs font-semibold text-slate-700">
                     Assignee (Team Member) *
                   </label>
-                  {user?.id && (
+                  {user?.id && (!editingTask || isManagerOrAdmin) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1366,7 +1541,10 @@ export default function TasksContentTab() {
 
                 {/* Combobox Trigger */}
                 <div
-                  onClick={() => setIsAssigneeDropdownOpen(!isAssigneeDropdownOpen)}
+                  onClick={() => {
+                    if (editingTask && !isManagerOrAdmin) return; // only a manager reassigns
+                    setIsAssigneeDropdownOpen(!isAssigneeDropdownOpen);
+                  }}
                   className="flex items-center justify-between w-full px-3 py-2 text-sm border border-slate-300 rounded-lg cursor-pointer bg-white hover:border-[#8B2424] transition focus-within:ring-2 focus-within:ring-[#8B2424]"
                 >
                   <div className="flex items-center gap-2 truncate">
@@ -1492,12 +1670,12 @@ export default function TasksContentTab() {
                           className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#8B2424]"
                         >
                           <option value="All">All Markets</option>
-                          <option value="Jaipur">Jaipur</option>
-                          <option value="Delhi NCR">Delhi NCR</option>
-                          <option value="Mumbai">Mumbai</option>
-                          <option value="Bangalore">Bangalore</option>
-                          <option value="Pune">Pune</option>
-                          <option value="Hyderabad">Hyderabad</option>
+                          {city !== 'All' && !CITY_OPTIONS.includes(city) && <option value={city}>{city}</option>}
+                          {CITY_OPTIONS.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
                         </select>
                       </div>
                     </div>
@@ -1521,7 +1699,7 @@ export default function TasksContentTab() {
               <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowCreateModal(false)}
+                  onClick={closeModal}
                   className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 transition cursor-pointer"
                 >
                   Cancel
@@ -1531,12 +1709,45 @@ export default function TasksContentTab() {
                   disabled={submitting}
                   className="px-4 py-2 bg-[#8B2424] hover:bg-[#721c1c] text-white rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
                 >
-                  {submitting ? 'Creating...' : 'Create Task'}
+                  {editingTask ? (submitting ? 'Saving...' : 'Save Changes') : submitting ? 'Creating...' : 'Create Task'}
                 </button>
               </div>
             </form>
           </div>
         </div>
+      )}
+
+      {detailTaskId &&
+        (() => {
+          const task = tasks.find((t) => t._id === detailTaskId);
+          if (!task) return null;
+          return (
+            <TaskDetailModal
+              task={task}
+              canEdit={canEditTask(task)}
+              canRemoveMedia={(m) => isManagerOrAdmin || m.uploadedBy === user?.id}
+              onClose={() => setDetailTaskId(null)}
+              onEdit={() => {
+                setDetailTaskId(null);
+                openEdit(task);
+              }}
+              onAddMedia={() => setMediaTask({ task, mode: 'attach' })}
+              onMarkDone={() => setMediaTask({ task, mode: 'complete' })}
+              onChanged={loadTasks}
+            />
+          );
+        })()}
+
+      {mediaTask && (
+        <CompleteTaskModal
+          task={mediaTask.task}
+          mode={mediaTask.mode}
+          onClose={() => setMediaTask(null)}
+          onSaved={() => {
+            setMediaTask(null);
+            void loadTasks();
+          }}
+        />
       )}
     </div>
   );

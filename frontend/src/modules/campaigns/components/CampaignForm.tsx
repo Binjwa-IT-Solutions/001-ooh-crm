@@ -4,12 +4,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getCampaignLeadOptions, getCampaignManagers } from "../api";
 import { INDIAN_STATES, citiesOfState } from "@/shared/india-locations";
 import { SearchSelect } from "@/shared/ui/search-select";
+import {
+  AddSiteModal,
+  siteLineTotals,
+  type SiteInvoiceLine,
+} from "@/modules/finance/components/AddSiteModal";
 
 const locationInputClass =
   "w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-gray-900 placeholder:text-gray-500 outline-none transition hover:border-[#8B2424] focus:border-[#8B2424] focus:ring-2 focus:ring-[#F9DADA]";
 
 import type {
   Campaign,
+  CampaignMediaType,
+  CampaignSiteItem,
   CampaignStatus,
   CreateCampaignPayload,
   LeadOption,
@@ -29,6 +36,7 @@ interface CampaignFormData {
   startDate: string;
   endDate: string;
   contractedValue: string;
+  mediaType: CampaignMediaType | "";
   status: CampaignStatus;
   assignedManager: string;
 }
@@ -57,6 +65,7 @@ function toFormData(
       startDate: "",
       endDate: "",
       contractedValue: "",
+      mediaType: "",
       status: "In Progress",
       assignedManager: "",
     };
@@ -85,9 +94,12 @@ function toFormData(
 
     endDate: campaign.endDate ? campaign.endDate.slice(0, 10) : "",
 
-    contractedValue: String(
-      (campaign.contractedValue || 0) / 100,
-    ),
+    // Stored in paise; the form works in rupees. A saved 0 shows as blank (optional field).
+    contractedValue: campaign.contractedValue
+      ? String(campaign.contractedValue / 100)
+      : "",
+
+    mediaType: campaign.mediaType || "",
 
     status:
       campaign.status === "Completed" || campaign.status === "Complete" || campaign.status === "Campaign End"
@@ -117,6 +129,12 @@ export default function CampaignForm({
     );
 
   const [error, setError] = useState("");
+  // Optional site cards (same "Add Site" popup as invoices).
+  const [siteItems, setSiteItems] = useState<CampaignSiteItem[]>(
+    () => campaign?.siteItems?.map((s) => ({ ...s })) ?? [],
+  );
+  const [siteModal, setSiteModal] = useState<null | "add" | "edit">(null);
+  const [siteNotice, setSiteNotice] = useState<string | null>(null);
   const [leads, setLeads] = useState<LeadOption[]>([]);
   const [managers, setManagers] = useState<ManagerOption[]>([]);
   const [selectedSites] = useState<string[]>(() => {
@@ -162,6 +180,41 @@ export default function CampaignForm({
 
   const isManualClient = form.leadId === MANUAL_CLIENT;
 
+  const siteTotals = siteItems.map(siteLineTotals);
+  const sitesGrandTotal = siteTotals.reduce((a, t) => a + t.total, 0);
+
+  /** Saved from the Add Site popup: keep the cards, and take the campaign dates from them. */
+  function handleSitesSaved(lines: SiteInvoiceLine[]) {
+    const next =
+      siteModal === "edit"
+        ? lines.map((l) => l.site)
+        : [...siteItems, ...lines.map((l) => l.site)];
+    setSiteItems(next);
+    setSiteModal(null);
+
+    const notes: string[] = [
+      `${next.length} site${next.length === 1 ? "" : "s"} on this campaign.`,
+    ];
+    // Start = earliest site start, End = latest site end (only sites with dates count).
+    const starts = next.filter((l) => l.hasCustomDates && l.startDate).map((l) => l.startDate).sort();
+    const ends = next.filter((l) => l.hasCustomDates && l.endDate).map((l) => l.endDate).sort();
+    if (starts.length && ends.length) {
+      setForm((current) => ({
+        ...current,
+        startDate: starts[0],
+        endDate: ends[ends.length - 1],
+      }));
+      notes.push("Start and End Date taken from the sites.");
+    }
+    // A blank Contracted Value takes the sites' total (incl. GST).
+    const total = next.map(siteLineTotals).reduce((a, t) => a + t.total, 0);
+    if (!form.contractedValue.trim() && total > 0) {
+      updateField("contractedValue", String(Math.round(total * 100) / 100));
+      notes.push("Contracted Value set to the sites' total.");
+    }
+    setSiteNotice(next.length ? notes.join(" ") : "All sites removed.");
+  }
+
   const cityOptions = useMemo(() => citiesOfState(form.state), [form.state]);
 
   function handleStateChange(next: string) {
@@ -193,12 +246,19 @@ export default function CampaignForm({
       (isManualClient && !form.clientName.trim()) ||
       !form.city.trim() ||
       !form.startDate ||
-      !form.endDate ||
-      !form.contractedValue
+      !form.endDate
     ) {
       setError(
         "Please fill all required fields.",
       );
+      return;
+    }
+
+    const contractedRupees = form.contractedValue.trim()
+      ? Number(form.contractedValue)
+      : 0;
+    if (!Number.isFinite(contractedRupees) || contractedRupees < 0) {
+      setError("Contracted Value must be a positive amount in rupees.");
       return;
     }
 
@@ -238,9 +298,11 @@ export default function CampaignForm({
         startDate: form.startDate,
         endDate: form.endDate,
         siteIds: selectedSites.length > 0 ? selectedSites : undefined,
-        contractedValue: Math.round(
-          Number(form.contractedValue) * 100,
-        ),
+        // Always sent, so removing every site clears them on the campaign too.
+        siteItems,
+        // Rupees typed in the form → paise for the API.
+        contractedValue: Math.round(contractedRupees * 100),
+        ...(form.mediaType ? { mediaType: form.mediaType } : {}),
         status: form.status,
         ...(form.assignedManager.trim()
           ? {
@@ -265,8 +327,10 @@ export default function CampaignForm({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-3xl overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl">
+    // The overlay scrolls (not the form body), so open dropdowns are never clipped.
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40">
+      <div className="flex min-h-full items-center justify-center p-4">
+      <div className="w-full max-w-3xl overflow-visible rounded-xl border border-gray-200 bg-white shadow-xl">
 
         {/* Header */}
         <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
@@ -294,7 +358,7 @@ export default function CampaignForm({
         </div>
 
         <form onSubmit={handleSubmit}>
-          <div className="max-h-[70vh] overflow-y-auto p-6">
+          <div className="p-6">
 
             {error && (
               <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-5 py-4">
@@ -401,16 +465,23 @@ export default function CampaignForm({
 
               {/* 8. Contracted Value */}
               <Input
-                label="Contracted Value"
+                label="Contracted Value (₹)"
                 type="number"
                 value={form.contractedValue}
-                required
-                placeholder="Enter amount"
+                placeholder="Enter amount in rupees (optional)"
                 onChange={(value) =>
                   updateField(
                     "contractedValue",
                     value,
                   )
+                }
+              />
+
+              {/* 8b. Media Type */}
+              <MediaTypeDropdown
+                value={form.mediaType}
+                onChange={(value) =>
+                  updateField("mediaType", value)
                 }
               />
 
@@ -461,10 +532,105 @@ export default function CampaignForm({
               />
 
             </div>
+
+            {/* Sites & Bill of Services (optional) — same popup as the invoice's Add Item */}
+            <div className="mt-6 rounded-xl border border-gray-200 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900">
+                    Sites &amp; Bill of Services{" "}
+                    <span className="font-normal text-gray-500">(optional)</span>
+                  </h3>
+                  <p className="mt-0.5 text-xs text-gray-500">
+                    Add the media sites like on an invoice. Sites with dates set the campaign&apos;s
+                    Start / End Date, and an invoice linked to this campaign fills its items from them.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  {siteItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSiteModal("edit")}
+                      className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-[#8B2424] hover:text-[#8B2424]"
+                    >
+                      Edit Sites
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSiteModal("add")}
+                    className="rounded-lg bg-[#F9DADA] px-3 py-1.5 text-xs font-semibold text-[#8B2424] transition hover:bg-[#F3C6C6]"
+                  >
+                    + Add Site
+                  </button>
+                </div>
+              </div>
+
+              {siteNotice && (
+                <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+                  {siteNotice}
+                </p>
+              )}
+
+              {siteItems.length === 0 ? (
+                <p className="mt-4 rounded-lg border border-dashed border-gray-200 py-5 text-center text-xs text-gray-500">
+                  No site added. Click <span className="font-semibold text-[#8B2424]">Add Site</span> to add media sites,
+                  or leave it empty and fill the dates above.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto rounded-lg border border-gray-100">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 text-[11px] uppercase tracking-wider text-gray-500">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">#</th>
+                        <th className="px-3 py-2 font-semibold">Site</th>
+                        <th className="px-3 py-2 font-semibold">Dates / Duration</th>
+                        <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                        <th className="px-3 py-2 text-right font-semibold">Rate (₹)</th>
+                        <th className="px-3 py-2 text-right font-semibold">Disc.</th>
+                        <th className="px-3 py-2 text-right font-semibold">Tax</th>
+                        <th className="px-3 py-2 text-right font-semibold">Amount (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 text-gray-700">
+                      {siteItems.map((site, i) => {
+                        const t = siteTotals[i];
+                        const when =
+                          site.hasCustomDates && site.startDate && site.endDate
+                            ? `${site.startDate} → ${site.endDate}`
+                            : site.days
+                              ? `${site.days} days`
+                              : "—";
+                        return (
+                          <tr key={i}>
+                            <td className="px-3 py-2 text-gray-400">{i + 1}</td>
+                            <td className="px-3 py-2 font-medium text-gray-900">{site.description}</td>
+                            <td className="px-3 py-2">{when}</td>
+                            <td className="px-3 py-2 text-right">{t.qty}</td>
+                            <td className="px-3 py-2 text-right">{inr(t.base)}</td>
+                            <td className="px-3 py-2 text-right">{site.discountPercent ? `${site.discountPercent}%` : "—"}</td>
+                            <td className="px-3 py-2 text-right">{site.taxPercent ?? 18}% {site.taxType ?? "GST"}</td>
+                            <td className="px-3 py-2 text-right font-semibold text-gray-900">{inr(t.total)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="bg-gray-50 font-semibold text-gray-900">
+                        <td colSpan={7} className="px-3 py-2 text-right">
+                          Total (incl. tax)
+                        </td>
+                        <td className="px-3 py-2 text-right">{inr(sitesGrandTotal)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-3 border-t border-gray-200 bg-gray-50 px-6 py-4">
+          <div className="flex items-center justify-end gap-3 rounded-b-xl border-t border-gray-200 bg-gray-50 px-6 py-4">
 
             <button
               type="button"
@@ -486,9 +652,20 @@ export default function CampaignForm({
           </div>
         </form>
       </div>
+      </div>
+
+      <AddSiteModal
+        open={siteModal !== null}
+        onClose={() => setSiteModal(null)}
+        onAdd={handleSitesSaved}
+        initialLines={siteModal === "edit" ? siteItems : undefined}
+      />
     </div>
   );
 }
+
+const inr = (n: number) =>
+  n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /* =========================
    Custom Date Picker
@@ -768,6 +945,7 @@ function StatusDropdown({
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const ref = useOutsideClose(() => setOpen(false));
 
   const options: CampaignStatus[] = [
     "In Progress",
@@ -794,7 +972,7 @@ function StatusDropdown({
   })();
 
   return (
-    <div className="relative">
+    <div ref={ref} className="relative">
       <label className="mb-1.5 block text-sm font-medium text-gray-900">
         Status
       </label>
@@ -839,6 +1017,97 @@ function StatusDropdown({
               </button>
             );
           })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Calls onClose when a mousedown lands outside the returned ref's element. */
+function useOutsideClose(onClose: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
+  useEffect(() => {
+    function handle(event: MouseEvent) {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        closeRef.current();
+      }
+    }
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, []);
+  return ref;
+}
+
+/* =========================
+   Media Type Dropdown (ATL / BTL)
+========================= */
+
+const MEDIA_TYPE_OPTIONS: { value: CampaignMediaType; label: string }[] = [
+  { value: "ATL", label: "ATL (Above the line)" },
+  { value: "BTL", label: "BTL (Below the line)" },
+];
+
+function MediaTypeDropdown({
+  value,
+  onChange,
+}: {
+  value: CampaignMediaType | "";
+  onChange: (value: CampaignMediaType | "") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useOutsideClose(() => setOpen(false));
+  const selected = MEDIA_TYPE_OPTIONS.find((o) => o.value === value);
+
+  return (
+    <div ref={ref} className="relative">
+      <label className="mb-1.5 block text-sm font-medium text-gray-900">
+        Media Type
+      </label>
+
+      <button
+        type="button"
+        onClick={() => setOpen((previous) => !previous)}
+        className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-left text-gray-900 outline-none transition hover:border-[#8B2424] focus:border-[#8B2424] focus:ring-2 focus:ring-[#F9DADA]"
+      >
+        <span className={selected ? "text-gray-900" : "text-gray-400"}>
+          {selected ? selected.label : "Select media type (optional)"}
+        </span>
+        <span className="text-gray-500">▾</span>
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 z-50 mt-1 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg">
+          <button
+            type="button"
+            onClick={() => {
+              onChange("");
+              setOpen(false);
+            }}
+            className="block w-full cursor-pointer px-4 py-2.5 text-left text-sm text-gray-500 transition hover:bg-[#F9DADA] hover:text-[#8B2424]"
+          >
+            None
+          </button>
+          {MEDIA_TYPE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => {
+                onChange(option.value);
+                setOpen(false);
+              }}
+              className={`block w-full cursor-pointer px-4 py-2.5 text-left text-sm transition ${
+                value === option.value
+                  ? "bg-[#A8333B] text-[#F9DADA]"
+                  : "bg-white text-gray-900 hover:bg-[#F9DADA] hover:text-[#8B2424]"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       )}
     </div>

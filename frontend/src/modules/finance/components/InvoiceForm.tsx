@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { invoicesApi, bankAccountsApi, partiesApi, type FinanceParty } from '../api';
 import { PartyPicker, type PickedParty } from './PartyPicker';
-import { AddSiteModal, type SiteInvoiceLine, type SiteLine } from './AddSiteModal';
+import { AddSiteModal, toInvoiceLine, type SiteInvoiceLine, type SiteLine } from './AddSiteModal';
 import { rateRoundingPaise, taxBreakdown, taxLabel, taxSplitText, type InvoiceTaxType } from '../tax';
 import VendorForm, { type VendorFormExtras } from '@/modules/vendors/components/VendorForm';
 import { toVendorPayload } from '@/modules/vendors/validation';
@@ -64,12 +64,16 @@ interface InvoiceFormProps {
 export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isEdit = false }: InvoiceFormProps) {
   const router = useRouter();
   const { hasPermission } = useAuth();
-  const canCreateParty = hasPermission('finance.manage');
+  // The Operations Manager (finance.create_proforma) may make Proforma Invoices only.
+  const proformaOnly = !hasPermission('finance.manage');
+  const canCreateParty = hasPermission('finance.manage') || hasPermission('finance.create_proforma');
 
   // Invoice basic info
-  const [type, setType] = useState<InvoiceType>(initialInvoice?.type || defaultType);
+  const [type, setType] = useState<InvoiceType>(
+    initialInvoice?.type || (proformaOnly ? 'proforma' : defaultType)
+  );
   const [invoicePrefix, setInvoicePrefix] = useState(
-    initialInvoice?.invoicePrefix || (defaultType === 'proforma' ? 'PI-TEST' : 'INV-TEST')
+    initialInvoice?.invoicePrefix || (proformaOnly || defaultType === 'proforma' ? 'PI-TEST' : 'INV-TEST')
   );
   const [invoiceNumber, setInvoiceNumber] = useState(initialInvoice?.invoiceNumber || '');
   const [status, setStatus] = useState<InvoiceStatus>(initialInvoice?.status || 'Draft');
@@ -200,7 +204,18 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
   const [editNote, setEditNote] = useState('');
 
   // Dropdown lists
-  const [campaigns, setCampaigns] = useState<Array<{ id: string; _id?: string; name: string; campaignCode?: string }>>([]);
+  const [campaigns, setCampaigns] = useState<
+    Array<{
+      id: string;
+      _id?: string;
+      name: string;
+      campaignCode?: string;
+      clientName?: string;
+      leadId?: string | { _id?: string; companyName?: string } | null;
+      /** Site cards saved on the campaign (Add Site popup). */
+      siteItems?: SiteLine[];
+    }>
+  >([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('');
   const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -390,6 +405,58 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
   };
 
   const siteRowsForEdit = items.filter((i) => i.site).map((i) => i.site as SiteLine);
+
+  /**
+   * Picking a campaign fills the invoice from it: its sites become the items (replacing the
+   * site rows, after a confirm if there are any) and its client is selected when no party is.
+   * Everything stays editable; the user only checks what's left.
+   */
+  const handleCampaignChange = async (id: string) => {
+    setCampaignId(id);
+    if (!id) return;
+    const campaign = campaigns.find((c) => (c._id || c.id) === id);
+    if (!campaign) return;
+    const notes: string[] = [];
+
+    const sites = campaign.siteItems || [];
+    if (sites.length) {
+      const hasSiteRows = items.some((i) => i.site);
+      const replace =
+        !hasSiteRows ||
+        window.confirm(
+          `Replace the sites on this invoice with the ${sites.length} site${sites.length === 1 ? '' : 's'} of ${campaign.name}?`
+        );
+      if (replace) {
+        const isBlank = (i: LineItemState) => !i.site && !i.name.trim() && !Number(i.rateRupees);
+        const keep = items.filter((i) => !i.site && !isBlank(i));
+        replaceItems([...keep, ...sites.map((site) => siteRowFrom(toInvoiceLine(site)))]);
+        notes.push(`${sites.length} site${sites.length === 1 ? '' : 's'} loaded from the campaign.`);
+      }
+    }
+
+    if (!partyId) {
+      const lead = campaign.leadId && typeof campaign.leadId === 'object' ? campaign.leadId : null;
+      const leadId = lead ? lead._id : typeof campaign.leadId === 'string' ? campaign.leadId : '';
+      const clientName = (lead?.companyName || campaign.clientName || '').trim();
+      if (clientName) {
+        try {
+          const res = await partiesApi.options(clientName);
+          const { parties = [], leads = [] } = res.data || {};
+          const sameName = (n?: string) => (n || '').trim().toLowerCase() === clientName.toLowerCase();
+          const party = parties.find((pt) => sameName(pt.name));
+          const matchLead = leads.find((l) => l.id === leadId) || leads.find((l) => sameName(l.companyName));
+          if (party) handleSelectParty({ kind: 'party', party });
+          else if (matchLead) handleSelectParty({ kind: 'lead', lead: matchLead });
+          if (party || matchLead) notes.push(`Client "${clientName}" selected.`);
+          else notes.push(`Client "${clientName}" not found as a party — please select it.`);
+        } catch {
+          notes.push('Could not load the campaign client — please select it.');
+        }
+      }
+    }
+
+    if (notes.length) setSiteNotice(`${notes.join(' ')} Please check the remaining details.`);
+  };
 
   const handleRemoveItem = (index: number) => {
     setItems((prev) => prev.filter((_, i) => i !== index));
@@ -586,6 +653,30 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
     }
   };
 
+  // View-only users (Operations Executive), and proforma-only users on a Sales Invoice,
+  // can't use this form; the API would refuse the save anyway.
+  const formBlocked =
+    !canCreateParty || (proformaOnly && (initialInvoice?.type ?? type) !== 'proforma');
+  if (formBlocked) {
+    return (
+      <div className="mx-auto max-w-lg rounded-xl border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-900">
+        <p className="font-semibold">Read-Only Access</p>
+        <p className="mt-1 text-xs">
+          {canCreateParty
+            ? 'You can create and edit Proforma Invoices only. Sales Invoices are managed by Finance.'
+            : 'You can view invoices, but not create or edit them.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => router.push('/finance/invoices')}
+          className="mt-3 text-xs font-semibold text-[#6E1D1D] hover:underline"
+        >
+          Back to Invoices
+        </button>
+      </div>
+    );
+  }
+
   return (
     <>
       <form onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-16">
@@ -610,8 +701,8 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Type Toggle */}
-          {!isEdit && (
+          {/* Type Toggle (not for proforma-only users) */}
+          {!isEdit && !proformaOnly && (
             <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
               <button
                 type="button"
@@ -912,7 +1003,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
               <label className="block text-xs font-semibold text-slate-700 mb-1">Link to Campaign (Optional)</label>
               <select
                 value={campaignId}
-                onChange={(e) => setCampaignId(e.target.value)}
+                onChange={(e) => handleCampaignChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#6E1D1D] outline-none"
               >
                 <option value="">-- No Campaign Linked --</option>
@@ -920,6 +1011,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                   <option key={c._id || c.id} value={c._id || c.id}>
                     {c.campaignCode ? `[${c.campaignCode}] ` : ''}
                     {c.name}
+                    {c.siteItems?.length ? ` · ${c.siteItems.length} site${c.siteItems.length === 1 ? '' : 's'}` : ''}
                   </option>
                 ))}
               </select>

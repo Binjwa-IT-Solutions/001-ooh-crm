@@ -1,3 +1,5 @@
+import type { SiteLine } from "@/modules/finance/components/AddSiteModal";
+
 export type CampaignStatus =
   | "In Progress"
   | "Campaign Live"
@@ -37,14 +39,22 @@ export interface CampaignManager {
   role?: string;
 }
 
+/** A site (ATR) linked to a campaign, as the campaign API returns it. */
+/** A site card from the campaign form's "Add Site" popup (same as on invoices). */
+export type CampaignSiteItem = SiteLine;
+
 export interface CampaignSite {
   _id: string;
-  name?: string;
-  code?: string;
+  atrNo?: string;
+  location?: string;
   city?: string;
-  type?: string;
-  size?: string;
-  baseCostPerDay?: number;
+  state?: string;
+  mediaType?: string;
+  quantity?: number;
+  vendorName?: string;
+  availability?: string;
+  startDate?: string | null;
+  endDate?: string | null;
 }
 
 export interface Campaign {
@@ -90,6 +100,11 @@ export interface Campaign {
     | CampaignSite[];
 
   contractedValue: number;
+
+  mediaType?: CampaignMediaType;
+
+  /** Optional site cards; an invoice linked to the campaign loads them as its lines. */
+  siteItems?: CampaignSiteItem[];
 
   status: CampaignStatus;
 
@@ -167,6 +182,11 @@ export interface CreateCampaignPayload {
 
   contractedValue: number;
 
+  mediaType?: CampaignMediaType;
+
+  /** Optional site cards; an invoice linked to the campaign loads them as its lines. */
+  siteItems?: CampaignSiteItem[];
+
   status: CampaignStatus;
 
   assignedManager?: string;
@@ -190,3 +210,5 @@ export interface CampaignResponse {
 
   data: Campaign;
 }
+/** ATL (above the line) or BTL (below the line). */
+export type CampaignMediaType = "ATL" | "BTL";

@@ -131,6 +131,8 @@ export interface PurchaseOrder {
   subtotal?: number;
   gstRate?: number;
   gstAmount?: number;
+  /** Rupees, ±: Round Off added to subtotal + tax. */
+  roundOff?: number;
   companyName?: string;
   companyAddress?: string;
   companyGstin?: string;
@@ -205,6 +207,8 @@ export interface PurchaseOrderFormData {
   subtotal?: number;
   gstRate?: number;
   gstAmount?: number;
+  /** Rupees, ±: Round Off added to subtotal + tax. */
+  roundOff?: number;
   companyName?: string;
   companyAddress?: string;
   companyGstin?: string;

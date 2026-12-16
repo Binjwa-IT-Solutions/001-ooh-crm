@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { Invoice } from '../types';
 import { invoicesApi } from '../api';
+import { useInvoiceAccess } from '../invoice-access';
 import { formatPaiseAmount, formatDate } from '../utils/formatters';
 import { InvoiceEditHistoryModal } from './InvoiceEditHistoryModal';
 import { PaymentInModal } from './PaymentInModal';
@@ -44,6 +45,9 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
   const companyAddressLines = useCompanyAddressLines();
   const companyBank = useDocumentBank();
   const router = useRouter();
+  // The Operations team views invoices; only Finance converts, records payments, duplicates or
+  // deletes. The Ops Manager may edit Proforma Invoices.
+  const access = useInvoiceAccess();
   const pathname = usePathname();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -159,7 +163,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Convert to Tax Invoice (for Proforma) */}
-          {isProforma && (
+          {isProforma && access.canConvertProforma && (
             <button
               type="button"
               onClick={handleConvert}
@@ -174,7 +178,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
 
           {/* Record Payment In — sales invoices only (a proforma is just a reference
               estimate; payments go on the tax invoice it is converted into) */}
-          {!isProforma && !isFullyPaid && invoice.status !== 'Cancelled' && (
+          {!isProforma && !isFullyPaid && invoice.status !== 'Cancelled' && access.canRecordPaymentIn && (
             <button
               type="button"
               onClick={() => setPaymentModalOpen(true)}
@@ -217,15 +221,17 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
           </button>
 
           {/* Duplicate */}
-          <button
-            type="button"
-            onClick={handleDuplicate}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs transition-colors"
-            title="Duplicate Invoice"
-          >
-            <Copy className="h-4 w-4 text-slate-500" />
-            Duplicate
-          </button>
+          {access.canDuplicate && (
+            <button
+              type="button"
+              onClick={handleDuplicate}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs transition-colors"
+              title="Duplicate Invoice"
+            >
+              <Copy className="h-4 w-4 text-slate-500" />
+              Duplicate
+            </button>
+          )}
 
           {/* Edit History */}
           <button
@@ -239,23 +245,27 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
           </button>
 
           {/* Edit */}
-          <Link
-            href={isProforma ? `/finance/proforma-invoices/${invoice.id}/edit` : `/finance/invoices/${invoice.id}/edit`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs transition-colors"
-          >
-            <Edit className="h-4 w-4 text-slate-500" />
-            Edit
-          </Link>
+          {access.canEditInvoice(invoice.type) && (
+            <Link
+              href={isProforma ? `/finance/proforma-invoices/${invoice.id}/edit` : `/finance/invoices/${invoice.id}/edit`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs transition-colors"
+            >
+              <Edit className="h-4 w-4 text-slate-500" />
+              Edit
+            </Link>
+          )}
 
           {/* Delete */}
-          <button
-            type="button"
-            onClick={() => setDeleteConfirmOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 shadow-2xs transition-colors"
-            title="Delete invoice"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          {access.canDeleteInvoice && (
+            <button
+              type="button"
+              onClick={() => setDeleteConfirmOpen(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 shadow-2xs transition-colors"
+              title="Delete invoice"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -688,7 +698,7 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
         ) : (
           <div className="py-6 text-center text-xs text-slate-500">
             No payments recorded against this invoice yet.
-            {!isFullyPaid && (
+            {!isFullyPaid && access.canRecordPaymentIn && (
               <div className="mt-2">
                 <button
                   type="button"

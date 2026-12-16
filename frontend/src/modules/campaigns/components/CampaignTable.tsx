@@ -901,12 +901,13 @@ function formatDate(value: string) {
   });
 }
 
-function formatValue(value: number) {
+/** Contracted value is stored in paise; show it in rupees. */
+function formatValue(paise: number) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 0,
-  }).format(value);
+  }).format((paise || 0) / 100);
 }
 
 function getLeadDisplayName(

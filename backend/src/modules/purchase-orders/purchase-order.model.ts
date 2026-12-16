@@ -100,7 +100,9 @@ export interface IPurchaseOrder extends BaseDocument {
   subtotal?: number;
   /** Rupees: total tax (CGST + SGST + IGST). */
   gstAmount?: number;
-  /** Rupees: subtotal + tax. */
+  /** Rupees, ±: rounding to the whole rupee (or typed), added to subtotal + tax. */
+  roundOff?: number;
+  /** Rupees: subtotal + tax + round off. */
   totalAmount: number;
   status: PurchaseOrderStatus;
   issuedAt?: Date;
@@ -331,6 +333,7 @@ const purchaseOrderSchema = new Schema<IPurchaseOrder>(
 
     subtotal: { type: Number, default: 0, min: 0 },
     gstAmount: { type: Number, default: 0, min: 0 },
+    roundOff: { type: Number, default: 0 },
 
     totalAmount: {
       type: Number,

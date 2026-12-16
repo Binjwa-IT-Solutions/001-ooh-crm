@@ -15,6 +15,7 @@ import { HrDashboard } from '@/modules/dashboard/components/HrDashboard';
 import { OpsDashboard } from '@/modules/dashboard/components/OpsDashboard';
 import { MyDayPanel } from '@/modules/dashboard/components/MyDayPanel';
 import { SalesAgentDashboard } from '@/modules/dashboard/components/SalesAgentDashboard';
+import { MarketingDashboard } from '@/modules/dashboard/components/MarketingDashboard';
 import { SectionTitle } from '@/modules/dashboard/components/dashboard-kit';
 import { RefreshCw, Calendar, AlertCircle } from 'lucide-react';
 
@@ -22,10 +23,11 @@ import { RefreshCw, Calendar, AlertCircle } from 'lucide-react';
  * One dashboard route, a view per role:
  *
  *   finance                    → Finance dashboard
- *   hr                         → HR desk            + My day
- *   ops                        → Operations desk    + My day
+ *   hr                         → My day + HR desk
+ *   ops                        → My day + Operations desk
  *   employee                   → My day (full)
  *   sales_agent                → Sales workspace (pipeline, follow-ups, quotations) + My day
+ *   marketing_*                → My day + Marketing desk (tasks, daily logs; budget for managers)
  *   admin / manager            → Business & finance overview (+ My day for manager)
  */
 export default function DashboardPage() {
@@ -43,15 +45,22 @@ export default function DashboardPage() {
       <div key={refreshKey} className="space-y-8">
         {user.role === 'hr' && (
           <>
-            <HrDashboard />
             <MyDayPanel compact />
+            <HrDashboard />
           </>
         )}
 
         {(user.role === 'ops' || user.role === 'ops_manager') && (
           <>
-            <OpsDashboard />
             <MyDayPanel compact />
+            <OpsDashboard />
+          </>
+        )}
+
+        {(user.role === 'marketing_executive' || user.role === 'marketing_manager') && (
+          <>
+            <MyDayPanel compact />
+            <MarketingDashboard />
           </>
         )}
 

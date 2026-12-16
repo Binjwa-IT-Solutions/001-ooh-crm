@@ -143,6 +143,8 @@ export const PERMISSIONS = [
   'finance.create_payment_in',
   'finance.create_payment_out',
   'finance.view_payments',
+  // Create / edit Proforma Invoices only (no Sales Invoices, no converting). Operations Manager.
+  'finance.create_proforma',
   'finance.update_payment',
   'finance.delete_payment',
   'finance.reconcile_payment',
@@ -216,7 +218,11 @@ const OPS_EXECUTIVE: Permission[] = [
   'bookings.manage',
   'vendors.view',
   'vendors.manage',
-  // Purchase Orders hidden from the Operations team for now.
+  // Invoices page (Finance & Analytics) is view-only for the Operations team: Sales /
+  // Proforma Invoices (finance.view_payments) and Purchase Orders / Invoices
+  // (purchase_orders.view). The Operations "Purchase Orders" page stays hidden in the sidebar.
+  'finance.view_payments',
+  'purchase_orders.view',
   'campaigns.view',
   'campaigns.manage',
   'tasks.view',
@@ -249,7 +255,16 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
 
   // Operations Manager: an Operations Executive who also sees their team's ATRs + performance
   // and their department's attendance (times / breaks only).
-  ops_manager: [...OPS_EXECUTIVE, 'sites.performance', 'attendance.view_team'],
+  // On the Invoices page they can also create Proforma Invoices and Purchase Orders, but not
+  // Sales / Purchase Invoices, and they can't convert Proforma → Sales or PO → Purchase Invoice
+  // (those need finance.manage; see invoice.controller.ts and purchase-order.routes.ts).
+  ops_manager: [
+    ...OPS_EXECUTIVE,
+    'sites.performance',
+    'attendance.view_team',
+    'finance.create_proforma',
+    'purchase_orders.manage',
+  ],
 
   // Marketing Executive: own daily logs and tasks in the Marketing Hub
   marketing_executive: MARKETING_EXECUTIVE,

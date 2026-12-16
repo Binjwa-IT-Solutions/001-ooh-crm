@@ -148,6 +148,11 @@ export async function issuePurchaseOrder(
 /**
  * Cancel purchase order
  */
+/** Soft delete (Finance), like deleting a Sales / Proforma Invoice. Refused while it has vendor payments. */
+export async function deletePurchaseOrder(id: string) {
+  return api.delete<{ success: boolean; message?: string }>(`/api/purchase-orders/${id}`);
+}
+
 export async function cancelPurchaseOrder(
   id: string,
 ): Promise<PurchaseOrderResponse> {

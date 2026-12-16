@@ -30,6 +30,7 @@ function ShareIcon({ className = "h-4 w-4" }: { className?: string }) {
 }
 
 import { isPurchaseInvoice, purchaseDocNumber, type PurchaseOrder } from "../types";
+import { poBreakdown, signedRupees } from "../totals";
 import { useCompanySignature } from "@/shared/document-signature";
 import { useCompanyAddressLines } from '@/shared/company-profile';
 import {
@@ -144,22 +145,10 @@ export default function PurchaseOrderDocument({
           },
         ];
 
-  const subtotal =
-    order.subtotal ??
-    items.reduce(
-      (sum, it) =>
-        sum +
-        (it.amount ??
-          Math.max(
-            0,
-            (it.qty || 1) * (it.rate || it.ratePerDay || 0) - (it.discount || 0),
-          )),
-      0,
-    );
-
-  const gstRate = order.gstRate ?? (items[0]?.tax || 18);
-  const gstAmount = order.gstAmount ?? Math.round((subtotal * gstRate) / 100);
-  const totalAmount = order.totalAmount || subtotal + gstAmount;
+  const figures = poBreakdown({ ...order, lineItems: items });
+  const totalAmount = figures.total;
+  const money = (n: number) =>
+    n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const vendorName = getVendorName(order.vendorId, order.vendorName);
   const campaignName = getCampaignName(order.campaignId, order.campaignName);
@@ -433,14 +422,8 @@ export default function PurchaseOrderDocument({
               </thead>
 
               <tbody className="divide-y divide-gray-200">
-                {items.map((item, idx) => {
-                  const qty = item.qty || item.days || 1;
+                {figures.lines.map(({ it: item, qty, rate, disc, taxPct: tax, taxType, taxable: amount }, idx) => {
                   const unit = item.unit || "PCS";
-                  const rate = item.rate || item.ratePerDay || 0;
-                  const disc = item.discount || 0;
-                  const tax = item.tax || 18;
-                  const amount =
-                    item.amount ?? Math.max(0, qty * rate - disc);
 
                   return (
                     <tr key={idx} className="divide-x divide-gray-200">
@@ -464,19 +447,19 @@ export default function PurchaseOrderDocument({
                       </td>
 
                       <td className="px-3.5 py-2.5 text-right font-medium">
-                        {rate.toLocaleString("en-IN")}
+                        {money(rate)}
                       </td>
 
                       <td className="px-3.5 py-2.5 text-right text-gray-600">
-                        {disc}
+                        {disc ? money(disc) : "0"}
                       </td>
 
                       <td className="px-3.5 py-2.5 text-center text-gray-700">
-                        {tax}%
+                        {tax}%{tax > 0 && <span className="block text-[10px] text-gray-500">{taxType === "IGST" ? "IGST" : "CGST+SGST"}</span>}
                       </td>
 
                       <td className="px-3.5 py-2.5 text-right font-bold text-gray-900">
-                        {amount.toLocaleString("en-IN")}
+                        {money(amount)}
                       </td>
                     </tr>
                   );
@@ -488,28 +471,70 @@ export default function PurchaseOrderDocument({
                 <tr className="border-b border-gray-200">
                   <td colSpan={5} className="border-r border-gray-200"></td>
                   <td className="px-3 py-2 text-right border-r border-gray-200 font-bold">
-                    Subtotal
+                    Sub Total (Qty × Rate)
                   </td>
                   <td className="px-3 py-2 text-right font-bold text-gray-900">
-                    {subtotal.toLocaleString("en-IN")}
+                    {money(figures.gross)}
                   </td>
                 </tr>
+                {figures.discount > 0 && (
                 <tr className="border-b border-gray-200">
                   <td colSpan={5} className="border-r border-gray-200"></td>
                   <td className="px-3 py-2 text-right border-r border-gray-200 font-bold">
-                    GST (18%)
+                    Discount
                   </td>
                   <td className="px-3 py-2 text-right font-bold text-gray-900">
-                    {gstAmount.toLocaleString("en-IN")}
+                    −{money(figures.discount)}
                   </td>
                 </tr>
+                )}
+                <tr className="border-b border-gray-200">
+                  <td colSpan={5} className="border-r border-gray-200"></td>
+                  <td className="px-3 py-2 text-right border-r border-gray-200 font-bold">
+                    Taxable Amount
+                  </td>
+                  <td className="px-3 py-2 text-right font-bold text-gray-900">
+                    {money(figures.taxable)}
+                  </td>
+                </tr>
+                {figures.taxRows.map((t) => (
+                  <tr key={t.label} className="border-b border-gray-200">
+                    <td colSpan={5} className="border-r border-gray-200"></td>
+                    <td className="px-3 py-2 text-right border-r border-gray-200 font-bold">
+                      {t.label}
+                    </td>
+                    <td className="px-3 py-2 text-right font-bold text-gray-900">
+                      {money(t.amount)}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="border-b border-gray-200">
+                  <td colSpan={5} className="border-r border-gray-200"></td>
+                  <td className="px-3 py-2 text-right border-r border-gray-200 font-bold">
+                    Total Tax
+                  </td>
+                  <td className="px-3 py-2 text-right font-bold text-gray-900">
+                    {money(figures.totalTax)}
+                  </td>
+                </tr>
+                {figures.roundOff !== 0 && (
+                <tr className="border-b border-gray-200">
+                  <td colSpan={5} className="border-r border-gray-200"></td>
+                  <td className="px-3 py-2 text-right border-r border-gray-200 font-bold">
+                    Round Off
+                  </td>
+                  <td className="px-3 py-2 text-right font-bold text-gray-900">
+                    {signedRupees(figures.roundOff)}
+                  </td>
+                </tr>
+                )}
                 <tr className="bg-gray-100 font-bold text-sm">
                   <td colSpan={5} className="border-r border-gray-200"></td>
                   <td className="px-3 py-2 text-right border-r border-gray-200">
                     Total Amount
                   </td>
                   <td className="px-3 py-2 text-right text-gray-900">
-                    {totalAmount.toLocaleString("en-IN")}
+                    {money(totalAmount)}
                   </td>
                 </tr>
               </tfoot>

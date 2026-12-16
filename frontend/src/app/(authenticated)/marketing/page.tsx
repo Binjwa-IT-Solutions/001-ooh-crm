@@ -24,7 +24,12 @@ export default function MarketingHubPage() {
   const [activeTab, setActiveTab] = useState<TabKey>('logs');
 
   useEffect(() => {
-    if (isManagerOrAdmin) {
+    // ?tab=logs|tasks|overview|budget (links from the dashboard); manager-only tabs need marketing.manage.
+    const requested = new URLSearchParams(window.location.search).get('tab') as TabKey | null;
+    const managerOnly: TabKey[] = ['overview', 'budget'];
+    if (requested && ['overview', 'logs', 'tasks', 'budget'].includes(requested) && (isManagerOrAdmin || !managerOnly.includes(requested))) {
+      setActiveTab(requested);
+    } else if (isManagerOrAdmin) {
       setActiveTab('overview');
     } else {
       setActiveTab('logs');
@@ -90,23 +95,6 @@ export default function MarketingHubPage() {
               </p>
             </div>
           </div>
-        </div>
-
-        {/* Current User & Role Mode Badge */}
-        <div className="flex items-center gap-2">
-          <div className="text-right">
-            <p className="text-xs font-bold text-slate-800">{user?.name || 'User'}</p>
-            <p className="text-[10px] text-slate-400 capitalize">{user?.designation || user?.role || 'Guest'}</p>
-          </div>
-          <span
-            className={`px-3 py-1 rounded-lg text-xs font-bold border shadow-xs ${
-              isManagerOrAdmin
-                ? 'bg-[#F8E6E6] border-[#8B2424]/30 text-[#8B2424]'
-                : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-            }`}
-          >
-            {isManagerOrAdmin ? '👑 Management Mode' : '🎨 Contributor Mode'}
-          </span>
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../../../core/auth/auth-middleware.js';
-import { requirePermission } from '../../../core/rbac/index.js';
+import { requireAnyPermission, requirePermission } from '../../../core/rbac/index.js';
 import { FinanceController } from '../controllers/finance.controller.js';
 import { InvoiceController } from '../controllers/invoice.controller.js';
 import { ExpenseController } from '../controllers/expense.controller.js';
@@ -20,10 +20,11 @@ router.get('/invoices/public/:token/pdf', InvoiceController.downloadPublicPdf);
 // ============================================================================
 // Sales & Proforma Invoices
 // ============================================================================
+// finance.create_proforma (Operations Manager): proforma only — enforced in the controller.
 router.post(
   '/invoices',
   requireAuth,
-  requirePermission('finance.manage'),
+  requireAnyPermission('finance.manage', 'finance.create_proforma'),
   InvoiceController.createInvoice
 );
 
@@ -44,7 +45,7 @@ router.get(
 router.patch(
   '/invoices/:id',
   requireAuth,
-  requirePermission('finance.manage'),
+  requireAnyPermission('finance.manage', 'finance.create_proforma'),
   InvoiceController.updateInvoice
 );
 
@@ -99,17 +100,18 @@ router.get(
   clientController.options
 );
 
+// "Create Party" on the invoice form — also from a Proforma Invoice (finance.create_proforma).
 router.post(
   '/parties',
   requireAuth,
-  requirePermission('finance.manage'),
+  requireAnyPermission('finance.manage', 'finance.create_proforma'),
   clientController.create
 );
 
 router.post(
   '/parties/:id/documents',
   requireAuth,
-  requirePermission('finance.manage'),
+  requireAnyPermission('finance.manage', 'finance.create_proforma'),
   uploadMany('files', 10, VENDOR_DOCUMENT_MIME_TYPES),
   clientController.addDocuments
 );

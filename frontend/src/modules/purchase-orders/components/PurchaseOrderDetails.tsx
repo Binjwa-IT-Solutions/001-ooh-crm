@@ -19,8 +19,9 @@ import {
 
 import { Modal } from "@/shared/ui";
 import { toErrorMessage } from "@/shared/api/errors";
+import { poBreakdown, signedRupees } from "../totals";
 import { useAuth } from "@/shared/auth/auth-context";
-import { taxBreakdown, taxLabel, type InvoiceTaxType } from "@/modules/finance/tax";
+import { taxLabel } from "@/modules/finance/tax";
 
 import {
   convertToPurchaseInvoice,
@@ -76,11 +77,15 @@ export default function PurchaseOrderDetails({
   onOrderUpdated,
 }: Props) {
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("purchase_orders.manage") || hasPermission("finance.manage");
-  const canPay = hasPermission("purchase_orders.manage") || hasPermission("finance.create_payment_out");
-  const canDeletePayment = hasPermission("purchase_orders.manage") || hasPermission("finance.delete_payment");
-  const canSeeInvoices = hasPermission("finance.view_payments");
   const isPI = isPurchaseInvoice(order);
+  // Purchase Orders: purchase_orders.manage (e.g. the Operations Manager) or Finance.
+  // Purchase Invoices, PO → PI conversion and vendor payments: Finance only.
+  const isFinance = hasPermission("finance.manage");
+  const canManage = isPI ? isFinance : hasPermission("purchase_orders.manage") || isFinance;
+  const canConvert = isFinance;
+  const canPay = hasPermission("finance.create_payment_out");
+  const canDeletePayment = hasPermission("finance.delete_payment");
+  const canSeeInvoices = hasPermission("finance.view_payments");
   const docNumber = purchaseDocNumber(order) || order.pricingId || "";
   const [convertOpen, setConvertOpen] = useState(false);
 
@@ -110,21 +115,13 @@ export default function PurchaseOrderDetails({
 
   /* ------------------------------------------------------------- Amounts */
 
-  const items = order.lineItems ?? [];
-  const lines = items.map((it) => {
-    const qty = it.qty || 1;
-    const rate = it.rate ?? it.ratePerDay ?? (it.negotiatedRatePerDay || 0) * (it.days || 1);
-    const gross = rate * qty;
-    const disc = it.discount || 0;
-    const amount = it.amount ?? Math.max(0, gross - disc);
-    const taxPct = it.tax ?? 0;
-    const taxType: InvoiceTaxType = it.taxType === "IGST" ? "IGST" : "GST";
-    return { it, qty, rate, gross, disc, amount, taxPct, taxType, tax: (amount * taxPct) / 100 };
-  });
-  const subtotal = order.subtotal ?? lines.reduce((s, l) => s + l.amount, 0);
-  const totalTax = order.gstAmount ?? lines.reduce((s, l) => s + l.tax, 0);
-  const totalAmount = order.totalAmount || subtotal + totalTax;
-  const taxRows = taxBreakdown(lines.map((l) => ({ rate: l.taxPct, type: l.taxType, tax: l.tax })));
+  // Full price calculation (same as the form): Qty × Rate, discount, taxable, tax, Round Off.
+  const breakdown = poBreakdown(order);
+  const lines = breakdown.lines;
+  const subtotal = breakdown.taxable;
+  const totalTax = breakdown.totalTax;
+  const totalAmount = breakdown.total;
+  const taxRows = breakdown.taxRows;
 
   const paid = payments.length || !paymentsLoading ? payments.reduce((s, p) => s + p.amount, 0) : order.paidAmount || 0;
   const balance = Math.max(0, Math.round((totalAmount - paid) * 100) / 100);
@@ -251,7 +248,7 @@ export default function PurchaseOrderDetails({
               </button>
             </>
           )}
-          {!isPI && payable && canManage && (
+          {!isPI && payable && canConvert && (
             <button
               type="button"
               onClick={() => {
@@ -444,6 +441,7 @@ export default function PurchaseOrderDetails({
                 <th className="w-14 px-5 py-3 text-center">S.No.</th>
                 <th className="min-w-[200px] px-5 py-3">Item / Service</th>
                 <th className="px-5 py-3">HSN/SAC</th>
+                <th className="px-5 py-3 text-right">Qty</th>
                 <th className="px-5 py-3 text-right">Rate (₹)</th>
                 <th className="px-5 py-3 text-right">Discount (₹)</th>
                 <th className="px-5 py-3">Tax</th>
@@ -453,7 +451,7 @@ export default function PurchaseOrderDetails({
             <tbody className="divide-y divide-slate-100 text-sm">
               {lines.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-sm text-slate-400">
+                  <td colSpan={8} className="px-5 py-8 text-center text-sm text-slate-400">
                     No items on this {isPI ? "purchase invoice" : "purchase order"}.
                   </td>
                 </tr>
@@ -470,12 +468,23 @@ export default function PurchaseOrderDetails({
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-600">{l.it.hsn || "—"}</td>
-                    <td className="px-5 py-3.5 text-right text-xs font-semibold text-slate-800">{rupees(l.gross)}</td>
+                    <td className="px-5 py-3.5 text-right text-xs font-semibold text-slate-800">{l.qty}</td>
+                    <td className="px-5 py-3.5 text-right text-xs font-semibold text-slate-800">
+                      {rupees(l.rate)}
+                      {l.qty > 1 && (
+                        <div className="text-[10px] font-normal text-slate-400">
+                          × {l.qty} = {rupees(l.gross)}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-5 py-3.5 text-right text-xs text-slate-600">{l.disc ? rupees(l.disc) : "—"}</td>
                     <td className="px-5 py-3.5 text-xs font-semibold text-slate-800">
                       {l.taxPct ? taxLabel(l.taxPct, l.taxType) : "—"}
                     </td>
-                    <td className="px-5 py-3.5 text-right font-bold text-slate-900">{rupees(l.amount)}</td>
+                    <td className="px-5 py-3.5 text-right font-bold text-slate-900">
+                      {rupees(l.taxable)}
+                      {l.tax > 0 && <div className="text-[10px] font-normal text-slate-400">+ tax {rupees(l.tax)}</div>}
+                    </td>
                   </tr>
                 ))
               )}
@@ -499,11 +508,21 @@ export default function PurchaseOrderDetails({
           <div className="flex flex-col items-end justify-end">
             <div className="w-full max-w-xs space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
               <div className="flex items-center justify-between text-xs text-slate-600">
-                <span className="font-medium">Taxable amount</span>
+                <span className="font-medium">Sub Total (Qty × Rate)</span>
+                <span className="font-semibold text-slate-900">{rupees(breakdown.gross)}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span className="font-medium">Discount (−)</span>
+                <span className="font-semibold text-slate-900">
+                  {breakdown.discount > 0 ? `−${rupees(breakdown.discount)}` : rupees(0)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span className="font-medium">Taxable Amount</span>
                 <span className="font-semibold text-slate-900">{rupees(subtotal)}</span>
               </div>
               {taxRows.map((t) => (
-                <div key={t.label} className="flex items-center justify-between text-xs text-slate-500">
+                <div key={t.label} className="flex items-center justify-between pl-3 text-xs text-slate-500">
                   <span>{t.label}</span>
                   <span>{rupees(t.amount)}</span>
                 </div>
@@ -511,6 +530,10 @@ export default function PurchaseOrderDetails({
               <div className="flex items-center justify-between text-xs text-slate-600">
                 <span className="font-medium">Total Tax (+)</span>
                 <span className="font-semibold text-slate-900">{rupees(totalTax)}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span className="font-medium">Round Off (±)</span>
+                <span className="font-semibold text-slate-900">{signedRupees(breakdown.roundOff)}</span>
               </div>
               <div className="flex items-center justify-between border-t border-slate-200 pt-2">
                 <span className="text-sm font-bold text-slate-900">Total Amount</span>

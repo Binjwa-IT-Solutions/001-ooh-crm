@@ -1,4 +1,4 @@
-import type { Types } from 'mongoose';
+import mongoose, { type Types } from 'mongoose';
 
 import type { RequestContext } from '../../core/context.js';
 import { LoginApproval } from '../../core/auth/security-models.js';
@@ -11,9 +11,15 @@ import { DEFAULT_SHIFT } from '../HR/services/attendance.service.js';
 import Holiday from '../HR/models/holiday.model.js';
 import { LeaveRequest, LeaveType } from '../HR/models/leave.model.js';
 import { getBalanceForEmployee } from '../HR/services/leave.service.js';
+import { Payroll } from '../payroll/payroll.model.js';
 import { Proof } from '../proofs/proof.model.js';
 import { AvailabilityStatus, Site } from '../sites/site.model.js';
 import { Task } from '../tasks/task.model.js';
+import { PowAtr } from '../pow-atrs/pow-atr.model.js';
+import { PurchaseOrder } from '../purchase-orders/purchase-order.model.js';
+import { PaymentOut } from '../finance/models/paymentOut.model.js';
+import { Vendor } from '../vendors/vendor.model.js';
+import { getAtrTeam, visibleCreatorIds, type AtrViewer } from '../sites/site.service.js';
 
 /**
  * Role dashboards: the "what's in front of me" pages for people who don't
@@ -233,11 +239,25 @@ export async function getHrDashboard() {
   const weekEnd = addDays(today, 7);
   const monthStart = startOfMonth();
 
-  const activeEmployees = await Employee.find({ status: 'Active', deletedAt: null }).select(
-    'fullName department designation dateOfJoining dateOfBirth isProfileComplete',
+  // "On Notice" people still work here: they count in headcount and attendance.
+  const activeEmployees = await Employee.find({ status: { $in: ['Active', 'On Notice'] }, deletedAt: null }).select(
+    'fullName department designation dateOfJoining dateOfBirth mobile status dateOfExit onInternship',
   );
   const nameById = new Map(activeEmployees.map((e) => [String(e._id), e.fullName]));
+  const activeIds = activeEmployees.map((e) => e._id);
   const total = activeEmployees.length;
+  // Only people who have already joined are expected at work.
+  const expectedToday = activeEmployees.filter((e) => !e.dateOfJoining || e.dateOfJoining <= addDays(today, 1)).length;
+
+  // Holidays are stored at UTC midnight; attendance at server-local midnight — compare calendar days.
+  const ymd = (d: Date) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  const utcYmd = (d: Date) => `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
+  const monthHolidays = await Holiday.find({
+    date: { $gte: addDays(monthStart, -1), $lte: addDays(today, 1) },
+    deletedAt: null,
+  }).select('name date');
+  const holidayDays = new Map(monthHolidays.map((h) => [utcYmd(h.date), h.name]));
+  const holidayToday = holidayDays.get(ymd(today)) ?? null;
 
   // ---- Today's attendance -------------------------------------------------
   const todayRows = await Attendance.find({ date: today, deletedAt: null });
@@ -257,7 +277,37 @@ export async function getHrDashboard() {
     if (r.isLate || r.status === 'Late') lateToday++;
   }
   const isSunday = today.getDay() === 0;
-  const notCheckedIn = isSunday ? 0 : total - checkedIn - onLeaveToday;
+  const notCheckedIn = isSunday || holidayToday ? 0 : Math.max(0, expectedToday - checkedIn - onLeaveToday);
+
+  // ---- This month's attendance -------------------------------------------
+  // Working days so far: Mon–Sat that aren't holidays, up to and including today.
+  let workingDays = 0;
+  for (let d = new Date(monthStart); d <= today; d = addDays(d, 1)) {
+    if (d.getDay() !== 0 && !holidayDays.has(ymd(d))) workingDays++;
+  }
+  const monthRows = await Attendance.find({
+    employeeId: { $in: activeIds },
+    date: { $gte: monthStart, $lte: today },
+    deletedAt: null,
+  }).select('status checkInTime isLate');
+  const month = { workingDays, attended: 0, present: 0, late: 0, halfDay: 0, absent: 0, leave: 0, expected: 0, rate: 0 };
+  for (const r of monthRows) {
+    if (r.status === 'Leave') month.leave++;
+    else if (r.status === 'Absent') month.absent++;
+    else if (r.status === 'Half-Day') month.halfDay++;
+    else if (r.checkInTime) month.present++;
+    if (r.checkInTime && r.status !== 'Leave') month.attended++;
+    if (r.isLate || r.status === 'Late') month.late++;
+  }
+  // Person-days expected: each working day since the later of month start and joining date.
+  for (const e of activeEmployees) {
+    const from = e.dateOfJoining && e.dateOfJoining > monthStart ? startOfDay(e.dateOfJoining) : monthStart;
+    for (let d = new Date(from); d <= today; d = addDays(d, 1)) {
+      if (d.getDay() !== 0 && !holidayDays.has(ymd(d))) month.expected++;
+    }
+  }
+  const expectedAtWork = Math.max(0, month.expected - month.leave);
+  month.rate = expectedAtWork ? Math.min(100, Math.round((month.attended / expectedAtWork) * 100)) : 0;
 
   // ---- Needs action -------------------------------------------------------
   const [pendingLeaveDocs, pendingLeaveCount, pendingLogins, leaveTypes] = await Promise.all([
@@ -278,7 +328,14 @@ export async function getHrDashboard() {
 
   // ---- Lateness this month -----------------------------------------------
   const lateAgg = await Attendance.aggregate<{ _id: Types.ObjectId; count: number }>([
-    { $match: { $or: [{ isLate: true }, { status: 'Late' }], date: { $gte: monthStart, $lte: today }, deletedAt: null } },
+    {
+      $match: {
+        employeeId: { $in: activeIds },
+        $or: [{ isLate: true }, { status: 'Late' }],
+        date: { $gte: monthStart, $lte: today },
+        deletedAt: null,
+      },
+    },
     { $group: { _id: '$employeeId', count: { $sum: 1 } } },
     { $sort: { count: -1 } },
     { $limit: 5 },
@@ -302,12 +359,25 @@ export async function getHrDashboard() {
   const byDepartment: Record<string, number> = {};
   const newJoiners: { name: string; department: string | null; date: string }[] = [];
   const birthdays: { name: string; date: string }[] = [];
-  let incompleteProfiles = 0;
+  // Same rule the employees service uses (hasHrFields). Worked out live: the stored
+  // isProfileComplete flag is only refreshed on some saves and goes stale.
+  const incomplete: { id: string; name: string; missing: string[] }[] = [];
+  const onNotice: { id: string; name: string; department: string | null; exitDate: string | null }[] = [];
+  let joinedThisMonth = 0;
 
   for (const e of activeEmployees) {
     const dept = e.department ?? 'Unassigned';
     byDepartment[dept] = (byDepartment[dept] ?? 0) + 1;
-    if (!e.isProfileComplete) incompleteProfiles++;
+    const missing = [
+      !e.designation && 'designation',
+      !e.dateOfJoining && 'joining date',
+      !e.mobile && 'mobile',
+    ].filter(Boolean) as string[];
+    if (missing.length) incomplete.push({ id: String(e._id), name: e.fullName, missing });
+    if (e.status === 'On Notice') {
+      onNotice.push({ id: String(e._id), name: e.fullName, department: e.department ?? null, exitDate: iso(e.dateOfExit) });
+    }
+    if (e.dateOfJoining && e.dateOfJoining >= monthStart && e.dateOfJoining <= addDays(today, 1)) joinedThisMonth++;
     if (e.dateOfJoining && e.dateOfJoining >= addDays(today, -30) && e.dateOfJoining <= weekEnd) {
       newJoiners.push({ name: e.fullName, department: e.department ?? null, date: e.dateOfJoining.toISOString() });
     }
@@ -320,6 +390,52 @@ export async function getHrDashboard() {
   }
   birthdays.sort((a, b) => a.date.localeCompare(b.date));
   newJoiners.sort((a, b) => b.date.localeCompare(a.date));
+  onNotice.sort((a, b) => (a.exitDate ?? '9').localeCompare(b.exitDate ?? '9'));
+
+  const leftThisMonth = await Employee.countDocuments({
+    status: { $in: ['Inactive', 'Resigned'] },
+    dateOfExit: { $gte: monthStart, $lte: addDays(today, 1) },
+  });
+
+  // ---- Payroll ------------------------------------------------------------
+  // The latest salary month that has slips; before any exist, last month (the one due to be paid).
+  const latestSlip = await Payroll.findOne({ deletedAt: null }).sort({ salaryYear: -1, salaryMonth: -1 }).select('salaryMonth salaryYear');
+  const lastMonth = addDays(monthStart, -1);
+  const payMonth = latestSlip?.salaryMonth ?? lastMonth.getMonth() + 1;
+  const payYear = latestSlip?.salaryYear ?? lastMonth.getFullYear();
+  const slips = await Payroll.find({ salaryMonth: payMonth, salaryYear: payYear, deletedAt: null }).select(
+    'employeeId status reviewStatus netPayable',
+  );
+  const payroll = {
+    month: payMonth,
+    year: payYear,
+    slips: 0,
+    needsReview: 0,
+    awaitingPayment: 0,
+    paid: 0,
+    failed: 0,
+    netTotal: 0,
+    paidTotal: 0,
+    withoutSlip: 0,
+  };
+  const withSlip = new Set<string>();
+  for (const s of slips) {
+    if (s.status === 'Cancelled') continue;
+    withSlip.add(String(s.employeeId));
+    payroll.slips++;
+    payroll.netTotal += s.netPayable ?? 0;
+    if (s.status === 'Paid') {
+      payroll.paid++;
+      payroll.paidTotal += s.netPayable ?? 0;
+    } else if (s.status === 'Failed') payroll.failed++;
+    else if (s.reviewStatus === 'needs_review') payroll.needsReview++;
+    else payroll.awaitingPayment++;
+  }
+  // Active people who had joined by the end of that salary month but have no slip yet.
+  const payMonthEnd = new Date(payYear, payMonth, 0);
+  payroll.withoutSlip = activeEmployees.filter(
+    (e) => !withSlip.has(String(e._id)) && (!e.dateOfJoining || e.dateOfJoining <= payMonthEnd),
+  ).length;
 
   // ---- Probation ----------------------------------------------------------
   // Everyone on probation, soonest end first; the panel highlights the next 30 days and overdue ones.
@@ -369,11 +485,15 @@ export async function getHrDashboard() {
       onLeave: onLeaveToday,
       notCheckedIn,
       stillWorking,
+      holiday: holidayToday,
     },
+    month,
+    payroll,
     actions: {
       pendingLeaves: pendingLeaveCount,
       pendingLogins,
-      incompleteProfiles,
+      incompleteProfiles: incomplete.length,
+      incomplete: incomplete.slice(0, 6),
       leaveRequests: pendingLeaveDocs.map((l) => ({
         id: String(l._id),
         employeeName: nameById.get(String(l.employeeId)) ?? 'Employee',
@@ -405,6 +525,9 @@ export async function getHrDashboard() {
         .map(([department, count]) => ({ department, count }))
         .sort((a, b) => b.count - a.count),
       newJoiners: newJoiners.slice(0, 5),
+      joinedThisMonth,
+      leftThisMonth,
+      onNotice,
       birthdays: birthdays.slice(0, 5),
     },
     holidays: await upcomingHolidays(),
@@ -415,26 +538,55 @@ export async function getHrDashboard() {
 // Operations desk
 // ---------------------------------------------------------------------------
 
-export async function getOpsDashboard() {
+/** Campaign status groups, as the Campaigns pages show them (frontend campaigns/status.ts). */
+const CAMPAIGN_GROUPS = {
+  inProgress: [CampaignStatus.DRAFT, CampaignStatus.APPROVED, CampaignStatus.IN_PROGRESS, CampaignStatus.IN_PROGRESS_UI],
+  live: [CampaignStatus.CAMPAIGN_LIVE],
+  ended: [CampaignStatus.CAMPAIGN_END, CampaignStatus.COMPLETE, CampaignStatus.COMPLETED],
+  rejected: [CampaignStatus.REJECTED, CampaignStatus.CANCELLED],
+};
+const OPEN_CAMPAIGN = [...CAMPAIGN_GROUPS.inProgress, ...CAMPAIGN_GROUPS.live];
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Operations desk for Operations Executives / Managers (and Admin / GM).
+ * Campaigns, purchase orders and vendors are company-wide (ops see those pages in full);
+ * ATRs and Proof of Work follow the ATR page's scope: an executive sees their own,
+ * an Operations Manager themselves + direct reports, Admin / GM everyone.
+ */
+export async function getOpsDashboard(ctx?: RequestContext) {
   const today = startOfDay();
   const tomorrow = addDays(today, 1);
   const weekEnd = addDays(today, 7);
-  const ACTIVE = [CampaignStatus.APPROVED, CampaignStatus.IN_PROGRESS];
+  const monthStart = startOfMonth();
+  const viewer: AtrViewer | undefined = ctx ? { id: ctx.user.id, name: ctx.user.name, role: ctx.user.role } : undefined;
 
-  const campaignFields = 'campaignCode name city startDate endDate status';
-  const [liveCount, starting, ending, inProgress] = await Promise.all([
-    Campaign.countDocuments({ status: { $in: ACTIVE }, startDate: { $lte: today }, endDate: { $gte: today }, deletedAt: null }),
-    Campaign.find({ status: { $in: ACTIVE }, startDate: { $gte: today, $lte: weekEnd }, deletedAt: null })
+  // ---- Campaigns ----------------------------------------------------------
+  const campaignFields = 'campaignCode name city clientName startDate endDate status contractedValue mediaType';
+  const [statusCounts, starting, ending, recentCampaigns, liveValue] = await Promise.all([
+    Campaign.aggregate<{ _id: string; n: number }>([
+      { $match: { deletedAt: null } },
+      { $group: { _id: '$status', n: { $sum: 1 } } },
+    ]),
+    Campaign.find({ status: { $in: OPEN_CAMPAIGN }, startDate: { $gte: today, $lte: weekEnd }, deletedAt: null })
       .sort({ startDate: 1 })
       .limit(6)
       .select(campaignFields),
-    Campaign.find({ status: { $in: ACTIVE }, endDate: { $gte: today, $lte: weekEnd }, deletedAt: null })
+    Campaign.find({ status: { $in: OPEN_CAMPAIGN }, endDate: { $gte: today, $lte: weekEnd }, deletedAt: null })
       .sort({ endDate: 1 })
       .limit(6)
       .select(campaignFields),
-    Campaign.countDocuments({ status: CampaignStatus.IN_PROGRESS, deletedAt: null }),
+    Campaign.find({ deletedAt: null }).sort({ updatedAt: -1 }).limit(6).select(campaignFields),
+    Campaign.aggregate<{ _id: null; v: number }>([
+      { $match: { deletedAt: null, status: { $in: CAMPAIGN_GROUPS.live } } },
+      { $group: { _id: null, v: { $sum: '$contractedValue' } } },
+    ]),
   ]);
+  const countIn = (statuses: string[]) =>
+    statusCounts.filter((s) => statuses.includes(s._id)).reduce((a, s) => a + s.n, 0);
 
+  // ---- Tasks & proofs (field work) ----------------------------------------
   const openTask: Record<string, unknown> = { status: { $ne: 'Completed' }, deletedAt: null };
   const [openTasks, overdueTasks, dueToday, unassigned, urgentTasks, tasksByType] = await Promise.all([
     Task.countDocuments(openTask),
@@ -453,12 +605,86 @@ export async function getOpsDashboard() {
       { $sort: { count: -1 } },
     ]),
   ]);
-
-  const [pendingProofs, rejectedProofs, sitesTotal, sitesAvailable] = await Promise.all([
+  const [pendingProofs, rejectedProofs] = await Promise.all([
     Proof.countDocuments({ status: 'Pending', deletedAt: null }),
     Proof.countDocuments({ status: 'Rejected', deletedAt: null, updatedAt: { $gte: addDays(today, -7) } }),
-    Site.countDocuments({ deletedAt: null }),
-    Site.countDocuments({ deletedAt: null, availability: AvailabilityStatus.AVAILABLE }),
+  ]);
+
+  // ---- ATRs & Proof of Work (scoped like the ATR page) ----------------------
+  const ids = viewer ? await visibleCreatorIds(viewer) : null;
+  const idObjects = ids?.filter((id) => mongoose.Types.ObjectId.isValid(id)).map((id) => new mongoose.Types.ObjectId(id));
+  const scope: 'all' | 'team' | 'own' = ids === null ? 'all' : ids.length > 1 || viewer?.role === 'ops_manager' ? 'team' : 'own';
+  // Older ATRs saved without a creator stay visible, as on the ATR page.
+  const atrScope: Record<string, unknown> = idObjects ? { $or: [{ createdBy: { $in: idObjects } }, { createdBy: null }] } : {};
+  const powScope: Record<string, unknown> = idObjects ? { createdBy: { $in: idObjects } } : {};
+  const atrBase = { deletedAt: null, ...atrScope };
+  const powBase = { deletedAt: null, ...powScope };
+
+  const [atrTotal, atrToday, atrMonth, atrByAvailability, recentAtrs, powTotal, powMonth, recentPows] = await Promise.all([
+    Site.countDocuments(atrBase),
+    Site.countDocuments({ ...atrBase, createdAt: { $gte: today } }),
+    Site.countDocuments({ ...atrBase, createdAt: { $gte: monthStart } }),
+    Site.aggregate<{ _id: string | null; n: number }>([
+      { $match: atrBase },
+      { $group: { _id: '$availability', n: { $sum: 1 } } },
+      { $sort: { n: -1 } },
+    ]),
+    Site.find(atrBase)
+      .sort({ createdAt: -1 })
+      .limit(6)
+      .select('atrNo clientName city location mediaType availability vendorName createdByName createdAt')
+      .lean(),
+    PowAtr.countDocuments(powBase),
+    PowAtr.countDocuments({ ...powBase, createdAt: { $gte: monthStart } }),
+    PowAtr.find(powBase).sort({ createdAt: -1 }).limit(5).select('powNo clientName city salesPersonName createdByName createdAt').lean(),
+  ]);
+
+  // ---- Team (Operations Manager / Admin / GM) --------------------------------
+  let team: Array<{ userId: string; name: string; role: string; atrsThisMonth: number; atrsToday: number; vendorsThisMonth: number; lastAtrAt: string | null }> = [];
+  if (viewer && scope !== 'own') {
+    const ymd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const res = await getAtrTeam(viewer, { from: ymd(monthStart), to: ymd(today) });
+    team = res.rows
+      .map((r) => ({
+        userId: r.userId,
+        name: r.name,
+        role: r.role,
+        atrsThisMonth: r.atrs,
+        atrsToday: r.todayAtrs,
+        vendorsThisMonth: r.vendors,
+        lastAtrAt: iso(r.lastAtrAt),
+      }))
+      .sort((a, b) => b.atrsThisMonth - a.atrsThisMonth)
+      .slice(0, 10);
+  }
+
+  // ---- Purchase orders / purchase invoices (rupees) -------------------------
+  const orders = await PurchaseOrder.find({ deletedAt: null, status: { $ne: 'Cancelled' } })
+    .select('poNumber purchaseInvoiceNumber documentType status vendorName totalAmount poDate createdAt')
+    .sort({ createdAt: -1 })
+    .limit(2000)
+    .lean();
+  const paid = orders.length
+    ? await PaymentOut.aggregate<{ _id: mongoose.Types.ObjectId; paise: number }>([
+        { $match: { poId: { $in: orders.map((o) => o._id) }, deletedAt: null } },
+        { $group: { _id: '$poId', paise: { $sum: '$amount' } } },
+      ])
+    : [];
+  const paidBy = new Map(paid.map((p) => [String(p._id), round2(p.paise / 100)]));
+  const withBalance = orders.map((o) => {
+    const total = o.totalAmount || 0;
+    const paidAmt = paidBy.get(String(o._id)) ?? 0;
+    return { o, total, paidAmt, balance: round2(Math.max(0, total - paidAmt)) };
+  });
+  const pos = withBalance.filter((x) => x.o.documentType !== 'purchase_invoice');
+  const pis = withBalance.filter((x) => x.o.documentType === 'purchase_invoice');
+  const sum = (xs: typeof withBalance, k: 'total' | 'balance') => round2(xs.reduce((a, x) => a + x[k], 0));
+
+  // ---- Vendors ---------------------------------------------------------------
+  const [vendorTotal, vendorsMonth] = await Promise.all([
+    Vendor.countDocuments({ deletedAt: null }),
+    Vendor.countDocuments({ deletedAt: null, createdAt: { $gte: monthStart } }),
   ]);
 
   const mapCampaign = (c: InstanceType<typeof Campaign>) => ({
@@ -466,17 +692,27 @@ export async function getOpsDashboard() {
     code: c.campaignCode,
     name: c.name,
     city: c.city,
+    clientName: (c as unknown as { clientName?: string }).clientName ?? null,
     startDate: iso(c.startDate),
     endDate: iso(c.endDate),
     status: c.status,
+    /** Rupees. */
+    value: round2((c.contractedValue || 0) / 100),
   });
 
   return {
+    scope,
     campaigns: {
-      live: liveCount,
-      inProgress,
+      total: statusCounts.reduce((a, s) => a + s.n, 0),
+      live: countIn(CAMPAIGN_GROUPS.live),
+      inProgress: countIn(CAMPAIGN_GROUPS.inProgress),
+      ended: countIn(CAMPAIGN_GROUPS.ended),
+      rejected: countIn(CAMPAIGN_GROUPS.rejected),
+      /** Rupees: contracted value of live campaigns. */
+      liveValue: round2((liveValue[0]?.v ?? 0) / 100),
       startingThisWeek: starting.map(mapCampaign),
       endingThisWeek: ending.map(mapCampaign),
+      recent: recentCampaigns.map(mapCampaign),
     },
     tasks: {
       open: openTasks,
@@ -500,6 +736,57 @@ export async function getOpsDashboard() {
       }),
     },
     proofs: { pendingReview: pendingProofs, rejectedThisWeek: rejectedProofs },
-    sites: { total: sitesTotal, available: sitesAvailable, booked: sitesTotal - sitesAvailable },
+    atrs: {
+      total: atrTotal,
+      today: atrToday,
+      thisMonth: atrMonth,
+      byAvailability: atrByAvailability.map((a) => ({ status: a._id || 'Not set', count: a.n })),
+      recent: recentAtrs.map((a) => ({
+        id: String(a._id),
+        atrNo: a.atrNo,
+        clientName: a.clientName || null,
+        city: a.city || null,
+        location: a.location || null,
+        mediaType: a.mediaType || null,
+        availability: a.availability || null,
+        vendorName: a.vendorName || null,
+        createdByName: a.createdByName || null,
+        createdAt: iso(a.createdAt),
+      })),
+    },
+    pow: {
+      total: powTotal,
+      thisMonth: powMonth,
+      recent: recentPows.map((p) => ({
+        id: String(p._id),
+        powNo: p.powNo,
+        clientName: p.clientName || null,
+        city: p.city || null,
+        salesPersonName: p.salesPersonName || null,
+        createdByName: p.createdByName || null,
+        createdAt: iso(p.createdAt),
+      })),
+    },
+    team,
+    purchaseOrders: {
+      openPOs: pos.length,
+      poValue: sum(pos, 'total'),
+      poBalance: sum(pos, 'balance'),
+      purchaseInvoices: pis.length,
+      piValue: sum(pis, 'total'),
+      piBalance: sum(pis, 'balance'),
+      recent: withBalance.slice(0, 5).map((x) => ({
+        id: String(x.o._id),
+        number:
+          x.o.documentType === 'purchase_invoice' ? x.o.purchaseInvoiceNumber || x.o.poNumber : x.o.poNumber,
+        type: x.o.documentType === 'purchase_invoice' ? 'purchase_invoice' : 'purchase_order',
+        vendorName: x.o.vendorName || null,
+        status: x.o.status,
+        total: x.total,
+        balance: x.balance,
+        date: iso(x.o.poDate ?? x.o.createdAt),
+      })),
+    },
+    vendors: { total: vendorTotal, addedThisMonth: vendorsMonth },
   };
 }

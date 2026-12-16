@@ -29,7 +29,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof multer.MulterError) {
     const message =
       err.code === 'LIMIT_FILE_SIZE'
-        ? 'File is too large. Please upload a smaller file.'
+        ? 'File is too large for this upload. Please upload a smaller file (or share a Drive link).'
         : err.message;
     res.status(400).json({
       error: { code: 'UPLOAD_ERROR', message },

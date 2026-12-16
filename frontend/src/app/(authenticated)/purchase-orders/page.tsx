@@ -36,6 +36,9 @@ function PurchaseOrdersContent() {
   const router = useRouter();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("purchase_orders.manage") || hasPermission("finance.manage");
+  // A Purchase Invoice (opened here by id) is edited by Finance only.
+  const canEditOrder = (order: PurchaseOrder | null) =>
+    canManage && (!order || !isPurchaseInvoice(order) || hasPermission("finance.manage"));
 
   // Search & Filter state
   const [search, setSearch] = useState("");
@@ -259,7 +262,7 @@ function PurchaseOrdersContent() {
   }
 
   function handleEdit(order: PurchaseOrder) {
-    if (!canManage) {
+    if (!canEditOrder(order)) {
       handleView(order);
       return;
     }
@@ -575,7 +578,7 @@ function PurchaseOrdersContent() {
 
         {/* STEP 2: Create / Edit Purchase Order */}
         {currentStep === 2 && (
-          canManage ? (
+          canEditOrder(activeOrder) ? (
             <PurchaseOrderForm
               order={activeOrder}
               saving={saving}

@@ -8,13 +8,27 @@ import {
   listInvoicesQuerySchema,
   recordInvoicePaymentSchema,
 } from '../validators/invoice.validator.js';
-import { UnauthorizedError } from '../../../core/errors/index.js';
+import { ForbiddenError, NotFoundError, UnauthorizedError } from '../../../core/errors/index.js';
+import { roleHasPermission } from '../../../core/rbac/index.js';
+import { Invoice } from '../models/invoice.model.js';
+
+/**
+ * finance.manage covers every invoice. finance.create_proforma (Operations Manager) covers
+ * Proforma Invoices only: they can't create or edit a Sales Invoice, or turn a proforma into one.
+ */
+function assertProformaOnly(role: string, type: string | undefined): void {
+  if (roleHasPermission(role, 'finance.manage')) return;
+  if (type !== 'proforma') {
+    throw new ForbiddenError('You can create and edit Proforma Invoices only.');
+  }
+}
 
 export class InvoiceController {
   /** Create a new invoice */
   static async createInvoice(req: Request, res: Response): Promise<void> {
     if (!req.ctx) throw new UnauthorizedError();
     const parsed = createInvoiceSchema.parse(req.body);
+    assertProformaOnly(req.ctx.user.role, parsed.type);
     const result = await invoiceService.createInvoice(parsed, req.ctx);
     res.status(201).json({
       success: true,
@@ -53,6 +67,12 @@ export class InvoiceController {
     if (!req.ctx) throw new UnauthorizedError();
     const id = req.params.id as string;
     const parsed = updateInvoiceSchema.parse(req.body);
+    if (!roleHasPermission(req.ctx.user.role, 'finance.manage')) {
+      const existing = await Invoice.findById(id).select('type').lean();
+      if (!existing) throw new NotFoundError('Invoice not found');
+      assertProformaOnly(req.ctx.user.role, existing.type);
+      assertProformaOnly(req.ctx.user.role, parsed.type ?? existing.type);
+    }
     const result = await invoiceService.updateInvoice(id, parsed, req.ctx);
     res.status(200).json({
       success: true,

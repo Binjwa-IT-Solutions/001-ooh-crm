@@ -5,6 +5,7 @@ import { withOptionalTransaction } from "../../core/db/transaction.js";
 import Campaign, {
   CampaignStatus,
   ICampaign,
+  type CampaignSiteItem,
 } from "./campaign.model.js";
 
 import { Quotation } from "../quotations/quotations.model.js";
@@ -23,6 +24,13 @@ type RequestContext = {
   role?: string;
 };
 
+/**
+ * Site (ATR) fields shown with a campaign. Sites have no name/code: they are identified by
+ * ATR No., location, city / state, media type and vendor.
+ */
+const SITE_FIELDS =
+  "atrNo location city state mediaType quantity vendorName availability startDate endDate";
+
 type CreateCampaignInput = {
   name: string;
   leadId?: string | null;
@@ -36,7 +44,9 @@ type CreateCampaignInput = {
   startDate: Date;
   endDate: Date;
   siteIds?: string[];
-  contractedValue: number;
+  contractedValue?: number;
+  mediaType?: "ATL" | "BTL";
+  siteItems?: CampaignSiteItem[];
   status?: CampaignStatus;
   assignedManager?: string;
 };
@@ -487,7 +497,11 @@ export async function createCampaign(
             ),
 
           contractedValue:
-            input.contractedValue,
+            input.contractedValue ?? 0,
+
+          ...(input.mediaType ? { mediaType: input.mediaType } : {}),
+
+          siteItems: input.siteItems ?? [],
 
           status:
             input.status || CampaignStatus.IN_PROGRESS_UI,
@@ -502,7 +516,7 @@ export async function createCampaign(
       await campaign.populate([
         { path: "leadId", select: "companyName contactPerson email mobile city" },
         { path: "assignedManager", select: "name email role" },
-        { path: "siteIds", select: "name code city type size baseCostPerDay" },
+        { path: "siteIds", select: SITE_FIELDS },
       ]);
 
       return campaign;
@@ -697,7 +711,7 @@ export async function createFromQuotation(
       await campaign.populate([
         { path: "leadId", select: "companyName contactPerson email mobile city" },
         { path: "assignedManager", select: "name email role" },
-        { path: "siteIds", select: "name code city type size baseCostPerDay" },
+        { path: "siteIds", select: SITE_FIELDS },
       ]);
 
       return campaign;
@@ -906,7 +920,7 @@ export async function listCampaigns(
     })
     .populate(
       "siteIds",
-      "name code city type size baseCostPerDay",
+      SITE_FIELDS,
     )
     .populate(
       "assignedManager",
@@ -945,7 +959,7 @@ export async function getCampaign(
       )
       .populate(
         "siteIds",
-        "name code city type size baseCostPerDay",
+        SITE_FIELDS,
       )
       .populate(
         "assignedManager",
@@ -1027,6 +1041,8 @@ export async function updateCampaign(
     campaign.siteIds = input.siteIds.map((sid) => new Types.ObjectId(sid));
   }
   if (input.contractedValue !== undefined) campaign.contractedValue = input.contractedValue;
+  if (input.mediaType !== undefined) campaign.mediaType = input.mediaType;
+  if (input.siteItems !== undefined) campaign.siteItems = input.siteItems;
   if (input.assignedManager !== undefined) {
     campaign.assignedManager =
       input.assignedManager && Types.ObjectId.isValid(input.assignedManager)
@@ -1041,7 +1057,7 @@ export async function updateCampaign(
   await campaign.populate([
     { path: "leadId", select: "companyName contactPerson email mobile city" },
     { path: "assignedManager", select: "name email role" },
-    { path: "siteIds", select: "name code city type size baseCostPerDay" },
+    { path: "siteIds", select: SITE_FIELDS },
   ]);
 
   return campaign;

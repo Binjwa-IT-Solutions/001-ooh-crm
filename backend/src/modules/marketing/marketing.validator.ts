@@ -38,11 +38,44 @@ export const updateTaskStatusSchema = z.object({
   reason: z.string().optional(),
 });
 
-export const updateMarketingTaskSchema = createMarketingTaskSchema.partial().extend({
-  status: z.enum(['Backlog', 'To Do', 'In Progress', 'In Review', 'Revision Needed', 'Approved', 'Done', 'On Hold', 'Cancelled']).optional(),
-  actualHours: z.number().optional(),
+// No defaults here: a field left out of an edit must stay as it is.
+export const updateMarketingTaskSchema = z.object({
+  title: z.string().trim().min(1, 'Title is required').optional(),
+  description: z.string().optional(),
+  type: z.string().min(1).optional(),
+  assignedTo: z.string().optional(),
+  priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).optional(),
+  startDate: z.string().nullable().optional(),
+  /** '' or null clears the due date. */
+  dueDate: z.string().nullable().optional(),
+  estimatedHours: z.number().min(0).optional(),
+  isContent: z.boolean().optional(),
+  platform: z.string().optional(),
   postUrl: z.string().optional(),
+  city: z.string().optional(),
+  status: z.enum(['Backlog', 'To Do', 'In Progress', 'In Review', 'Revision Needed', 'Approved', 'Done', 'On Hold', 'Cancelled']).optional(),
+  actualHours: z.number().min(0).optional(),
+  /** Note left when finishing the task ('' clears it). */
+  completionNote: z.string().trim().max(2000, 'Keep the note under 2000 characters').optional(),
 });
+
+/** Finished work a task can carry: images, short videos, PDFs. */
+export const MARKETING_MEDIA_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-matroska',
+  'video/x-msvideo',
+  'video/3gpp',
+  'application/pdf',
+];
+
+/** Per-file limit for task media — videos are big. Uploaded one file per request. */
+export const MARKETING_MEDIA_MAX_BYTES = Number(process.env.MARKETING_MEDIA_MAX_MB ?? 100) * 1024 * 1024;
 
 // 3. Budget & Spend Schemas
 export const setBudgetSchema = z.object({
