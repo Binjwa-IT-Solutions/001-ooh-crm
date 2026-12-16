@@ -91,6 +91,8 @@ function PurchaseOrdersContent() {
       if (stepNum >= 1 && stepNum <= 5) {
         setCurrentStep((stepNum === 5 ? 3 : stepNum) as FlowStep);
       }
+      // "Download PDF" from the Invoices page: open the document and start the print / save-as-PDF dialog.
+      if (stepNum === 4 && searchParams.get("print") === "1") setPrintOnOpen(true);
     }
 
     // A Purchase Invoice still opens here by id (from Invoices → Purchase Invoices).

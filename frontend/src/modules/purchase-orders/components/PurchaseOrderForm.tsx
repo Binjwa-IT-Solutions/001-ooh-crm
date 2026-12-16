@@ -593,6 +593,18 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
         </div>
 
         <div className="flex items-center gap-3">
+          {order && order.status !== 'Draft' ? (
+            // Already issued: save the edit and keep its status (the change goes on the audit trail).
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleSave(false)}
+              className="rounded-xl bg-[#A8333B] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#8B2424] transition disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : 'Save Changes'}
+            </button>
+          ) : (
+          <>
           <button
             type="button"
             disabled={saving}
@@ -609,6 +621,8 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
           >
             {saving ? 'Saving...' : isPI ? 'Save Purchase Invoice' : 'Issue Purchase Order'}
           </button>
+          </>
+          )}
         </div>
       </div>
 

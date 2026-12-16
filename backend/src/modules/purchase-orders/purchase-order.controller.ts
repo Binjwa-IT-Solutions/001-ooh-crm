@@ -216,6 +216,15 @@ export async function remove(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+export async function duplicate(req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await purchaseOrderService.duplicatePurchaseOrder(String(req.params.id), req.ctx!);
+    res.status(201).json({ success: true, message: "Duplicated", data });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function convertToPurchaseInvoice(req: Request, res: Response, next: NextFunction) {
   try {
     const input = convertToPurchaseInvoiceSchema.parse(req.body ?? {});

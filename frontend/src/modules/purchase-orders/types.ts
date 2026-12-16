@@ -164,6 +164,14 @@ export interface PurchaseOrder {
   status: PurchaseOrderStatus;
   issuedAt?: string;
   pdfKey?: string;
+  /** Audit trail (newest last). */
+  editHistory?: {
+    modifiedBy?: string | null;
+    modifiedByName?: string;
+    modifiedAt: string;
+    changesSummary: string;
+    note?: string;
+  }[];
   createdAt?: string;
   updatedAt?: string;
 }

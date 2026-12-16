@@ -46,6 +46,16 @@ export interface IPurchaseOrderBankDetails {
   branch?: string;
 }
 
+/** One line of a PO's / Purchase Invoice's audit trail. */
+export interface IPurchaseOrderHistoryEntry {
+  modifiedBy?: mongoose.Types.ObjectId | null;
+  /** Saved with the entry so the trail reads the same after the user is renamed or removed. */
+  modifiedByName?: string;
+  modifiedAt: Date;
+  changesSummary: string;
+  note?: string;
+}
+
 export interface IPurchaseOrder extends BaseDocument {
   poNumber: string;
   documentType: PurchaseDocumentType;
@@ -107,7 +117,20 @@ export interface IPurchaseOrder extends BaseDocument {
   status: PurchaseOrderStatus;
   issuedAt?: Date;
   pdfKey?: string;
+  /** Audit trail: created, edited, issued, converted, cancelled, payments. Newest last. */
+  editHistory?: IPurchaseOrderHistoryEntry[];
 }
+
+const historyEntrySchema = new Schema<IPurchaseOrderHistoryEntry>(
+  {
+    modifiedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    modifiedByName: { type: String, trim: true, default: "" },
+    modifiedAt: { type: Date, default: Date.now },
+    changesSummary: { type: String, required: true },
+    note: { type: String, default: "" },
+  },
+  { _id: false },
+);
 
 const lineItemSchema = new Schema<IPurchaseOrderLineItem>(
   {
@@ -205,6 +228,7 @@ const purchaseOrderSchema = new Schema<IPurchaseOrder>(
     purchaseInvoiceDate: { type: Date },
     vendorInvoiceNumber: { type: String, trim: true, default: "" },
     convertedAt: { type: Date },
+    editHistory: { type: [historyEntrySchema], default: [] },
     convertedBy: { type: Schema.Types.ObjectId, ref: "User" },
 
     campaignId: {
