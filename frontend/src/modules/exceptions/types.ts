@@ -5,7 +5,6 @@ export const EXCEPTION_TYPES = [
   'vendor_payment_outstanding',
   'gps_mismatch',
   'failed_audit_check',
-  'task_escalated_l3',
 ] as const;
 
 export type ExceptionType = (typeof EXCEPTION_TYPES)[number];
@@ -19,7 +18,7 @@ export interface ExceptionItem {
   title: string;
   description: string;
   source: string;
-  entityType: 'campaign' | 'task' | 'proof' | 'purchase_order' | 'quotation' | 'audit_result';
+  entityType: 'campaign' | 'proof' | 'purchase_order' | 'invoice' | 'audit_result';
   entityId: string;
   campaignId?: string;
   campaignName?: string;

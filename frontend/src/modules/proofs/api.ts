@@ -117,9 +117,12 @@ export async function createManualProof(
   data: ManualProofPayload
 ): Promise<Proof> {
   const formData = new FormData();
-  formData.append("lat", String(data.lat ?? 22.7196));
-  formData.append("lng", String(data.lng ?? 75.8577));
-  formData.append("gpsAccuracy", String(data.gpsAccuracy ?? 15));
+  // Office uploads usually have no GPS: send none rather than a made-up location.
+  if (typeof data.lat === "number" && typeof data.lng === "number") {
+    formData.append("lat", String(data.lat));
+    formData.append("lng", String(data.lng));
+    if (typeof data.gpsAccuracy === "number") formData.append("gpsAccuracy", String(data.gpsAccuracy));
+  }
   formData.append("capturedAt", data.capturedAt || new Date().toISOString());
   if (data.locationName) {
     formData.append("locationName", data.locationName);

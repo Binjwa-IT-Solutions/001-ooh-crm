@@ -262,7 +262,8 @@ export default function ProofForm({
       locationName: locationName || undefined,
       lat: location.lat,
       lng: location.lng,
-      gpsAccuracy: Math.min(location.accuracy || 15, 30),
+      // The phone's real accuracy (metres), so a rough fix can be flagged in Exceptions.
+      gpsAccuracy: Math.max(1, Math.round(location.accuracy || 0)),
       capturedAt,
       deviceInfo: locationName
         ? `${locationName} • ${getDeviceInfo()}`

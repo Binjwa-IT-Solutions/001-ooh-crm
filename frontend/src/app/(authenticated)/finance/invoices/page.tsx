@@ -123,7 +123,8 @@ function InvoicesManagementContent() {
   const [piCount, setPiCount] = useState(0);
 
   // Filter & Pagination state
-  const [search, setSearch] = useState('');
+  // ?search= (e.g. from Exceptions → overdue invoice) pre-fills the search box.
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -1697,15 +1698,6 @@ function InvoicesManagementContent() {
                               title="Download PDF"
                             >
                               <Download className="h-4 w-4" />
-                            </Link>
-
-                            {/* Open Operations PO Center */}
-                            <Link
-                              href={`/purchase-orders?id=${po._id}&step=1`}
-                              className="p-1 text-slate-400 hover:text-[#6E1D1D] rounded hover:bg-[#F8E6E6]"
-                              title="Open in Operations PO Center"
-                            >
-                              <ExternalLink className="h-4 w-4" />
                             </Link>
 
                             {/* Delete (not once payments are recorded against it) */}

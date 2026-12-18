@@ -19,6 +19,8 @@ declare module 'lucide-react' {
   ) => LucideIcon;
 
   export const Activity: LucideIcon;
+  export const Maximize2: LucideIcon;
+  export const Minimize2: LucideIcon;
   export const Landmark: LucideIcon;
   export const QrCode: LucideIcon;
   export const AlertCircle: LucideIcon;

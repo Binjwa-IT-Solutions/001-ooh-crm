@@ -15,12 +15,11 @@ from tools.leave_tools import (
 
 from tools.attendance_tools import (
     get_attendance_status,
-    update_attendance_status
+    get_team_attendance
 )
 
 from tools.salary_tools import (
     get_salary_details,
-    update_salary,
     generate_salary_image
 )
 
@@ -50,7 +49,6 @@ from tools.po_tools import (
 from tools.operations_tools import (
     get_sites,
     get_bookings,
-    book_site,
     get_vendors,
     get_campaigns
 )
@@ -64,15 +62,11 @@ from tools.leave_tools import (
 )
 
 from tools.task_tools import (
-    get_my_tasks,
-    update_task_status,
-    reassign_tasks,
-    create_task
+    get_my_tasks
 )
 
 from tools.escalation_tools import (
-    get_escalations,
-    acknowledge_escalation
+    get_escalations
 )
 
 from tools.system_tools import (
@@ -106,11 +100,10 @@ ALL_TOOLS = {
 
     # Attendance
     "get_attendance_status": get_attendance_status,
-    "update_attendance_status": update_attendance_status,
+    "get_team_attendance": get_team_attendance,
 
     # Salary / Finance
     "get_salary_details": get_salary_details,
-    "update_salary": update_salary,
     "get_company_finance_summary": get_company_finance_summary,
     "generate_salary_image": generate_salary_image,
 
@@ -133,17 +126,38 @@ ALL_TOOLS = {
     # Operations
     "get_sites": get_sites,
     "get_bookings": get_bookings,
-    "book_site": book_site,
     "get_vendors": get_vendors,
     "get_campaigns": get_campaigns,
 
     # Tasks
     "get_my_tasks": get_my_tasks,
-    "update_task_status": update_task_status,
-    "reassign_tasks": reassign_tasks,
-    "create_task": create_task,
 
     # Escalations
     "get_escalations": get_escalations,
-    "acknowledge_escalation": acknowledge_escalation,
+}
+
+# Tools switched off because they wrote MongoDB directly in shapes the CRM backend no
+# longer uses (or for features the backend no longer has). The functions still exist
+# in tools/ and adapters/ so they can be rebuilt on the CRM API later. The assistant
+# answers with these messages instead of calling them or claiming "no permission".
+DISABLED_TOOLS = {
+    "update_salary": (
+        "Salary changes can't be made from the chat. Salary is a structure (basic, HRA, "
+        "travel and other allowances, PF / ESI) that HR sets on the Salary page under HR."
+    ),
+    "update_attendance_status": (
+        "Attendance can't be edited from the chat. HR can correct check-in and check-out "
+        "times on the Attendance page."
+    ),
+    "book_site": (
+        "Sites can't be booked from the chat. Sites are booked by adding them to a campaign "
+        "(with its dates) on the Campaigns page."
+    ),
+    "create_task": "Tasks can't be created from the chat. Use the Marketing page in the CRM.",
+    "update_task_status": "Task status can't be changed from the chat. Use the Marketing page in the CRM.",
+    "reassign_tasks": (
+        "Tasks can't be reassigned from the chat. To hand someone's work over, use "
+        "\"Transfer work\" on their employee profile."
+    ),
+    "acknowledge_escalation": "Escalations can't be acknowledged from the chat.",
 }

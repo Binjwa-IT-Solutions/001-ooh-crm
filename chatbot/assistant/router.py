@@ -1,3 +1,4 @@
+import re
 import json
 
 # Define the logical tool domains
@@ -8,7 +9,7 @@ TOOL_DOMAINS = {
         "get_leave_balance", "update_leave_balance", "apply_for_leave",
         "get_pending_leave_requests", "approve_leave_request", "reject_leave_request",
         "generate_leave_image",
-        "get_attendance_status", "update_attendance_status", "get_salary_details",
+        "get_attendance_status", "get_team_attendance", "update_attendance_status", "get_salary_details",
         "get_role_access", "get_employee_performance_summary",
         "generate_analytical_image"
     ],
@@ -28,7 +29,7 @@ TOOL_DOMAINS = {
     "GENERAL": [
         "get_role_access", "get_recent_activity", "get_employee",
         "remove_employee", "add_employee", "update_employee",
-        "get_leave_balance", "update_leave_balance", "apply_for_leave", "get_attendance_status", 
+        "get_leave_balance", "update_leave_balance", "apply_for_leave", "get_attendance_status", "get_team_attendance", 
         "get_my_tasks", "reassign_tasks", "create_task", "get_leads", "get_purchase_orders", "get_sites",
         "get_bookings", "book_site", "get_escalations", "get_employee_performance_summary",
         "get_salary_details", "update_salary", "generate_analytical_image"
@@ -43,6 +44,8 @@ def route_intent(question):
     q_lower = question.lower()
     
     # Fast keyword shortcuts
+    if any(w in q_lower for w in ["attendance", "office aaya", "office aayi", "office aaye", "checked in", "check in", "who is present", "who is absent", "late today", "leave balance", "my leave"]):
+        return "HR"
     if any(w in q_lower for w in ["access", "permission", "permissions", "privilege", "audit", "recent update", "recent activity", "who updated", "who made", "who did", "who changed"]):
         return "GENERAL"
     if any(w in q_lower for w in ["image", "graph", "chart", "analytical image", "generate image", "visualize", "visualization"]):
@@ -113,6 +116,9 @@ def filter_tools_by_domain(allowed_tools, domain, question=""):
         domain_tool_names.add("update_leave_balance")
         if any(k in q_lower for k in ["image", "graph", "chart", "analytical", "visualize"]):
             domain_tool_names.add("generate_leave_image")
+    if any(k in q_lower for k in ["attendance", "office", "aaya", "aayi", "aaye", "present", "absent", "checked in", "check in", "check-in", "late", "kaun", "kon "]):
+        domain_tool_names.add("get_team_attendance")
+        domain_tool_names.add("get_attendance_status")
     if any(k in q_lower for k in ["book", "booking", "double-booking", "overlapping", "site", "hoarding"]):
         domain_tool_names.add("book_site")
         domain_tool_names.add("get_bookings")
@@ -146,3 +152,74 @@ def filter_tools_by_domain(allowed_tools, domain, question=""):
         
     return filtered
 
+
+
+
+# ============================================================
+# SCOPE GUARD: only company / CRM questions are answered
+# ============================================================
+
+OFF_TOPIC_REPLY = (
+    "Sorry, I can only help with Media Octus company and CRM data — for example employees, "
+    "attendance, leave, salaries, leads, quotations, campaigns, vendors, purchase orders, "
+    "invoices and reports.\n\n"
+    "Please ask me something about those, and I'll be happy to help."
+)
+
+# Unambiguous company / CRM words (whole words): no model call needed. Everyday words
+# like "present", "team" or "report" are left to the model, since "who is the present PM?"
+# is not a CRM question.
+_CRM_WORDS_RE = re.compile(
+    r"\b(employees?|attendance|check(ed)?[ -]?in|check(ed)?[ -]?out|leaves?|chutti|salary|salaries|ctc|payroll|"
+    r"payslip|probation|interns?|department|leads?|quotations?|invoices?|campaigns?|vendors?|purchase orders?|"
+    r"hoardings?|atrs?|proofs?|crm|media octus|octus|reports to me|my team|office aaya|office aayi|office aaye)\b"
+)
+
+# Greetings / thanks / "what can you do": let the assistant reply normally.
+_SMALL_TALK = [
+    "hi", "hello", "hey", "hii", "namaste", "good morning", "good afternoon", "good evening",
+    "thanks", "thank you", "ok", "okay", "bye", "who are you", "what can you do", "help",
+]
+
+
+def _norm(text):
+    return " ".join(str(text or "").lower().split())
+
+
+def is_off_topic(question, previous_question=None):
+    """True when the question is not about the company, its people or its CRM data.
+    Clear CRM wording skips the check; otherwise a short model call decides, using the
+    previous question so follow-ups ("what about USA?") are judged in context.
+    Any failure lets the question through (never blocks real work)."""
+    q = _norm(question)
+    if not q:
+        return False
+    if _CRM_WORDS_RE.search(q):
+        return False
+    if q.strip(" ?!.") in _SMALL_TALK:
+        return False
+
+    from assistant.assistant import call_llm
+
+    context = f'Previous question: "{previous_question}"\n' if previous_question else ""
+    prompt = f"""You decide whether a message to a company's internal CRM assistant is in scope.
+
+IN SCOPE (answer CRM): anything about the company Media Octus, its employees, departments, attendance,
+leave, salaries, clients, leads, quotations, campaigns, sites/hoardings, vendors, purchase orders, invoices,
+payments, finance, reports, tasks, permissions, or using the CRM. Follow-ups to such questions are in scope.
+
+OUT OF SCOPE (answer OFF_TOPIC): general knowledge, news, politics, world leaders, sports, weather,
+entertainment, coding help, recipes, health, travel, maths/homework, jokes, or anything else not about
+this company's own data.
+
+{context}Message: "{question}"
+
+Reply with exactly one word: CRM or OFF_TOPIC."""
+
+    try:
+        response, _provider = call_llm([{"role": "user", "content": prompt}], tools=[])
+        verdict = (response.get("content") or "").strip().upper()
+        return "OFF_TOPIC" in verdict or "OFF TOPIC" in verdict
+    except Exception as e:
+        print(f"[Scope Guard] check failed, allowing question: {e}")
+        return False

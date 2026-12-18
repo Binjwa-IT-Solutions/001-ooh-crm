@@ -1050,7 +1050,7 @@ export function FinanceDashboard() {
                         </td>
                         <td className="py-3 px-4 text-right">
                           <Link
-                            href="/purchase-orders"
+                            href="/finance/invoices?tab=purchase_orders"
                             className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E1D1D] hover:underline"
                           >
                             <Eye className="w-3.5 h-3.5" />

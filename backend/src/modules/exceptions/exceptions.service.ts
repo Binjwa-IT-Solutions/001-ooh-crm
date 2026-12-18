@@ -1,17 +1,43 @@
 import { Types } from 'mongoose';
-import { Campaign, CampaignStatus } from '../campaigns/campaign.model.js';
-import { Task } from '../tasks/task.model.js';
+import { Campaign } from '../campaigns/campaign.model.js';
 import { Proof } from '../proofs/proof.model.js';
 import { PurchaseOrder } from '../purchase-orders/purchase-order.model.js';
-import { EscalationModel } from '../escalations/escalation.model.js';
+import { Invoice } from '../finance/models/invoice.model.js';
 import { AuditResult } from '../audit/audit-result.model.js';
+import { ComplianceAuditService } from '../audit/compliance.service.js';
+import {
+  assessProofLocation,
+  formatRupees,
+  isCampaignClosed,
+  isCampaignDraft,
+  isCampaignFinished,
+  rupeesFromPaise,
+  vendorPaidByPo,
+} from '../audit/compliance-helpers.js';
 import { ExceptionAcknowledgement } from './exception-acknowledgement.model.js';
 import type {
   IExceptionItem,
   ExceptionFilters,
   ExceptionSeverity,
-  ExceptionType,
 } from './exception.types.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const fmtDate = (d: Date) => new Date(d).toLocaleDateString('en-IN');
+
+/** A started campaign gets this long to upload its first proof before it is flagged. */
+const PROOF_GRACE_DAYS = 3;
+/** Overdue client invoices / vendor bills older than this are HIGH severity. */
+const LONG_OVERDUE_DAYS = 30;
+/** Compliance checks are re-run when older than this (in case the scheduled job is off). */
+const AUDIT_MAX_AGE_MS = 60 * 60 * 1000;
+
+const AUDIT_CHECK_LABELS: Record<string, string> = {
+  executed_on_time: 'Executed on time',
+  deadlines_met: 'Task deadlines met',
+  proofs_complete: 'Proof of display complete',
+  payments_in_reconciled: 'Client payments reconciled',
+  payments_out_reconciled: 'Vendor payments reconciled',
+};
 
 function severityScore(s: ExceptionSeverity): number {
   switch (s) {
@@ -25,6 +51,11 @@ function severityScore(s: ExceptionSeverity): number {
       return 0;
   }
 }
+
+const campaignLink = (cId: string) => `/campaigns?id=${encodeURIComponent(cId)}`;
+const proofsLink = (cId?: string) => (cId ? `/proofs?campaignId=${encodeURIComponent(cId)}` : '/proofs');
+const poLink = (poId: string) => `/purchase-orders?id=${encodeURIComponent(poId)}&step=3`;
+const invoiceLink = (invoiceNumber: string) => `/finance/invoices?tab=sales&search=${encodeURIComponent(invoiceNumber)}`;
 
 // In-memory cache for fast sidebar badge computation
 let countCache: {
@@ -164,7 +195,7 @@ export class ExceptionsService {
       items = items.filter((i) => new Date(i.occurredAt).getTime() <= toTime);
     }
 
-    // Spec rule: "Sort by severity then age — the oldest unaddressed problem is usually the most expensive."
+    // Sort by severity then age — the oldest unaddressed problem is usually the most expensive.
     items.sort((a, b) => {
       const sevDiff = severityScore(b.severity) - severityScore(a.severity);
       if (sevDiff !== 0) return sevDiff;
@@ -175,47 +206,62 @@ export class ExceptionsService {
   }
 
   /**
-   * Internal aggregator reading signals produced by Tracks H1, D4, E2, F1, F2, D1, D2.
+   * Builds the list from live data every time (nothing is stored except acknowledgements),
+   * so an item disappears as soon as the underlying problem is fixed.
    */
   private static async gatherAllExceptions(filters: ExceptionFilters = {}): Promise<IExceptionItem[]> {
     const now = new Date();
     const items: IExceptionItem[] = [];
 
-    // 1. Fetch acknowledgements to check what's already acknowledged
     const acks = await ExceptionAcknowledgement.find({}).lean();
     const ackMap = new Map<string, { by: string; at: Date }>();
     for (const a of acks) {
-      ackMap.set(a.exceptionKey, {
-        by: String(a.acknowledgedBy),
-        at: a.acknowledgedAt,
-      });
+      ackMap.set(a.exceptionKey, { by: String(a.acknowledgedBy), at: a.acknowledgedAt });
     }
+    const ackFields = (key: string) => ({
+      acknowledged: ackMap.has(key),
+      acknowledgedBy: ackMap.get(key)?.by,
+      acknowledgedAt: ackMap.get(key)?.at,
+    });
 
-    // Pre-fetch campaign details for quick lookup
-    const allCampaigns = await Campaign.find({ deletedAt: null }).select('_id name campaignCode city status endDate contractedValue quotationId').lean();
+    const allCampaigns = await Campaign.find({ deletedAt: null })
+      .select('_id name campaignCode city status startDate endDate contractedValue')
+      .lean();
     const campaignMap = new Map<string, any>();
-    for (const c of allCampaigns) {
-      campaignMap.set(String(c._id), c);
+    for (const c of allCampaigns) campaignMap.set(String(c._id), c);
+
+    // Proofs are read once and used by the proof and GPS sections.
+    const proofs = await Proof.find({ deletedAt: null })
+      .select('_id campaignId status locationName rejectionReason reviewedAt capturedAt gps gpsAccuracy createdAt')
+      .lean();
+    const proofsByCampaign = new Map<string, any[]>();
+    for (const p of proofs) {
+      if (!p.campaignId) continue;
+      const k = String(p.campaignId);
+      if (!proofsByCampaign.has(k)) proofsByCampaign.set(k, []);
+      proofsByCampaign.get(k)!.push(p);
     }
 
-    // ── Exception 1: Missing or rejected proof photos (Track E) ─────────────
+    // ── 1. Missing or rejected proof of display ─────────────────────────────
     try {
-      // 1A: Rejected proofs
-      const rejectedProofs = await Proof.find({ status: 'Rejected', deletedAt: null }).sort({ createdAt: -1 }).limit(100).lean();
-      for (const p of rejectedProofs) {
+      // 1A: rejected proofs, unless the campaign has since got an approved one
+      for (const p of proofs) {
+        if (p.status !== 'Rejected') continue;
+        const cId = p.campaignId ? String(p.campaignId) : undefined;
+        const siblings = cId ? proofsByCampaign.get(cId) ?? [] : [];
+        if (siblings.some((s) => s.status === 'Approved' || s.status === 'Complete')) continue;
+
         const pId = String(p._id);
         const key = `proof_rejected:${pId}`;
-        const cId = p.campaignId ? String(p.campaignId) : undefined;
         const cmp = cId ? campaignMap.get(cId) : undefined;
-
         items.push({
           id: key,
           type: 'missing_or_rejected_proof',
           severity: 'HIGH',
-          title: `Proof Rejected: ${p.locationName || 'Media Site'}`,
+          title: `Proof Rejected: ${p.locationName || cmp?.name || 'Proof photo'}`,
           description: p.rejectionReason
-            ? `Rejected: "${p.rejectionReason}". Re-upload required.`
-            : 'Proof photo failed verification criteria. Re-upload required.',
+            ? `Rejected: "${p.rejectionReason}". A new photo is needed.`
+            : 'Proof photo was rejected in review. A new photo is needed.',
           source: 'Proof of Display',
           entityType: 'proof',
           entityId: pId,
@@ -223,80 +269,60 @@ export class ExceptionsService {
           campaignName: cmp?.name,
           city: cmp?.city,
           occurredAt: p.reviewedAt || (p as any).createdAt || p.capturedAt || now,
-          acknowledged: ackMap.has(key),
-          acknowledgedBy: ackMap.get(key)?.by,
-          acknowledgedAt: ackMap.get(key)?.at,
-          link: cId ? `/proofs?campaignId=${encodeURIComponent(cId)}` : `/proofs`,
+          ...ackFields(key),
+          link: proofsLink(cId),
           metadata: { locationName: p.locationName, rejectionReason: p.rejectionReason },
         });
       }
 
-      // 1B: Mandatory tasks past deadline with missing proofs
-      const missingProofTasks = await Task.find({
-        deletedAt: null,
-        proofRequired: true,
-        proofId: null,
-        deadline: { $lt: now },
-      }).sort({ deadline: 1 }).limit(100).lean();
+      // 1B: campaigns underway for a few days with no proof at all
+      for (const c of allCampaigns) {
+        if (isCampaignDraft(c.status) || isCampaignClosed(c.status) || !c.startDate) continue;
+        const dueFrom = new Date(new Date(c.startDate).getTime() + PROOF_GRACE_DAYS * DAY_MS);
+        if (dueFrom > now) continue;
+        const cId = String(c._id);
+        if ((proofsByCampaign.get(cId) ?? []).length > 0) continue;
 
-      for (const t of missingProofTasks) {
-        const tId = String(t._id);
-        const key = `task_missing_proof:${tId}`;
-        const cId = t.campaignId ? String(t.campaignId) : undefined;
-        const cmp = cId ? campaignMap.get(cId) : undefined;
-
+        const key = `campaign_no_proof:${cId}`;
         items.push({
           id: key,
           type: 'missing_or_rejected_proof',
           severity: 'HIGH',
-          title: `Missing Proof: ${t.title}`,
-          description: `Mandatory proof for ${t.type || 'task'} not uploaded. Task deadline passed on ${new Date(t.deadline).toLocaleDateString('en-IN')}.`,
-          source: 'Task Proofs',
-          entityType: 'task',
-          entityId: tId,
+          title: `No Proof Uploaded: ${c.name}`,
+          description: `Campaign started on ${fmtDate(c.startDate)} (status "${c.status}") but no proof of display has been uploaded.`,
+          source: 'Proof of Display',
+          entityType: 'campaign',
+          entityId: cId,
           campaignId: cId,
-          campaignName: cmp?.name,
-          city: cmp?.city,
-          occurredAt: t.deadline || now,
-          acknowledged: ackMap.has(key),
-          acknowledgedBy: ackMap.get(key)?.by,
-          acknowledgedAt: ackMap.get(key)?.at,
-          link: `/tasks?search=${encodeURIComponent(t.title)}`,
-          metadata: { taskType: t.type, deadline: t.deadline, taskTitle: t.title },
+          campaignName: c.name,
+          city: c.city,
+          occurredAt: dueFrom,
+          ...ackFields(key),
+          link: proofsLink(cId),
+          metadata: { campaignCode: c.campaignCode, startDate: c.startDate, status: c.status },
         });
       }
     } catch (err) {
       console.error('[ExceptionsService] Error gathering proof exceptions:', err);
     }
 
-    // ── Exception 2: Campaigns past deadline without completion ─────────
+    // ── 2. Campaigns past their end date without being closed ──────────────
     try {
-      const overdueCampaigns = allCampaigns.filter((c) => {
-        if (!c.endDate) return false;
-        const end = new Date(c.endDate);
-        const st = String(c.status || '').toLowerCase().trim();
-        const isFinishedOrClosed =
-          st === 'campaign end' ||
-          st === 'completed' ||
-          st === 'complete' ||
-          st === 'cancelled' ||
-          st === 'rejected' ||
-          c.status === CampaignStatus.COMPLETED ||
-          c.status === CampaignStatus.COMPLETE ||
-          c.status === CampaignStatus.CANCELLED;
-        return end < now && !isFinishedOrClosed;
-      });
+      for (const c of allCampaigns) {
+        if (!c.endDate) continue;
+        if (isCampaignFinished(c.status) || isCampaignClosed(c.status)) continue;
+        if (new Date(c.endDate) >= now) continue;
 
-      for (const c of overdueCampaigns) {
         const cId = String(c._id);
         const key = `campaign_past_deadline:${cId}`;
-
         items.push({
           id: key,
           type: 'campaign_past_deadline',
-          severity: 'HIGH',
+          severity: isCampaignDraft(c.status) ? 'MEDIUM' : 'HIGH',
           title: `Campaign Overdue: ${c.name}`,
-          description: `Campaign ended on ${new Date(c.endDate).toLocaleDateString('en-IN')} but status remains "${c.status}". Operational closure required.`,
+          description: isCampaignDraft(c.status)
+            ? `Still a draft, but its end date (${fmtDate(c.endDate)}) has passed. Update the dates or cancel it.`
+            : `Ended on ${fmtDate(c.endDate)} but status is still "${c.status}". Close it or extend the dates.`,
           source: 'Campaign Schedule',
           entityType: 'campaign',
           entityId: cId,
@@ -304,10 +330,8 @@ export class ExceptionsService {
           campaignName: c.name,
           city: c.city,
           occurredAt: c.endDate,
-          acknowledged: ackMap.has(key),
-          acknowledgedBy: ackMap.get(key)?.by,
-          acknowledgedAt: ackMap.get(key)?.at,
-          link: `/campaigns?search=${encodeURIComponent(c.campaignCode || c.name)}`,
+          ...ackFields(key),
+          link: campaignLink(cId),
           metadata: { campaignCode: c.campaignCode, status: c.status, endDate: c.endDate },
         });
       }
@@ -315,192 +339,252 @@ export class ExceptionsService {
       console.error('[ExceptionsService] Error gathering overdue campaign exceptions:', err);
     }
 
-    // ── Exception 3: Tasks escalated to L3 ──────────────────────────────
+    // ── 3. Proof photo location problems (GPS) ─────────────────────────────
     try {
-      const l3Escalations = await EscalationModel.find({ level: 'L3' })
-        .populate('taskId')
-        .sort({ triggeredAt: -1 })
-        .limit(50)
-        .lean();
-
-      for (const esc of l3Escalations) {
-        const task: any = esc.taskId;
-        // Skip orphaned test escalations where task doesn't exist or is already completed/deleted
-        if (!task || !task._id || task.deletedAt || task.status === 'Completed') {
-          continue;
-        }
-
-        const escId = String(esc._id);
-        const key = `escalation_l3:${escId}`;
-        const cId = task.campaignId ? String(task.campaignId) : undefined;
+      for (const p of proofs) {
+        if (p.status === 'Rejected') continue; // already listed as a rejected proof
+        const cId = p.campaignId ? String(p.campaignId) : undefined;
         const cmp = cId ? campaignMap.get(cId) : undefined;
+        const problem = assessProofLocation(p, cmp?.city);
+        if (!problem) continue;
 
+        const pId = String(p._id);
+        const key = `proof_gps_${problem.kind}:${pId}`;
+        const titles = {
+          no_gps: 'No GPS on Proof',
+          imprecise: 'Imprecise Proof Location',
+          city_mismatch: 'Proof Taken Outside Campaign City',
+        } as const;
         items.push({
           id: key,
-          type: 'task_escalated_l3',
-          severity: 'HIGH',
-          title: `L3 Escalation: ${task.title || 'Operational Task'}`,
-          description: `Task "${task.title}" (${task.type || 'Field Operation'}) is overdue and escalated to Level 3 Management. Immediate resolution required.`,
-          source: 'Task Escalations',
-          entityType: 'task',
-          entityId: String(task._id),
+          type: 'gps_mismatch',
+          severity: problem.kind === 'city_mismatch' ? 'HIGH' : problem.kind === 'imprecise' ? 'MEDIUM' : 'LOW',
+          title: `${titles[problem.kind]}: ${cmp?.name || p.locationName || 'Proof photo'}`,
+          description: problem.message,
+          source: 'Proof Location',
+          entityType: 'proof',
+          entityId: pId,
           campaignId: cId,
           campaignName: cmp?.name,
           city: cmp?.city,
-          occurredAt: esc.triggeredAt || esc.createdAt || now,
-          acknowledged: ackMap.has(key),
-          acknowledgedBy: ackMap.get(key)?.by,
-          acknowledgedAt: ackMap.get(key)?.at,
-          link: `/tasks?search=${encodeURIComponent(task.title)}`,
-          metadata: { escalationLevel: 'L3', taskType: task.type, triggeredAt: esc.triggeredAt, taskTitle: task.title },
+          occurredAt: p.capturedAt || (p as any).createdAt || now,
+          ...ackFields(key),
+          link: proofsLink(cId),
+          metadata: {
+            problem: problem.kind,
+            locationName: p.locationName,
+            gps: p.gps,
+            gpsAccuracy: p.gpsAccuracy,
+            campaignCity: cmp?.city,
+          },
         });
       }
     } catch (err) {
-      console.error('[ExceptionsService] Error gathering L3 escalations:', err);
+      console.error('[ExceptionsService] Error gathering GPS exceptions:', err);
     }
 
-    // ── Exception 4: GPS mismatches on proof uploads (E2) ─────────────────
-    // ── Exception 5: Failed audit checks pending review (H1) ──────────────
+    // ── 4. Failed compliance checks (Audit → Campaign Compliance Checks) ────
     try {
-      const failedAuditChecks = await AuditResult.find({ passed: false })
+      await ComplianceAuditService.refreshIfStale(AUDIT_MAX_AGE_MS);
+      const overdueCampaignIds = new Set(
+        items.filter((i) => i.type === 'campaign_past_deadline').map((i) => i.campaignId),
+      );
+      const failed = await AuditResult.find({ passed: false, checkType: { $ne: 'gps_match' } })
         .sort({ checkedAt: -1 })
-        .limit(100)
         .lean();
 
-      for (const audit of failedAuditChecks) {
-        const auditId = String(audit._id);
+      for (const audit of failed) {
         const cId = String(audit.campaignId);
         const cmp = campaignMap.get(cId);
-        const isGps = audit.checkType === 'gps_match';
-        const key = `audit_${audit.checkType}:${cId}`;
+        if (!cmp) continue; // campaign deleted since the check ran
+        // "Past end date, not closed" is already listed under Campaigns Past Deadline.
+        if (audit.checkType === 'executed_on_time' && overdueCampaignIds.has(cId)) continue;
 
+        const key = `audit_${audit.checkType}:${cId}`;
+        const label = AUDIT_CHECK_LABELS[audit.checkType] || audit.checkType.replace(/_/g, ' ');
         items.push({
           id: key,
-          type: isGps ? 'gps_mismatch' : 'failed_audit_check',
-          severity: isGps ? 'HIGH' : 'MEDIUM',
-          title: isGps
-            ? `GPS Radius Breach: ${cmp?.name || 'Campaign Site'}`
-            : `Audit Flag: ${audit.checkType.replace(/_/g, ' ')}`,
-          description: audit.details?.summary || 'Automated compliance check failed during verification scan.',
-          source: isGps ? 'Geo-Fence Radius' : 'Compliance Check',
+          type: 'failed_audit_check',
+          severity: 'MEDIUM',
+          title: `Failed Check — ${label}: ${cmp.name}`,
+          description: audit.details?.summary || 'Compliance check failed.',
+          source: 'Compliance Check',
           entityType: 'audit_result',
-          entityId: auditId,
+          entityId: String(audit._id),
           campaignId: cId,
-          campaignName: cmp?.name,
-          city: cmp?.city,
-          occurredAt: audit.checkedAt || audit.createdAt || now,
-          acknowledged: ackMap.has(key),
-          acknowledgedBy: ackMap.get(key)?.by,
-          acknowledgedAt: ackMap.get(key)?.at,
+          campaignName: cmp.name,
+          city: cmp.city,
+          occurredAt: audit.checkedAt || (audit as any).createdAt || now,
+          ...ackFields(key),
           link: `/audit?tab=compliance&campaignId=${encodeURIComponent(cId)}`,
           metadata: { checkType: audit.checkType, details: audit.details },
         });
       }
     } catch (err) {
-      console.error('[ExceptionsService] Error gathering audit failure exceptions:', err);
+      console.error('[ExceptionsService] Error gathering failed compliance checks:', err);
     }
 
-    // ── Exception 6: Outstanding vendor payments & cancelled POs ──────────
+    // ── 5. Vendor payments outstanding / overpaid ───────────────────────────
+    // A Purchase Invoice (vendor bill) is owed once received; a PO is owed once its campaign ended.
     try {
-      const cancelledPos = await PurchaseOrder.find({ status: 'Cancelled' })
-        .sort({ updatedAt: -1 })
-        .limit(50)
+      const pos = await PurchaseOrder.find({ deletedAt: null, status: { $nin: ['Draft', 'Cancelled'] } })
+        .select('_id poNumber purchaseInvoiceNumber purchaseInvoiceDate convertedAt documentType campaignId vendorName totalAmount poDate createdAt')
         .lean();
+      const paidMap = await vendorPaidByPo(pos.map((p) => p._id));
 
-      for (const po of cancelledPos) {
+      for (const po of pos) {
         const poId = String(po._id);
-        const key = `po_cancelled:${poId}`;
+        const total = po.totalAmount || 0;
+        const paid = paidMap.get(poId) || 0;
+        const balance = total - paid;
         const cId = po.campaignId ? String(po.campaignId) : undefined;
         const cmp = cId ? campaignMap.get(cId) : undefined;
+        const isPI = po.documentType === 'purchase_invoice';
+        const docNo = (isPI && po.purchaseInvoiceNumber) || po.poNumber;
+        const docLabel = isPI ? 'Purchase Invoice' : 'PO';
+        const vendor = po.vendorName ? ` to ${po.vendorName}` : '';
 
+        if (paid > total + 0.5) {
+          const key = `po_overpaid:${poId}`;
+          items.push({
+            id: key,
+            type: 'vendor_payment_outstanding',
+            severity: 'HIGH',
+            title: `Vendor Overpaid: ${docNo}`,
+            description: `${formatRupees(paid)} paid${vendor} against a ${docLabel} total of ${formatRupees(total)} (${formatRupees(paid - total)} extra).`,
+            source: 'Vendor Payments',
+            entityType: 'purchase_order',
+            entityId: poId,
+            campaignId: cId,
+            campaignName: cmp?.name,
+            city: cmp?.city,
+            amount: paid - total,
+            occurredAt: po.poDate || (po as any).createdAt || now,
+            ...ackFields(key),
+            link: poLink(poId),
+            metadata: { docNo, total, paid },
+          });
+          continue;
+        }
+
+        if (balance <= 0.5) continue;
+        const campaignEnded = cmp?.endDate ? new Date(cmp.endDate) < now : false;
+        if (!isPI && !campaignEnded) continue;
+
+        const owedSince = isPI
+          ? po.purchaseInvoiceDate || po.convertedAt || po.poDate || (po as any).createdAt
+          : cmp.endDate;
+        const daysOwed = owedSince ? Math.floor((now.getTime() - new Date(owedSince).getTime()) / DAY_MS) : 0;
+        const key = `vendor_outstanding:${poId}`;
         items.push({
           id: key,
           type: 'vendor_payment_outstanding',
-          severity: 'MEDIUM',
-          title: `Cancelled PO: ${po.poNumber || 'Vendor PO'}`,
-          description: `Vendor purchase order ${po.poNumber || ''} is cancelled but was committed for fulfillment.`,
-          source: 'Vendor Purchase Orders',
+          severity: daysOwed > LONG_OVERDUE_DAYS ? 'HIGH' : 'MEDIUM',
+          title: `Vendor Payment Due: ${docNo}`,
+          description: isPI
+            ? `${formatRupees(balance)} of ${formatRupees(total)} still unpaid${vendor} on this vendor bill (${daysOwed} days).`
+            : `Campaign ended on ${fmtDate(cmp.endDate)}; ${formatRupees(balance)} of ${formatRupees(total)} still unpaid${vendor}.`,
+          source: 'Vendor Payments',
           entityType: 'purchase_order',
           entityId: poId,
           campaignId: cId,
           campaignName: cmp?.name,
           city: cmp?.city,
-          amount: po.totalAmount,
-          occurredAt: po.updatedAt || now,
-          acknowledged: ackMap.has(key),
-          acknowledgedBy: ackMap.get(key)?.by,
-          acknowledgedAt: ackMap.get(key)?.at,
-          link: `/purchase-orders/${poId}`,
-          metadata: { poNumber: po.poNumber, status: po.status, totalAmount: po.totalAmount },
+          amount: balance,
+          occurredAt: owedSince || now,
+          ...ackFields(key),
+          link: poLink(poId),
+          metadata: { docNo, documentType: po.documentType, total, paid, balance },
         });
       }
     } catch (err) {
-      console.error('[ExceptionsService] Error gathering vendor PO exceptions:', err);
+      console.error('[ExceptionsService] Error gathering vendor payment exceptions:', err);
     }
 
-    // ── Exception 7: Outstanding client billing / contracted payments ──────
+    // ── 6. Client payments outstanding ──────────────────────────────────────
     try {
-      const activeCompletedWithQuote = allCampaigns.filter((c) => {
-        if (!c.quotationId) return false;
-        const st = String(c.status || '').toLowerCase().trim();
-        return (
-          st === 'campaign end' ||
-          st === 'completed' ||
-          st === 'complete' ||
-          st === 'campaign live' ||
-          st === 'in progress' ||
-          st === 'inprogress' ||
-          c.status === CampaignStatus.COMPLETED ||
-          c.status === CampaignStatus.COMPLETE ||
-          c.status === CampaignStatus.IN_PROGRESS
-        );
-      });
+      // 6A: sales invoices past their due date with money still owed
+      const overdueInvoices = await Invoice.find({
+        type: 'sales_invoice',
+        deletedAt: null,
+        status: { $nin: ['Draft', 'Cancelled', 'Paid'] },
+        balanceAmount: { $gt: 0 },
+        dueDate: { $lt: now },
+      })
+        .select('_id invoiceNumber partyName campaignId totalAmount balanceAmount dueDate')
+        .lean();
 
-      for (const c of activeCompletedWithQuote) {
-        const st = String(c.status || '').toLowerCase().trim();
-        const isDone =
-          st === 'campaign end' ||
-          st === 'completed' ||
-          st === 'complete' ||
-          c.status === CampaignStatus.COMPLETED ||
-          c.status === CampaignStatus.COMPLETE;
+      for (const inv of overdueInvoices) {
+        const invId = String(inv._id);
+        const cId = inv.campaignId ? String(inv.campaignId) : undefined;
+        const cmp = cId ? campaignMap.get(cId) : undefined;
+        const daysOverdue = Math.floor((now.getTime() - new Date(inv.dueDate).getTime()) / DAY_MS);
+        const balance = rupeesFromPaise(inv.balanceAmount);
+        const key = `invoice_overdue:${invId}`;
+        items.push({
+          id: key,
+          type: 'client_payment_outstanding',
+          severity: daysOverdue > LONG_OVERDUE_DAYS ? 'HIGH' : 'MEDIUM',
+          title: `Client Payment Overdue: ${inv.invoiceNumber}`,
+          description: `${formatRupees(balance)} of ${formatRupees(rupeesFromPaise(inv.totalAmount))} unpaid by ${inv.partyName || 'the client'}; due ${fmtDate(inv.dueDate)} (${daysOverdue} days ago).`,
+          source: 'Client Invoices',
+          entityType: 'invoice',
+          entityId: invId,
+          campaignId: cId,
+          campaignName: cmp?.name,
+          city: cmp?.city,
+          amount: balance,
+          occurredAt: inv.dueDate,
+          ...ackFields(key),
+          link: invoiceLink(inv.invoiceNumber),
+          metadata: { invoiceNumber: inv.invoiceNumber, partyName: inv.partyName, daysOverdue },
+        });
+      }
 
-        // If contracted value > 0 and campaign is completed / campaign end, surface financial sign-off pending
-        if (isDone && c.contractedValue && c.contractedValue > 0) {
-          const cId = String(c._id);
-          const key = `client_payment_check:${cId}`;
+      // 6B: finished campaigns with a contract value but no sales invoice linked
+      const invoicedCampaignIds = new Set(
+        (
+          await Invoice.distinct('campaignId', {
+            type: 'sales_invoice',
+            deletedAt: null,
+            status: { $ne: 'Cancelled' },
+            campaignId: { $ne: null },
+          })
+        ).map(String),
+      );
+      for (const c of allCampaigns) {
+        if (!isCampaignFinished(c.status) || !(c.contractedValue > 0)) continue;
+        const cId = String(c._id);
+        if (invoicedCampaignIds.has(cId)) continue;
 
-          items.push({
-            id: key,
-            type: 'client_payment_outstanding',
-            severity: 'MEDIUM',
-            title: `Client Billing Reconciliation: ${c.name}`,
-            description: `Campaign is completed (${c.status}) with contracted value ₹${(c.contractedValue || 0).toLocaleString('en-IN')}. Verify full billing reconciliation.`,
-            source: 'Client Billing',
-            entityType: 'campaign',
-            entityId: cId,
-            campaignId: cId,
-            campaignName: c.name,
-            city: c.city,
-            amount: c.contractedValue,
-            occurredAt: c.endDate || now,
-            acknowledged: ackMap.has(key),
-            acknowledgedBy: ackMap.get(key)?.by,
-            acknowledgedAt: ackMap.get(key)?.at,
-            link: `/campaigns?search=${encodeURIComponent(c.campaignCode || c.name)}`,
-            metadata: { contractedValue: c.contractedValue, campaignCode: c.campaignCode },
-          });
-        }
+        const key = `campaign_not_invoiced:${cId}`;
+        const value = rupeesFromPaise(c.contractedValue);
+        items.push({
+          id: key,
+          type: 'client_payment_outstanding',
+          severity: 'MEDIUM',
+          title: `Not Invoiced: ${c.name}`,
+          description: `Campaign is ${c.status} with a contract value of ${formatRupees(value)}, but no sales invoice is linked to it.`,
+          source: 'Client Invoices',
+          entityType: 'campaign',
+          entityId: cId,
+          campaignId: cId,
+          campaignName: c.name,
+          city: c.city,
+          amount: value,
+          occurredAt: c.endDate || now,
+          ...ackFields(key),
+          link: campaignLink(cId),
+          metadata: { contractedValue: value, campaignCode: c.campaignCode },
+        });
       }
     } catch (err) {
       console.error('[ExceptionsService] Error gathering client payment exceptions:', err);
     }
 
-    // Filter out acknowledged exceptions if includeAcknowledged is false (default)
     if (!filters.includeAcknowledged) {
       return items.filter((i) => !i.acknowledged);
     }
-
     return items;
   }
 }

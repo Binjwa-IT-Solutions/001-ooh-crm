@@ -8,7 +8,6 @@ import {
   FileText,
   Clock,
   MapPin,
-  AlertTriangle,
   Camera,
   Building2,
   ArrowRight,
@@ -80,14 +79,6 @@ export function BusinessSummaryCards({ summary, permissions }: BusinessSummaryCa
       href: '/vendors',
       icon: Building2,
       color: 'text-teal-600 bg-teal-50 border-teal-100',
-    },
-    hasPerm('tasks.view') && summary.pendingTasks !== undefined && {
-      title: 'Pending Tasks / Escalations',
-      value: summary.pendingTasks,
-      label: 'Operational SLA items',
-      href: '/escalations',
-      icon: AlertTriangle,
-      color: summary.pendingTasks > 0 ? 'text-red-600 bg-red-50 border-red-100' : 'text-slate-600 bg-slate-50 border-slate-100',
     },
     hasPerm('proofs.view') && summary.pendingProofs !== undefined && {
       title: 'Pending Proofs',

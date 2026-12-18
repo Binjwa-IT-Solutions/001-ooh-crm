@@ -133,9 +133,9 @@ export const ComplianceViewerTab: React.FC = () => {
               </div>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Performs 6-point programmatic cross-checks across all active campaigns:
-              contract schedules, task deadlines, approved proof of display, GPS geo-fence radius (&le;500m),
-              and client/vendor financial reconciliations.
+              Runs 6 checks on every approved, running and finished campaign: finished on time,
+              task deadlines, approved proof of display, proof photo location (GPS), client invoices paid,
+              and vendor POs paid. Checks re-run automatically every hour.
             </p>
           </div>
 

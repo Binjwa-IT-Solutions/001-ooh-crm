@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 
-export default function PurchaseOrderDetailPage() {
-  redirect("/purchase-orders");
+/** Old detail URL: open the order on the single-PO view. */
+export default async function PurchaseOrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  redirect(`/purchase-orders?id=${encodeURIComponent(id)}&step=3`);
 }

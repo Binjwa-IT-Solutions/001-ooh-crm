@@ -57,24 +57,35 @@ print("=" * 60)
 print("3. CHECKING PRE-LLM ACCESS GUARD FOR EMPLOYEE")
 print("=" * 60)
 restricted_prompts = [
-    "Create a new task for printing banners",
-    "Update task status of task 123 to Completed",
     "Show company leads",
     "Show client quotations",
     "Show purchase orders",
     "Show sites and hoardings",
     "Show vendors",
     "Show company financial accounts",
-    "Update salary of Sana to 500000",
     "Add a new employee to our company",
     "Approve pending leave request",
-    "Update attendance of Kabir"
 ]
 
 for prompt in restricted_prompts:
     resp = ask_employee_assistant(session, prompt)
     assert "Access Restricted" in resp, f"Failed to restrict prompt: '{prompt}' -> {resp}"
     print(f"  [GUARD BLOCKED] '{prompt}'")
+    print(f"    -> {resp}\n")
+
+# These actions are switched off for every role (tools.DISABLED_TOOLS): the guard says
+# so plainly instead of "Access Restricted".
+disabled_prompts = [
+    "Create a new task for printing banners",
+    "Update task status of task 123 to Completed",
+    "Update salary of Sana to 500000",
+    "Update attendance of Kabir",
+]
+
+for prompt in disabled_prompts:
+    resp = ask_employee_assistant(session, prompt)
+    assert "from the chat" in resp, f"Disabled action not explained: '{prompt}' -> {resp}"
+    print(f"  [NOT AVAILABLE IN CHAT] '{prompt}'")
     print(f"    -> {resp}\n")
 
 print(">>> Pre-LLM Guard check: PASSED!\n")

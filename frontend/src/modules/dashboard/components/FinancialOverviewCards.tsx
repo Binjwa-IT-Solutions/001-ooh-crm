@@ -177,7 +177,7 @@ export function FinancialOverviewCards({ overview }: FinancialOverviewCardsProps
           </div>
           <div className="mt-3 pt-2.5 border-t border-blue-100/60 flex items-center justify-between text-[11px]">
             <span className="text-gray-400">Committed payouts</span>
-            <Link href="/purchase-orders" className="font-semibold text-blue-800 hover:underline">
+            <Link href="/finance/invoices?tab=purchase_orders" className="font-semibold text-blue-800 hover:underline">
               Review POs →
             </Link>
           </div>

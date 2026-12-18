@@ -381,198 +381,282 @@ def remove_employee(employee_id=None, name=None, reassign_tasks_to=None, reassig
         "direct_reports_reassigned": direct_reports_reassigned
     }
 
-def get_leave_balance(employee_id=None, name=None):
-    if name and not employee_id:
-        emp = employees_collection.find_one({"fullName": {"$regex": name.strip(), "$options": "i"}})
-        if not emp:
-            return {"found": False, "message": f"No employee found matching '{name}'."}
-        employee_id = str(emp["_id"])
-        
-    emp_targets = []
+# ----------------------------------------------------------------------------
+# Shared helpers for leave / attendance
+# ----------------------------------------------------------------------------
+
+from datetime import timedelta as _timedelta, timezone as _timezone
+
+# Office time zone (India has no daylight saving, so a fixed offset is exact).
+IST = _timezone(_timedelta(hours=5, minutes=30))
+
+
+def _today_ist():
+    return datetime.now(IST).strftime("%Y-%m-%d")
+
+
+def _ist_day_bounds(date_str):
+    """UTC start/end of a calendar day in India. The backend saves an attendance day as
+    local midnight, so its `date` falls inside this window whatever the server's zone."""
+    day = datetime.strptime(str(date_str).strip()[:10], "%Y-%m-%d").replace(tzinfo=IST)
+    start = day.astimezone(_timezone.utc).replace(tzinfo=None)
+    return start, start + _timedelta(days=1)
+
+
+def _fmt_ist_time(value):
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:  # pymongo returns naive UTC
+        value = value.replace(tzinfo=_timezone.utc)
+    return value.astimezone(IST).strftime("%I:%M %p")
+
+
+def _parse_api_time(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _find_employee(employee_id=None, name=None):
+    """Employee document from an Employee id, a login (User) id, or a name."""
+    import re
     if employee_id:
-        emp_targets.append(str(employee_id))
+        ids = [str(employee_id)]
         try:
-            oid = ObjectId(employee_id)
-            emp_targets.append(oid)
-            emp = employees_collection.find_one({"$or": [{"_id": oid}, {"userId": oid}]})
-            if emp:
-                emp_targets.extend([emp["_id"], str(emp["_id"])])
+            ids.append(ObjectId(str(employee_id)))
         except Exception:
             pass
+        emp = employees_collection.find_one({
+            "$or": [{"_id": {"$in": ids}}, {"userId": {"$in": ids}}],
+            "deletedAt": None,
+        })
+        if emp:
+            return emp
+    if name:
+        return employees_collection.find_one({
+            "fullName": {"$regex": re.escape(name.strip()), "$options": "i"},
+            "deletedAt": None,
+        })
+    return None
 
-    balance = leave_balances_collection.find_one({"employeeId": {"$in": emp_targets}})
-    if not balance:
-        return {"found": False, "employee_id": employee_id, "message": "No leave data found for this employee."}
-    
-    allocated = balance.get("allocated", 0)
-    used = balance.get("used", 0)
-    remaining = allocated - used
-    
+
+def get_leave_balance(employee_id=None, name=None):
+    """Leave balance exactly as the Leave page shows it, from the CRM API
+    (computed from each leave type's policy, joining date and leave already taken)."""
+    from adapters.crm_api import api_get, CrmApiError
+
+    emp = _find_employee(employee_id, name)
+    if not emp:
+        return {"found": False, "message": f"No employee record found for '{name or employee_id}'."}
+
+    year = datetime.now(IST).year
+    try:
+        res = api_get(f"/api/employees/{emp['_id']}/leave-balance", {"year": year})
+    except CrmApiError as e:
+        return {"found": False, "status": "error", "message": f"Could not load leave balance: {e.message}"}
+
+    balances = (res or {}).get("balances") or []
+    if not balances:
+        return {
+            "found": False,
+            "employee": emp.get("fullName"),
+            "message": "No active leave types are set up, so there is no balance to show.",
+        }
+
+    leave_types = []
+    for b in balances:
+        unlimited = bool(b.get("unlimited"))
+        leave_types.append({
+            "leave_type": b.get("leaveTypeName"),
+            "quota": "Unlimited" if unlimited else f"{b.get('quotaDays')} day(s) per {'month' if b.get('quotaPeriod') == 'Monthly' else 'year'}",
+            "credited_so_far_this_year": None if unlimited else b.get("allocated"),
+            "carried_forward": b.get("carriedForward") or 0,
+            "used_this_year": b.get("used") or 0,
+            "available_now": "Unlimited" if unlimited else b.get("balance"),
+        })
+
     return {
         "found": True,
-        "employee_id": employee_id,
-        "leave_policy": "Monthly Paid Leave",
-        "paid_leaves": {
-            "monthly": allocated,
-            "allocated_monthly": allocated,
-            "used": used,
-            "remaining": remaining
-        },
-        "unpaid_leaves_taken": 0,
-        "current_salary_deduction": 0,
-        "note": "Company leave policy is MONTHLY (e.g. 3 paid leaves per month), NOT annual."
+        "employee": emp.get("fullName"),
+        "year": year,
+        "leave_types": leave_types,
+        "note": "Same figures as the Leave page. Present each leave type as a row: type, available now, used this year, credited so far.",
     }
 
 def update_leave_balance(employee_id=None, name=None, used_paid=None, monthly_paid=None, annual_paid=None, unpaid_taken=None):
-    if not employee_id and name:
-        import re
-        raw_n = name.strip()
-        emp = employees_collection.find_one({
-            "$or": [
-                {"fullName": {"$regex": re.escape(raw_n), "$options": "i"}},
-                {"workEmail": {"$regex": re.escape(raw_n), "$options": "i"}}
-            ]
-        })
-        if emp:
-            employee_id = str(emp["_id"])
-            
-    if not employee_id:
-        return {"status": "error", "message": "employee_id or name is required."}
-
-    balance = leave_balances_collection.find_one({"employeeId": employee_id})
-    if not balance:
-        return {"status": "error", "message": "Leave data not found for this employee."}
-        
-    update_data = {}
-    if used_paid is not None:
-        update_data["used"] = used_paid
-    if monthly_paid is not None:
-        update_data["allocated"] = monthly_paid
-    elif annual_paid is not None:
-        update_data["allocated"] = annual_paid
-        
-    if not update_data:
-        return {"status": "error", "message": "No valid fields provided to update."}
-        
-    leave_balances_collection.update_one({"employeeId": employee_id}, {"$set": update_data})
-    
+    """Leave balances are no longer stored numbers: the CRM computes them from each leave
+    type's policy and the approved leave already taken. There is nothing to edit here."""
     return {
-        "status": "success",
-        "message": f"Successfully updated leave balance for employee {employee_id}",
-        "updated_fields": update_data
+        "status": "not_supported",
+        "message": (
+            "Leave balances can't be edited directly. They are calculated from the leave policy "
+            "(Leave → Leave types: days per month/year, carry forward) and the leave already approved. "
+            "To change someone's balance, change the leave type's quota, or approve / cancel their leave requests."
+        ),
     }
 
 def get_attendance_status(employee_id=None, name=None, date=None):
-    if name and not employee_id:
-        emp = employees_collection.find_one({"fullName": {"$regex": name.strip(), "$options": "i"}})
-        if not emp:
-            return {"found": False, "message": "No matching employee found."}
-        employee_id = str(emp["_id"])
-        
-    if not date:
-        date = datetime.now().strftime("%Y-%m-%d")
+    """One person's attendance for a day (default: today in India)."""
+    emp = _find_employee(employee_id, name)
+    if not emp:
+        return {"found": False, "message": f"No employee record found for '{name or employee_id}'."}
 
-    from datetime import datetime as dt_cls, timedelta
-    date_clean = str(date).strip()[:10]
-    
-    # Build date queries for both datetime objects (ISODate) and regex strings
-    date_queries = [{"date": {"$regex": f"^{date_clean}"}}]
+    date_clean = str(date).strip()[:10] if date else _today_ist()
     try:
-        start_day = dt_cls.strptime(date_clean, "%Y-%m-%d")
-        end_day = start_day + timedelta(days=1)
-        date_queries.append({"date": {"$gte": start_day, "$lt": end_day}})
-        date_queries.append({"date": start_day})
-    except:
-        pass
+        start, end = _ist_day_bounds(date_clean)
+    except ValueError:
+        return {"found": False, "message": f"Invalid date '{date}'. Use YYYY-MM-DD."}
 
-    emp_queries = [{"employeeId": str(employee_id)}]
-    try:
-        emp_queries.append({"employeeId": ObjectId(employee_id)})
-    except:
-        pass
-
-    query = {
-        "$and": [
-            {"$or": emp_queries},
-            {"$or": date_queries}
-        ]
-    }
-        
-    attendance = attendance_collection.find_one(query)
+    attendance = attendance_collection.find_one({
+        "employeeId": {"$in": [emp["_id"], str(emp["_id"])]},
+        "date": {"$gte": start, "$lt": end},
+        "deletedAt": None,
+    })
     if not attendance:
-        return {"found": False, "employee_id": str(employee_id), "date": date_clean, "message": "No attendance data found for this date."}
-    
+        return {
+            "found": False,
+            "employee": emp.get("fullName"),
+            "date": date_clean,
+            "message": f"{emp.get('fullName')} has not checked in on {date_clean}.",
+        }
+
     return {
         "found": True,
-        "employee_id": str(employee_id),
+        "employee": emp.get("fullName"),
         "date": date_clean,
         "status": attendance.get("status", "Unknown"),
         "work_type": attendance.get("workType", "Office"),
-        "check_in": attendance.get("checkInTime").strftime("%H:%M:%S") if isinstance(attendance.get("checkInTime"), dt_cls) else str(attendance.get("checkInTime") or "N/A"),
-        "check_out": attendance.get("checkOutTime").strftime("%H:%M:%S") if isinstance(attendance.get("checkOutTime"), dt_cls) else str(attendance.get("checkOutTime") or "N/A")
+        "check_in": _fmt_ist_time(attendance.get("checkInTime")) or "Not checked in",
+        "check_out": _fmt_ist_time(attendance.get("checkOutTime")) or "Still at work / not checked out",
+        "late_by_minutes": (attendance.get("lateMinutes") or 0) if attendance.get("isLate") else 0,
+        "worked_hours": attendance.get("actualHours"),
+    }
+
+
+def get_team_attendance(date=None, department=None):
+    """Who checked in on a day, who was late, who hasn't checked in and who is on leave,
+    from the same API as Attendance → Attendance Metrics (same people, same scoping)."""
+    from adapters.crm_api import api_get, CrmApiError
+
+    date_clean = str(date).strip()[:10] if date else _today_ist()
+    try:
+        datetime.strptime(date_clean, "%Y-%m-%d")
+    except ValueError:
+        return {"status": "error", "message": f"Invalid date '{date}'. Use YYYY-MM-DD."}
+
+    try:
+        members = api_get("/api/attendance/team/members") or []
+        records = api_get("/api/attendance/team", {"date": date_clean}) or []
+    except CrmApiError as e:
+        return {"status": "error", "message": f"Could not load team attendance: {e.message}"}
+
+    # Former staff are not expected to check in.
+    members = [m for m in members if m.get("status") not in ("Inactive", "Resigned")]
+    if department:
+        dep = department.strip().lower()
+        members = [m for m in members if (m.get("department") or "").lower() == dep]
+    member_ids = {m["id"] for m in members}
+
+    by_employee = {}
+    for r in records:
+        emp = r.get("employeeId") or {}
+        emp_id = str(emp.get("_id") if isinstance(emp, dict) else emp)
+        if emp_id in member_ids and emp_id not in by_employee:
+            by_employee[emp_id] = r
+
+    checked_in, on_leave, half_day_or_absent = [], [], []
+    for m in members:
+        r = by_employee.get(m["id"])
+        if not r:
+            continue
+        status = r.get("status") or ""
+        check_in = _parse_api_time(r.get("checkInTime"))
+        check_out = _parse_api_time(r.get("checkOutTime"))
+        row = {
+            "name": m.get("fullName"),
+            "department": m.get("department") or "",
+            "check_in": check_in.astimezone(IST).strftime("%I:%M %p") if check_in else None,
+            "check_out": check_out.astimezone(IST).strftime("%I:%M %p") if check_out else "Still at work",
+            "work_type": r.get("workType") or "Office",
+            "status": status,
+            "late_by_minutes": (r.get("lateMinutes") or 0) if r.get("isLate") else 0,
+        }
+        if status == "Leave":
+            on_leave.append({"name": row["name"], "department": row["department"]})
+        elif check_in:
+            checked_in.append(row)
+        else:
+            half_day_or_absent.append(row)
+
+    recorded = set(by_employee.keys())
+    not_checked_in = [
+        {"name": m.get("fullName"), "department": m.get("department") or ""}
+        for m in members if m["id"] not in recorded
+    ]
+    checked_in.sort(key=lambda x: x["check_in"] or "")
+    late = [c for c in checked_in if c["late_by_minutes"] > 0]
+
+    return {
+        "date": date_clean,
+        "team_size": len(members),
+        "checked_in_count": len(checked_in),
+        "late_count": len(late),
+        "not_checked_in_count": len(not_checked_in),
+        "on_leave_count": len(on_leave),
+        "checked_in": checked_in,
+        "late": [{"name": c["name"], "late_by_minutes": c["late_by_minutes"], "check_in": c["check_in"]} for c in late],
+        "not_checked_in": not_checked_in,
+        "on_leave": on_leave,
+        "other_records": half_day_or_absent,
+        "note": "Same data as Attendance → Attendance Metrics. Times are India time. Show checked-in people as a table (Name | Department | Check in | Check out | Late by).",
     }
 
 def update_attendance_status(employee_id, status, date=None):
-    if not date:
-        date = datetime.now().strftime("%Y-%m-%d")
-        
+    """Set one person's attendance status for a day (HR correction)."""
     if status.lower() not in ["present", "absent", "leave", "half-day"]:
         return {"status": "error", "message": f"Invalid status: {status}. Must be Present, Absent, Leave, or Half-Day."}
+    status_value = "Half-Day" if status.lower() == "half-day" else status.title()
 
-    from datetime import datetime as dt_cls, timedelta
-    date_clean = str(date).strip()[:10]
-    
-    date_queries = [{"date": {"$regex": f"^{date_clean}"}}]
+    emp = _find_employee(employee_id)
+    if not emp:
+        return {"status": "error", "message": f"No employee record found for '{employee_id}'."}
+
+    date_clean = str(date).strip()[:10] if date else _today_ist()
     try:
-        start_day = dt_cls.strptime(date_clean, "%Y-%m-%d")
-        end_day = start_day + timedelta(days=1)
-        date_queries.append({"date": {"$gte": start_day, "$lt": end_day}})
-        date_queries.append({"date": start_day})
-    except:
-        pass
+        start, end = _ist_day_bounds(date_clean)
+    except ValueError:
+        return {"status": "error", "message": f"Invalid date '{date}'. Use YYYY-MM-DD."}
 
-    emp_queries = [{"employeeId": str(employee_id)}]
-    try:
-        emp_queries.append({"employeeId": ObjectId(employee_id)})
-    except:
-        pass
-
-    query = {
-        "$and": [
-            {"$or": emp_queries},
-            {"$or": date_queries}
-        ]
-    }
-        
-    attendance = attendance_collection.find_one(query)
-    
+    now = datetime.utcnow()
+    attendance = attendance_collection.find_one({
+        "employeeId": {"$in": [emp["_id"], str(emp["_id"])]},
+        "date": {"$gte": start, "$lt": end},
+        "deletedAt": None,
+    })
     if attendance:
         attendance_collection.update_one(
             {"_id": attendance["_id"]},
-            {"$set": {
-                "status": status.title(),
-                "updatedAt": datetime.utcnow()
-            }}
+            {"$set": {"status": status_value, "updatedAt": now}},
         )
     else:
-        try:
-            start_day = dt_cls.strptime(date_clean, "%Y-%m-%d")
-            emp_obj_id = ObjectId(employee_id)
-        except:
-            start_day = f"{date_clean} 18:30:00"
-            emp_obj_id = str(employee_id)
-
+        # Same shape the backend saves: the day is India midnight, stored in UTC.
         attendance_collection.insert_one({
-            "employeeId": emp_obj_id,
-            "date": start_day,
-            "status": status.title(),
-            "createdAt": datetime.utcnow(),
-            "updatedAt": datetime.utcnow()
+            "employeeId": emp["_id"],
+            "date": start,
+            "status": status_value,
+            "workType": "Office",
+            "breaks": [],
+            "deletedAt": None,
+            "createdAt": now,
+            "updatedAt": now,
         })
-    
+
     return {
         "status": "success",
-        "message": f"Successfully updated attendance for employee {employee_id} on {date_clean} to {status.title()}"
+        "message": f"Attendance for {emp.get('fullName')} on {date_clean} set to {status_value}.",
     }
 
 def get_salary_details(employee_id=None, name=None):

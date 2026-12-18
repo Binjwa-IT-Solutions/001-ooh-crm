@@ -42,43 +42,37 @@ const TYPE_CONFIG: Record<
 > = {
   missing_or_rejected_proof: {
     title: 'Missing or Rejected Proof Photos',
-    description: 'Mandatory proof photos missing or rejected by operations',
+    description: 'Campaigns running 3+ days with no proof uploaded, or proofs rejected in review',
     icon: Camera,
     accentColor: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40',
   },
   campaign_past_deadline: {
     title: 'Campaigns Past Deadline Without Completion',
-    description: 'End date reached without formal closure',
+    description: 'End date passed but the campaign is not marked Completed / Campaign End',
     icon: Clock,
     accentColor: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40',
   },
-  task_escalated_l3: {
-    title: 'Level 3 Escalated Tasks',
-    description: 'Critical operational tasks escalated to L3 leadership',
-    icon: AlertTriangle,
-    accentColor: 'text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-950/60',
-  },
   gps_mismatch: {
-    title: 'GPS Geo-Fence Mismatches (Proof Location)',
-    description: 'Photo coordinates deviate >500m from booked site location',
+    title: 'Proof Location Problems (GPS)',
+    description: 'Photo taken outside the campaign city, location accuracy over 500 m, or no GPS at all',
     icon: MapPin,
     accentColor: 'text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40',
   },
   failed_audit_check: {
-    title: 'Failed Compliance Audit Checks',
-    description: 'Automated 6-point verification flags pending resolution',
+    title: 'Failed Compliance Checks',
+    description: 'Campaign checks from Audit → Campaign Compliance Checks that are failing (re-run hourly)',
     icon: ShieldAlert,
     accentColor: 'text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/40',
   },
   client_payment_outstanding: {
-    title: 'Outstanding Client Payments & Billing',
-    description: 'Contracted client billing pending reconciliation',
+    title: 'Outstanding Client Payments',
+    description: 'Sales invoices past their due date, or finished campaigns with no sales invoice',
     icon: TrendingUp,
     accentColor: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40',
   },
   vendor_payment_outstanding: {
-    title: 'Vendor PO Commitments & Cancelled POs',
-    description: 'Purchase order anomalies needing operational review',
+    title: 'Outstanding Vendor Payments',
+    description: 'Unpaid vendor bills, unpaid POs of ended campaigns, or vendors paid more than the PO',
     icon: FileText,
     accentColor: 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40',
   },
@@ -359,11 +353,10 @@ export const ExceptionsDashboard: React.FC = () => {
               <option value="ALL">All Exception Types</option>
               <option value="missing_or_rejected_proof">Missing/Rejected Proofs</option>
               <option value="campaign_past_deadline">Campaigns Past Deadline</option>
-              <option value="task_escalated_l3">L3 Escalated Tasks</option>
-              <option value="gps_mismatch">GPS Geo-Fence Mismatches</option>
+              <option value="gps_mismatch">Proof Location Problems (GPS)</option>
               <option value="failed_audit_check">Failed Audit Checks</option>
-              <option value="client_payment_outstanding">Client Payment Outstanding</option>
-              <option value="vendor_payment_outstanding">Vendor PO Exceptions</option>
+              <option value="client_payment_outstanding">Outstanding Client Payments</option>
+              <option value="vendor_payment_outstanding">Outstanding Vendor Payments</option>
             </select>
           </div>
 
@@ -700,7 +693,7 @@ export const ExceptionsDashboard: React.FC = () => {
 
                 {inspectingItem.amount !== undefined && (
                   <div>
-                    <span className="text-slate-400 font-medium text-[11px]">Contracted / PO Amount:</span>
+                    <span className="text-slate-400 font-medium text-[11px]">Amount:</span>
                     <p className="font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
                       ₹{inspectingItem.amount.toLocaleString('en-IN')}
                     </p>

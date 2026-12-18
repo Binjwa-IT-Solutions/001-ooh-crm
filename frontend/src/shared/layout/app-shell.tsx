@@ -11,11 +11,9 @@ import {
   FileBarChart,
   MapPin,
   Building2,
-  ShoppingCart,
   Megaphone,
   ClipboardCheck,
   Camera,
-  ArrowUpRight,
   BarChart3,
   TrendingUp,
   Clock,
@@ -117,28 +115,13 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/vendors', label: 'Vendors', icon: Building2, permission: 'vendors.view' },
       { href: '/sites', label: 'Operation ATR', icon: MapPin, permission: 'sites.view', hideForRoles: NOT_FOR_SALES_OR_FINANCE },
-      {
-        href: '/purchase-orders',
-        label: 'Purchase Orders',
-        icon: ShoppingCart,
-        permission: 'purchase_orders.view',
-        // Operations works with POs from Finance → Invoices (Purchase Orders tab) instead.
-        hideForRoles: OPS_TEAM,
-      },
+      // Purchase Orders: removed from the sidebar — all POs live in Finance → Invoices.
       {
         href: '/campaigns',
         label: 'Campaigns',
         icon: Megaphone,
         permission: 'campaigns.view',
         hideForRoles: SALES_ONLY,
-      },
-      {
-        href: '/escalations',
-        label: 'Escalations',
-        icon: ArrowUpRight,
-        permission: 'tasks.view',
-        // Not for the Operations team (decided 2026-12-15).
-        roles: ['admin', 'superadmin', 'manager'],
       },
       { href: '/proofs', label: 'Proofs', icon: Camera, permission: 'proofs.view', hideForRoles: SALES_ONLY },
     ],

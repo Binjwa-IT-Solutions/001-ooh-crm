@@ -91,6 +91,7 @@ ROLE_PERMISSIONS["marketing_manager"] = ROLE_PERMISSIONS["marketing_executive"] 
 # Maps a langchain tool name to the set of required permissions.
 # The user must have AT LEAST ONE of the permissions in the list.
 
+# Disabled tools (tools.DISABLED_TOOLS) are left out on purpose: no role gets them.
 TOOL_PERMISSIONS = {
     # System & Audit
     "get_role_access": ["users.view", "employees.view", "employees.self"],
@@ -116,11 +117,10 @@ TOOL_PERMISSIONS = {
 
     # Attendance
     "get_attendance_status": ["attendance.view_team", "attendance.self"],
-    "update_attendance_status": ["attendance.view_team", "holiday.manage"],
+    "get_team_attendance": ["attendance.view_team"],
 
     # Salary / Finance
     "get_salary_details": ["employees.sensitive", "finance.manage", "employees.self", "employees.manage"],
-    "update_salary": ["finance.manage"],
     "get_company_finance_summary": ["finance.view"],
     "generate_salary_image": ["reports.generate"],
 
@@ -143,19 +143,14 @@ TOOL_PERMISSIONS = {
     # Operations
     "get_sites": ["sites.view"],
     "get_bookings": ["bookings.view"],
-    "book_site": ["bookings.manage", "sites.manage"],
     "get_vendors": ["vendors.view"],
     "get_campaigns": ["campaigns.view"],
 
     # Tasks
     "get_my_tasks": ["tasks.view"],
-    "update_task_status": ["tasks.manage"],
-    "reassign_tasks": ["tasks.manage"],
-    "create_task": ["tasks.manage"],
 
     # Escalations
     "get_escalations": ["tasks.manage", "escalations.view"],
-    "acknowledge_escalation": ["tasks.manage", "escalations.manage"],
 }
 
 # ============================================================

@@ -8,6 +8,8 @@ import {
   Loader2,
   AlertCircle,
   MessageSquare,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import Image from 'next/image';
@@ -56,6 +58,8 @@ interface Message {
   isError?: boolean;
 }
 
+const EXPANDED_KEY = 'octus-ai-expanded';
+
 const STARTER_PROMPTS = [
   'Check my leave balance',
   'Who reports to me?',
@@ -74,6 +78,38 @@ export function ChatbotWidget() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string>('');
+  // Large (near full-screen) panel; remembered per browser.
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  useEffect(() => {
+    try {
+      setIsExpanded(localStorage.getItem(EXPANDED_KEY) === '1');
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+
+  const toggleExpanded = () => {
+    setIsExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(EXPANDED_KEY, next ? '1' : '0');
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  };
+
+  // Esc shrinks the expanded panel back to its normal size.
+  useEffect(() => {
+    if (!isOpen || !isExpanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') toggleExpanded();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isExpanded]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -244,9 +280,20 @@ export function ChatbotWidget() {
           2. OPEN CHAT PANEL
           Floating overlay panel, responsive, compact width, Media Octus theme
       ────────────────────────────────────────────────────────────────────────── */}
+      {isOpen && isExpanded && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/30 backdrop-blur-[1px] animate-in fade-in duration-200"
+          onClick={toggleExpanded}
+          aria-hidden="true"
+        />
+      )}
       {isOpen && (
         <div
-          className="fixed bottom-6 right-6 z-50 flex h-[600px] max-h-[calc(100vh-48px)] w-[calc(100vw-32px)] sm:w-[420px] flex-col overflow-hidden rounded-2xl border border-[#E6E8EC] bg-white shadow-2xl shadow-slate-900/20 animate-in fade-in zoom-in-95 duration-200"
+          className={`fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-[#E6E8EC] bg-white shadow-2xl shadow-slate-900/20 animate-in fade-in zoom-in-95 duration-200 ${
+            isExpanded
+              ? 'inset-3 sm:inset-6 lg:inset-x-[max(1.5rem,calc((100vw-1100px)/2))] lg:inset-y-6'
+              : 'bottom-4 right-4 h-[min(760px,calc(100vh-32px))] w-[calc(100vw-32px)] sm:bottom-6 sm:right-6 sm:h-[min(760px,calc(100vh-48px))] sm:w-[560px]'
+          }`}
           role="dialog"
           aria-label="Media Octus AI Assistant"
         >
@@ -271,6 +318,17 @@ export function ChatbotWidget() {
             </div>
 
             <div className="flex items-center gap-1">
+              {/* Expand / shrink the panel */}
+              <button
+                onClick={toggleExpanded}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/15 hover:text-white cursor-pointer"
+                title={isExpanded ? 'Shrink chat (Esc)' : 'Expand chat'}
+                aria-label={isExpanded ? 'Shrink chat' : 'Expand chat'}
+                aria-pressed={isExpanded}
+              >
+                {isExpanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+
               {/* Reset / New conversation button */}
               <button
                 onClick={() => void handleResetSession()}
@@ -295,7 +353,11 @@ export function ChatbotWidget() {
           </div>
 
           {/* Messages Body */}
-          <div className="flex flex-1 flex-col overflow-y-auto bg-[#FAFAFA] p-4 space-y-3.5">
+          <div
+            className={`flex flex-1 flex-col overflow-y-auto bg-[#FAFAFA] space-y-3.5 ${
+              isExpanded ? 'px-4 py-5 sm:px-8' : 'p-4'
+            }`}
+          >
             {messages.length === 0 ? (
               /* Starter / Welcome Screen */
               <div className="my-auto flex flex-col items-center justify-center text-center px-2 py-4">
@@ -333,7 +395,9 @@ export function ChatbotWidget() {
                   className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`relative max-w-[88%] rounded-2xl px-4 py-2.5 text-xs shadow-xs ${
+                    className={`relative max-w-[88%] rounded-2xl px-4 py-2.5 shadow-xs ${
+                      isExpanded ? 'text-sm' : 'text-[13px]'
+                    } ${
                       msg.sender === 'user'
                         ? 'rounded-br-xs bg-[#6E1D1D] text-white leading-relaxed'
                         : msg.isError
@@ -407,7 +471,7 @@ export function ChatbotWidget() {
                 onKeyDown={handleKeyDown}
                 placeholder="Ask about employees, leaves, tasks, leads..."
                 rows={1}
-                className="max-h-24 min-h-[36px] flex-1 resize-none bg-transparent px-2.5 py-2 text-xs text-[#1F2937] placeholder:text-slate-400 focus:outline-none"
+                className="max-h-32 min-h-[36px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-[#1F2937] placeholder:text-slate-400 focus:outline-none"
               />
               <button
                 type="submit"

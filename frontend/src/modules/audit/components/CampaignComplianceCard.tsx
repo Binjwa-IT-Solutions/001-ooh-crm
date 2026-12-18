@@ -35,32 +35,32 @@ const CHECK_CONFIG: Record<
 > = {
   executed_on_time: {
     title: 'Schedule & Execution Timeline',
-    description: 'Campaign completed within promised start and end dates',
+    description: 'Campaign finished (proof of work saved) by its end date',
     icon: Clock,
   },
   deadlines_met: {
     title: 'Task Deadlines Met',
-    description: 'All field operations and execution tasks finished by target date',
+    description: 'Operational tasks recorded for the campaign finished by their deadline',
     icon: CalendarCheck,
   },
   proofs_complete: {
     title: 'Proof of Display Completed',
-    description: 'Approved photo/video proofs provided for all mandatory tasks',
+    description: 'At least one approved proof of display once the campaign has started',
     icon: Camera,
   },
   gps_match: {
-    title: 'Geo-Fence & GPS Match (≤500m)',
-    description: 'Proof coordinates verified against physical site coordinates',
+    title: 'Proof Photo Location (GPS)',
+    description: 'Each proof has a GPS fix, accuracy within 500 m, and was taken in the campaign city',
     icon: MapPin,
   },
   payments_in_reconciled: {
     title: 'Client Payment Reconciliation',
-    description: 'Received client payments match contracted quotation value',
+    description: 'Campaign is invoiced and no client invoice is past due unpaid',
     icon: TrendingUp,
   },
   payments_out_reconciled: {
     title: 'Vendor PO Reconciliation',
-    description: 'Vendor commitments and purchase orders match active requirements',
+    description: 'No vendor overpaid; all vendor POs paid once the campaign is finished',
     icon: FileText,
   },
 };

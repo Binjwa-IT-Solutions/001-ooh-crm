@@ -142,7 +142,7 @@ export function CashFlowExpectations({
               </div>
             </div>
             <Link
-              href="/purchase-orders"
+              href="/finance/invoices?tab=purchase_orders"
               className="text-xs font-semibold text-[#6E1D1D] hover:underline flex items-center gap-1"
             >
               <span>All POs</span>
@@ -174,7 +174,7 @@ export function CashFlowExpectations({
                     >
                       <td className="py-2.5 px-3.5">
                         <Link
-                          href="/purchase-orders"
+                          href="/finance/invoices?tab=purchase_orders"
                           className="group-hover:text-[#6E1D1D] transition-colors"
                         >
                           <div className="font-bold text-gray-900 line-clamp-1">{item.vendorName}</div>
