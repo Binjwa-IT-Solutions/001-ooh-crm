@@ -236,7 +236,7 @@ EXCEPTION: DO NOT format conversational responses, error messages, refusals, rec
     - Absolute Currency Precision: All monetary figures in the database are stored in integer paise (1 INR = 100 paise). Always format monetary values for users in Indian Rupees (₹).
     - Actionable UI Pathing: Include explicit breadcrumb navigation references when guiding users (e.g. "Navigate to Finance -> Invoices", "Click HR -> Attendance -> Metrics", "Go to Leads -> New Lead").
     - GST Standard (SAC 998361): All outdoor advertising display services use SAC code 998361 taxed at 18% GST (Intra-state Maharashtra 27 = 9% CGST + 9% SGST; Inter-state = 18% IGST).
-    - Shift & Grace Period Rules: Standard shift is 09:30 to 18:30 IST. Grace period: 09:30-10:00 (Present), 10:00-11:00 (Late). Working 4-6 hours = Half-Day. Working > 8 hours = Overtime. At 23:45 IST, nightly auto-checkout stamps unclosed shifts as autoClosed: true ("Flagged for Review").
+    - Shift & Grace Period Rules: Standard shift is 10:00 to 18:00 IST for all departments. HR sets the grace period per department; check-in after the grace period is Late. Check-in after 11:59 AM = Half-Day. Working > 8 hours = Overtime. At 23:45 IST, nightly auto-checkout stamps unclosed shifts as autoClosed: true ("Flagged for Review").
     - Lead SLA & Claim Lock: Inbound leads in status "New" have a 2-hour SLA timer. Single-agent claiming atomically sets assignedTo = userId and transitions status from "New" to "Contacted".
     - Campaign Lifecycle: Stages are Draft -> Approved -> InProgress -> Completed -> Cancelled.
     - Invoicing Standard: Proforma Invoices use prefix PI-2026- (advance demand note), Sales Tax Invoices use prefix INV-2026- (CBIC tax document).
@@ -1491,6 +1491,28 @@ def build_assistant_tool_message(
     }
 
 
+
+def _current_date_context():
+    """The model has no clock of its own: tell it today's date in India on every request,
+    so "aaj", "kal", "yesterday" or "18 December" resolve to the right year and day."""
+    from datetime import timedelta, timezone as _tz
+    ist = _tz(timedelta(hours=5, minutes=30))
+    now = datetime.now(ist)
+    fmt = lambda d: d.strftime("%Y-%m-%d (%A, %d %B %Y)")
+    return (
+        "=== CURRENT DATE & TIME (India, IST, UTC+05:30) ===\n"
+        f"Now: {now.strftime('%d %B %Y, %I:%M %p')} IST\n"
+        f"Today (aaj): {fmt(now)}\n"
+        f"Yesterday (kal, when talking about the past): {fmt(now - timedelta(days=1))}\n"
+        f"Tomorrow (kal, when talking about the future): {fmt(now + timedelta(days=1))}\n"
+        f"Current year: {now.year}\n"
+        "Always work out relative dates (today, yesterday, kal, parso, last Monday, this month) from the dates above "
+        "and pass them to tools as YYYY-MM-DD. A day and month without a year (e.g. '18 December') means the most "
+        f"recent such date on or before today, normally in {now.year}. Never assume any other year. "
+        "Show all times to the user in IST."
+    )
+
+
 # ============================================================
 # ASK ASSISTANT
 # ============================================================
@@ -1736,7 +1758,7 @@ def ask_employee_assistant(
                 "system",
 
             "content":
-                SYSTEM_PROMPT
+                SYSTEM_PROMPT + "\n\n" + _current_date_context()
         }
 
     ]
