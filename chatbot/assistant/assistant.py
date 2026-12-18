@@ -19,7 +19,7 @@ from assistant.permissions import (
     has_permission
 )
 
-from tools import ALL_TOOLS
+from tools import ALL_TOOLS, DISABLED_TOOLS
 
 
 from config.settings import (
@@ -109,10 +109,11 @@ EXCEPTION: DO NOT format conversational responses, error messages, refusals, rec
    - permissions or role access
    - recent activity or updates
 
-5b. If the user asks to edit, update, or modify ANY data (profile, leave, attendance, or salary):
-    you MUST attempt to call the appropriate update tool (such as update_salary for salary/CTC changes, update_employee for profile changes, update_leave_balance, etc.).
-    Admins and Finance have full authority to update salaries.
-    NEVER refuse salary changes by saying "there is no tool" or "salary changes must be handled through HR". Call update_salary directly.
+5b. If the user asks to edit, update, or modify data, call the matching update tool you have been given (such as update_employee for profile changes).
+    These changes are NOT available in the chat, and there is no tool for them: salary / CTC, attendance status,
+    booking a site, creating / updating / reassigning tasks, and acknowledging escalations.
+    For those, say plainly that it can't be done from the chat and point the user to the CRM screen
+    (Salary page under HR, Attendance, Campaigns, Marketing, or "Transfer work" on the employee's profile). Never claim the change was made.
 
 6. PERMISSION AWARENESS: The Python backend strictly enforces all authorization and RBAC rules. You MUST ALWAYS attempt to call the requested tool. If the user lacks access, the tool will return a "permission_denied" message, which you can then explain to the user. NEVER proactively refuse to call a tool because you assume the user lacks permission.
 
@@ -178,6 +179,7 @@ EXCEPTION: DO NOT format conversational responses, error messages, refusals, rec
 
 23. Do not refuse to answer if you can deduce the answer from a tool. For example, if asked for the "number" or "count" of items, you can use the corresponding "get" tool to fetch the list and count them yourself.
 24. To look up a user's leave balance or attendance status, use get_leave_balance or get_attendance_status directly. You DO NOT need to use get_employee first, as these tools accept the employee 'name' parameter.
+24a. For attendance questions about MANY people or the whole team/office (e.g. "who came to office today", "kon kon office aaya hai", "who is absent", "who was late", "how many checked in", "kaun aaya"), call get_team_attendance (no arguments needed for today). Never answer such questions from get_attendance_status or from memory. If get_team_attendance returns checked_in rows, list them; only say nobody checked in when checked_in_count is 0.
 
 25. !!ABSOLUTE ZERO-HALLUCINATION POLICY FOR ALL DATA (LEADS, LEAVE, SALARY, ATTENDANCE, METRICS)!!:
     - YOU MUST NEVER INVENT, ESTIMATE, OR FABRICATE ANY DATA. If the user asks for counts, metrics, or specific numbers (e.g., number of leads, number of hirings/firings), you MUST ONLY use the actual data returned by the relevant tool. 
@@ -357,6 +359,14 @@ def is_advanced_reasoning_query(question):
             return True
     
     return False
+
+
+def _disabled_entity_message(tool_names):
+    """When every tool for an asked-about action is switched off (tools.DISABLED_TOOLS),
+    say it can't be done from the chat, instead of telling the user they lack permission."""
+    if tool_names and all(t in DISABLED_TOOLS for t in tool_names):
+        return " ".join(dict.fromkeys(DISABLED_TOOLS[t] for t in tool_names))
+    return None
 
 
 # ============================================================
@@ -1281,9 +1291,7 @@ def execute_tool(
             if not can_access_employee(session, employee_id):
                  return {"status": "permission_denied", "employee_id": employee_id, "message": "You do not have permission to access this employee's attendance."}
 
-        if not tool_args.get("date"):
-            tool_args["date"] = datetime.now().strftime("%Y-%m-%d")
-
+        # No date: the adapter uses today in India time.
         tool_args["employee_id"] = employee_id
         return selected_tool.invoke(tool_args)
 
@@ -1505,6 +1513,28 @@ def ask_employee_assistant(
             question
     })
 
+    # ========================================================
+    # SCOPE GUARD: politely refuse anything not about the company / CRM
+    # (general knowledge, news, world leaders ...). Checked in code because the
+    # model does not reliably follow the prompt's domain rule on its own.
+    # ========================================================
+    from assistant.router import is_off_topic, OFF_TOPIC_REPLY
+    previous_question = next(
+        (m.get("content") for m in reversed(session.messages[:-1]) if m.get("role") == "user"),
+        None,
+    )
+    if is_off_topic(question, previous_question):
+        session.messages.append({"role": "assistant", "content": OFF_TOPIC_REPLY})
+        log_interaction(
+            user_id=session.user_id,
+            role=session.role,
+            question=question,
+            tool_calls=None,
+            blocked=True,
+            response=OFF_TOPIC_REPLY,
+        )
+        return OFF_TOPIC_REPLY
+
 
     # ========================================================
     # ROLE FILTERING
@@ -1664,7 +1694,7 @@ def ask_employee_assistant(
             if matched:
                 has_entity_access = any(t in allowed_tool_names for t in entity_info["tools"])
                 if not has_entity_access:
-                    answer = f"Access Restricted: As {session.role.capitalize()}, you do not have permission to view or manage {entity_info['description']}. Your role access is restricted according to company RBAC policy."
+                    answer = _disabled_entity_message(entity_info["tools"]) or f"Access Restricted: As {session.role.capitalize()}, you do not have permission to view or manage {entity_info['description']}. Your role access is restricted according to company RBAC policy."
                     session.messages.append({
                         "role": "assistant",
                         "content": answer
@@ -2122,7 +2152,7 @@ def ask_employee_assistant(
                             print(f"[RBAC Guard] Match found for entity '{entity_name}' in query '{q_lower}'")
                             has_entity_access = any(t in allowed_tool_names for t in entity_info["tools"])
                             if not has_entity_access:
-                                answer = f"Access Restricted: As {session.role.capitalize()}, you do not have permission to view or manage {entity_info['description']}. Your role access is restricted according to company RBAC policy."
+                                answer = _disabled_entity_message(entity_info["tools"]) or f"Access Restricted: As {session.role.capitalize()}, you do not have permission to view or manage {entity_info['description']}. Your role access is restricted according to company RBAC policy."
                                 session.messages.append({
                                     "role": "assistant",
                                     "content": answer
@@ -2243,7 +2273,15 @@ def ask_employee_assistant(
                 )
             )
 
-            if tool_name not in allowed_names:
+            if tool_name in DISABLED_TOOLS:
+
+                # Switched off for everyone (see tools.DISABLED_TOOLS), not a role issue.
+                result = {
+                    "status": "not_supported",
+                    "message": DISABLED_TOOLS[tool_name],
+                }
+
+            elif tool_name not in allowed_names:
 
                 result = {
 
@@ -2322,20 +2360,16 @@ def ask_employee_assistant(
                 try:
                     from adapters.crm_adapter import log_audit_event
                     audit_mapping = {
-                        "book_site": ("create", "sitebookings", {"site": tool_args.get("site_code"), "dates": f"{tool_args.get('start_date')} to {tool_args.get('end_date')}"}),
                         "apply_for_leave": ("create", "leaverequests", {"status": "Pending", "reason": tool_args.get("reason"), "dates": f"{tool_args.get('start_date')} to {tool_args.get('end_date')}"}),
                         "approve_leave_request": ("approve", "leaverequests", {"status": "Approved", "requestId": tool_args.get("request_id")}),
                         "reject_leave_request": ("reject", "leaverequests", {"status": "Rejected", "requestId": tool_args.get("request_id")}),
                         "add_lead": ("create", "leads", tool_args),
                         "update_lead": ("update", "leads", tool_args),
                         "claim_lead": ("update", "leads", {"claimedBy": session.name}),
-                        "update_task_status": ("update", "tasks", {"status": tool_args.get("status"), "taskId": tool_args.get("task_id")}),
                         "add_employee": ("create", "employees", {"fullName": tool_args.get("name"), "department": tool_args.get("department")}),
                         "update_employee": ("update", "employees", tool_args),
                         "remove_employee": ("delete", "employees", {"employeeId": tool_args.get("employee_id")}),
-                        "update_attendance_status": ("update", "attendance", tool_args),
                         "update_leave_balance": ("update", "leavebalances", tool_args),
-                        "update_salary": ("update", "employees", {"salary": tool_args.get("amount") or tool_args.get("new_salary"), "employee": tool_args.get("name") or tool_args.get("employee_id")}),
                         "generate_quotation_pdf": ("create", "quotations", {"quoteNumber": result.get("quote_number"), "clientName": tool_args.get("client_name") or tool_args.get("lead_id")}),
                         "generate_po_pdf": ("create", "purchase-orders", {"poNumber": result.get("po_id")}),
                     }

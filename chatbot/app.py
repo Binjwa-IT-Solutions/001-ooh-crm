@@ -7,6 +7,7 @@ from assistant.session import Session
 from assistant.permissions import get_allowed_tools
 from data.db_client import employees_collection, users_collection
 from config.settings import MONGO_URI, GEMINI_MODEL, GROQ_MODEL
+from adapters.crm_api import set_auth_token
 
 app = Flask(__name__, static_folder="static")
 
@@ -204,6 +205,8 @@ def chat():
     user_id = data.get("user_id") or data.get("userId") or session_id
     role = data.get("role", "employee")
     name = data.get("name", "User")
+    # The user's own CRM token (forwarded by the Node backend): tools call the CRM API as them.
+    set_auth_token(data.get("auth_token"))
 
     if not message:
         return jsonify({"status": "error", "message": "Message cannot be empty."}), 400
@@ -274,6 +277,7 @@ def execute_direct_tool():
     role = data.get("role", "employee")
     name = data.get("name", "User")
     session_id = data.get("sessionId") or "direct_tool"
+    set_auth_token(data.get("auth_token"))
 
     if not tool_name:
         return jsonify({"status": "error", "message": "tool_name is required."}), 400

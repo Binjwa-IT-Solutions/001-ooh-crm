@@ -1971,7 +1971,7 @@ export function UserWorkloadTab() {
                           </div>
 
                           <Link
-                            href="/purchase-orders"
+                            href="/finance/invoices?tab=purchase_orders"
                             className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 transition"
                           >
                             <span>Open PO</span>

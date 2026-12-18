@@ -468,6 +468,47 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
 
   /* ------------------------------------------------------------------- Save */
 
+  /** First field that the server would reject, as a message for the user; null when all is fine. */
+  const findSaveProblem = (): string | null => {
+    if (!campaignId) {
+      const name = campaignQuery.trim();
+      if (name.length < 2) return 'The new campaign name must be at least 2 characters.';
+      if (name.length > 150) return 'The new campaign name can be at most 150 characters.';
+      const [city = '', ...stateParts] = placeOfSupply.split(',').map((s) => s.trim());
+      if (city.length > 80) return 'The city in Place of Supply can be at most 80 characters.';
+      if (stateParts.join(', ').length > 80) return 'The state in Place of Supply can be at most 80 characters.';
+    }
+    if (placeOfSupply.trim().length > 120) return 'Place of Supply can be at most 120 characters.';
+    if (vendorAddress.trim().length > 500) return 'Vendor address can be at most 500 characters.';
+    if (vendorGstin.trim().length > 20) return 'Vendor GSTIN can be at most 20 characters.';
+    if (isPI && vendorInvoiceNumber.trim().length > 60) return 'Vendor invoice number can be at most 60 characters.';
+
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      const label = `Item ${i + 1}${r.name ? ` (${r.name.slice(0, 40)})` : ''}`;
+      if ((r.name || '').trim().length > 200) return `${label}: the item name can be at most 200 characters.`;
+      if ((r.description || '').trim().length > 500) return `${label}: the description can be at most 500 characters.`;
+      if ((r.hsn || '').trim().length > 20) return `${label}: HSN/SAC can be at most 20 characters.`;
+      if (!Number.isFinite(r.quantity) || r.quantity < 0) return `${label}: quantity cannot be negative.`;
+      if (!Number.isFinite(r.rateRupees) || r.rateRupees < 0) return `${label}: rate cannot be negative.`;
+      if (!Number.isFinite(r.discountRupees) || r.discountRupees < 0) return `${label}: discount cannot be negative.`;
+      if (!Number.isFinite(r.taxPercent) || r.taxPercent < 0 || r.taxPercent > 100) {
+        return `${label}: tax must be between 0% and 100%.`;
+      }
+    }
+
+    if (!Number.isFinite(calc.roundOff) || Math.abs(calc.roundOff) > 1000) {
+      return 'Round Off must be between -1000 and 1000.';
+    }
+
+    const filledTerms = terms.filter((t) => t.trim().length > 0);
+    if (filledTerms.length > 30) return 'At most 30 terms & conditions are allowed.';
+    const longTerm = filledTerms.findIndex((t) => t.trim().length > 500);
+    if (longTerm >= 0) return `Term ${longTerm + 1} can be at most 500 characters.`;
+
+    return null;
+  };
+
   const handleSave = async (issueImmediately: boolean) => {
     setError('');
 
@@ -493,6 +534,13 @@ export default function PurchaseOrderForm({ order, saving, onBack, onClose, onSu
 
     if (!rows.length) {
       setError('Add at least one item (Add Item).');
+      return;
+    }
+
+    // Same limits the server checks (purchase-order.validator.ts), caught here with a clear message.
+    const problem = findSaveProblem();
+    if (problem) {
+      setError(problem);
       return;
     }
 

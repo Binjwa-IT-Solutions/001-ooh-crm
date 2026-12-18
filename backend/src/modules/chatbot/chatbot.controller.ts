@@ -7,6 +7,12 @@ import {
 } from './chatbot.validator.js';
 import { NotFoundError, UnauthorizedError } from '../../core/errors/index.js';
 
+/** The caller's access token (already verified by requireAuth), forwarded to the chatbot service. */
+function bearerToken(req: Request): string | undefined {
+  const header = req.headers.authorization;
+  return header?.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : undefined;
+}
+
 export class ChatbotController {
   static async sendMessage(req: Request, res: Response) {
     const user = req.ctx?.user;
@@ -24,6 +30,7 @@ export class ChatbotController {
       userId: user.id,
       role: user.role,
       name: user.name,
+      authToken: bearerToken(req),
     });
 
     res.status(200).json(result);
@@ -46,6 +53,7 @@ export class ChatbotController {
       role: user.role,
       name: user.name,
       sessionId: parsed.sessionId || parsed.conversationId,
+      authToken: bearerToken(req),
     });
 
     res.status(200).json(result);

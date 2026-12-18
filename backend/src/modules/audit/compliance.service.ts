@@ -1,32 +1,29 @@
 import { Types } from 'mongoose';
-import { Campaign, CampaignStatus } from '../campaigns/campaign.model.js';
+import { Campaign } from '../campaigns/campaign.model.js';
 import { Task } from '../tasks/task.model.js';
 import { PurchaseOrder } from '../purchase-orders/purchase-order.model.js';
-import { Quotation } from '../quotations/quotations.model.js';
-import { Site } from '../sites/site.model.js';
+import { Proof } from '../proofs/proof.model.js';
+import { Invoice } from '../finance/models/invoice.model.js';
 import {
   AuditResult,
   IAuditResult,
   ComplianceCheckType,
 } from './audit-result.model.js';
-import { toObjectId } from '../../core/db/basePlugin.js';
+import {
+  AUDITABLE_CAMPAIGN_STATUSES,
+  assessProofLocation,
+  formatRupees,
+  isCampaignClosed,
+  isCampaignDraft,
+  isCampaignFinished,
+  rupeesFromPaise,
+  vendorPaidByPo,
+} from './compliance-helpers.js';
 import { NotFoundError } from '../../core/errors/index.js';
 
-function formatRupees(paise: number): string {
-  return `₹${((paise || 0) / 100).toLocaleString('en-IN')}`;
-}
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-function getDistanceInMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371e3; // Earth's radius in meters
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c);
-}
+const fmtDate = (d: Date) => new Date(d).toLocaleDateString('en-IN');
 
 export interface CheckExecutionResult {
   checkType: ComplianceCheckType;
@@ -37,6 +34,15 @@ export interface CheckExecutionResult {
     failingItems?: Array<{ id: string; name?: string; reason?: string }>;
     metadata?: Record<string, unknown>;
   };
+}
+
+/** Campaign that hasn't started, is a draft, or was stopped: most checks don't apply yet. */
+function notUnderway(campaign: any, now = new Date()): boolean {
+  return (
+    isCampaignDraft(campaign.status) ||
+    isCampaignClosed(campaign.status) ||
+    (campaign.startDate && new Date(campaign.startDate).getTime() > now.getTime())
+  );
 }
 
 export class ComplianceAuditService {
@@ -84,31 +90,31 @@ export class ComplianceAuditService {
   }
 
   /**
-   * Run compliance checks across ALL active or recently completed campaigns.
+   * Run compliance checks across all approved / running / finished campaigns.
+   * Saved results of campaigns that left that set (deleted, drafted, cancelled) are removed,
+   * so they no longer show as failing.
    */
   static async runAllCampaigns(): Promise<{ totalCampaignsAudited: number; totalChecksRun: number; failingChecksCount: number }> {
     const campaigns = await Campaign.find({
       deletedAt: null,
-      status: {
-        $in: [
-          CampaignStatus.IN_PROGRESS,
-          CampaignStatus.COMPLETED,
-          CampaignStatus.APPROVED,
-          'Campaign Live',
-          'Campaign End',
-          'Live',
-        ] as any[],
-      },
+      status: { $in: AUDITABLE_CAMPAIGN_STATUSES as any[] },
     }).select('_id');
 
     let totalChecksRun = 0;
     let failingChecksCount = 0;
 
     for (const c of campaigns) {
-      const results = await this.runForCampaign(c._id);
-      totalChecksRun += results.length;
-      failingChecksCount += results.filter((r) => !r.passed).length;
+      try {
+        const results = await this.runForCampaign(c._id);
+        totalChecksRun += results.length;
+        failingChecksCount += results.filter((r) => !r.passed).length;
+      } catch (err) {
+        console.error(`[compliance] check failed for campaign ${String(c._id)}:`, err);
+      }
     }
+
+    await AuditResult.deleteMany({ campaignId: { $nin: campaigns.map((c) => c._id) } });
+    lastFullRunAt = Date.now();
 
     return {
       totalCampaignsAudited: campaigns.length,
@@ -118,14 +124,33 @@ export class ComplianceAuditService {
   }
 
   /**
+   * Re-runs all checks when the last full run is older than `maxAgeMs` (or never ran in this
+   * process). Used by the Exceptions page so it never shows stale results when the scheduled
+   * job is off. Runs at most one at a time.
+   */
+  static async refreshIfStale(maxAgeMs: number): Promise<void> {
+    if (Date.now() - lastFullRunAt < maxAgeMs) return;
+    if (!refreshing) {
+      refreshing = this.runAllCampaigns()
+        .then(() => undefined)
+        .catch((err) => console.error('[compliance] refresh failed:', err))
+        .finally(() => {
+          refreshing = null;
+        });
+    }
+    await refreshing;
+  }
+
+  /**
    * Fetch current compliance check audit records for a campaign.
    */
   static async getCampaignAudit(campaignId: string | Types.ObjectId): Promise<IAuditResult[]> {
     const cId = typeof campaignId === 'string' ? new Types.ObjectId(campaignId) : campaignId;
     let results: IAuditResult[] = await AuditResult.find({ campaignId: cId }).sort({ checkType: 1 });
 
-    // If never audited before, run checks now
-    if (results.length === 0) {
+    // Never audited, or results older than an hour: run checks now.
+    const oldest = results.reduce((min, r) => Math.min(min, new Date(r.checkedAt).getTime()), Infinity);
+    if (results.length === 0 || Date.now() - oldest > 60 * 60 * 1000) {
       results = await this.runForCampaign(cId);
     }
 
@@ -133,28 +158,25 @@ export class ComplianceAuditService {
   }
 
   /* --------------------------------------------------------------------------
-     1. Check: Executed on time
-     Passes when: Campaign completed within agreed start/end dates
+     1. Executed on time
+     Passes when: the campaign is finished by its end date. The finish time is when its
+     proof of work was saved (powUpdatedAt).
      -------------------------------------------------------------------------- */
   private static async checkExecutedOnTime(campaign: any): Promise<CheckExecutionResult> {
     const now = new Date();
     const endDate = new Date(campaign.endDate);
     const startDate = new Date(campaign.startDate);
-    const statusNormalized = (campaign.status || '').trim();
-    const isCompleted =
-      statusNormalized === CampaignStatus.COMPLETED ||
-      statusNormalized.toLowerCase() === 'campaign end' ||
-      statusNormalized.toLowerCase() === 'completed';
+    const range = `${fmtDate(startDate)} to ${fmtDate(endDate)}`;
 
-    if (isCompleted) {
-      const completedAt = campaign.updatedAt ? new Date(campaign.updatedAt) : now;
-      if (completedAt.getTime() > endDate.getTime() + 24 * 60 * 60 * 1000) {
+    if (isCampaignFinished(campaign.status)) {
+      const finishedAt = campaign.powUpdatedAt ? new Date(campaign.powUpdatedAt) : null;
+      if (finishedAt && finishedAt.getTime() > endDate.getTime() + DAY_MS) {
         return {
           checkType: 'executed_on_time',
           passed: false,
           details: {
-            summary: `Campaign completed after agreed end date (${endDate.toLocaleDateString('en-IN')})`,
-            metadata: { startDate, endDate, completedAt },
+            summary: `Finished late: proof of work saved on ${fmtDate(finishedAt)}, after the end date (${fmtDate(endDate)}).`,
+            metadata: { startDate, endDate, finishedAt },
           },
         };
       }
@@ -162,23 +184,20 @@ export class ComplianceAuditService {
         checkType: 'executed_on_time',
         passed: true,
         details: {
-          summary: `Campaign completed on schedule (${startDate.toLocaleDateString('en-IN')} to ${endDate.toLocaleDateString('en-IN')})`,
-          metadata: { startDate, endDate, completedAt },
+          summary: finishedAt
+            ? `Finished on schedule (${range}); proof of work saved on ${fmtDate(finishedAt)}.`
+            : `Marked ${campaign.status} (${range}); finish date not recorded.`,
+          metadata: { startDate, endDate, finishedAt },
         },
       };
     }
 
-    const isCancelledOrRejected =
-      statusNormalized === CampaignStatus.CANCELLED ||
-      statusNormalized.toLowerCase() === 'cancelled' ||
-      statusNormalized.toLowerCase() === 'rejected';
-
-    if (now.getTime() > endDate.getTime() && !isCancelledOrRejected) {
+    if (!isCampaignClosed(campaign.status) && now.getTime() > endDate.getTime()) {
       return {
         checkType: 'executed_on_time',
         passed: false,
         details: {
-          summary: `Campaign is past agreed end date (${endDate.toLocaleDateString('en-IN')}) but status is still "${campaign.status}"`,
+          summary: `Past the end date (${fmtDate(endDate)}) but status is still "${campaign.status}".`,
           metadata: { startDate, endDate, status: campaign.status },
         },
       };
@@ -188,15 +207,15 @@ export class ComplianceAuditService {
       checkType: 'executed_on_time',
       passed: true,
       details: {
-        summary: `Campaign running within scheduled dates (${startDate.toLocaleDateString('en-IN')} - ${endDate.toLocaleDateString('en-IN')})`,
+        summary: `Within its scheduled dates (${range}).`,
         metadata: { startDate, endDate, status: campaign.status },
       },
     };
   }
 
   /* --------------------------------------------------------------------------
-     2. Check: Deadlines met
-     Passes when: All tasks completed by their deadline
+     2. Deadlines met
+     Passes when: all operational tasks of the campaign were finished by their deadline.
      -------------------------------------------------------------------------- */
   private static async checkDeadlinesMet(campaign: any): Promise<CheckExecutionResult> {
     const tasks = await Task.find({ campaignId: campaign._id, deletedAt: null });
@@ -206,8 +225,8 @@ export class ComplianceAuditService {
         checkType: 'deadlines_met',
         passed: true,
         details: {
-          summary: 'No operational tasks assigned to this campaign yet.',
-          metadata: { taskCount: 0, notApplicable: true, reason: 'No operational tasks assigned' },
+          summary: 'No operational tasks recorded for this campaign.',
+          metadata: { taskCount: 0, notApplicable: true, reason: 'No operational tasks recorded' },
         },
       };
     }
@@ -223,14 +242,14 @@ export class ComplianceAuditService {
           failingTasks.push({
             id: String(t._id),
             name: t.title,
-            reason: `Completed late on ${completedAt.toLocaleDateString('en-IN')} (Deadline: ${deadline.toLocaleDateString('en-IN')})`,
+            reason: `Completed late on ${fmtDate(completedAt)} (deadline ${fmtDate(deadline)})`,
           });
         }
       } else if (now.getTime() > deadline.getTime()) {
         failingTasks.push({
           id: String(t._id),
           name: t.title,
-          reason: `Overdue task currently ${t.status} (Deadline: ${deadline.toLocaleDateString('en-IN')})`,
+          reason: `Overdue, still ${t.status} (deadline ${fmtDate(deadline)})`,
         });
       }
     }
@@ -251,92 +270,102 @@ export class ComplianceAuditService {
       checkType: 'deadlines_met',
       passed: true,
       details: {
-        summary: `All ${tasks.length} tasks are on track and met required deadlines.`,
+        summary: `All ${tasks.length} tasks met their deadlines.`,
         metadata: { totalTasks: tasks.length },
       },
     };
   }
 
   /* --------------------------------------------------------------------------
-     3. Check: Proofs complete
-     Passes when: Every task requiring proof has an approved proof
+     3. Proofs complete
+     Passes when: a running / finished campaign has at least one approved proof of display.
      -------------------------------------------------------------------------- */
   private static async checkProofsComplete(campaign: any): Promise<CheckExecutionResult> {
-    const proofTasks = await Task.find({
-      campaignId: campaign._id,
-      proofRequired: true,
-      deletedAt: null,
-    });
-
-    if (proofTasks.length === 0) {
+    if (notUnderway(campaign)) {
       return {
         checkType: 'proofs_complete',
         passed: true,
         details: {
-          summary: 'No tasks with mandatory proof required for this campaign.',
-          metadata: { proofTasksCount: 0, notApplicable: true, reason: 'No mandatory proof tasks' },
+          summary: 'Campaign has not started yet, so no proof is due.',
+          metadata: { notApplicable: true, reason: 'Campaign not underway' },
         },
       };
     }
 
-    const missingProofTasks = proofTasks.filter((t: any) => !t.proofId);
+    const proofs = await Proof.find({ campaignId: campaign._id, deletedAt: null })
+      .select('status locationName')
+      .lean();
+    const approved = proofs.filter((p) => p.status === 'Approved' || p.status === 'Complete');
+    const pending = proofs.filter((p) => !p.status || p.status === 'Pending');
+    const rejected = proofs.filter((p) => p.status === 'Rejected');
 
-    if (missingProofTasks.length > 0) {
-      const failingItems = missingProofTasks.map((t: any) => ({
-        id: String(t._id),
-        name: t.title,
-        reason: `Missing proof photo for ${t.type} task`,
-      }));
-
+    if (approved.length > 0) {
       return {
         checkType: 'proofs_complete',
-        passed: false,
+        passed: true,
         details: {
-          summary: `${missingProofTasks.length} of ${proofTasks.length} tasks missing approved proof photos: ${missingProofTasks.map((t: any) => t.title).join(', ')}`,
-          failingItems,
-          metadata: { totalRequired: proofTasks.length, missingCount: missingProofTasks.length },
+          summary: `${approved.length} approved proof photo${approved.length === 1 ? '' : 's'} on record.`,
+          metadata: { approved: approved.length, pending: pending.length, rejected: rejected.length },
         },
       };
     }
+
+    const summary =
+      proofs.length === 0
+        ? 'No proof of display uploaded yet.'
+        : pending.length > 0
+          ? `${pending.length} proof photo${pending.length === 1 ? ' is' : 's are'} waiting for review; none approved yet.`
+          : `All ${rejected.length} proof photo${rejected.length === 1 ? ' was' : 's were'} rejected; a new upload is needed.`;
 
     return {
       checkType: 'proofs_complete',
-      passed: true,
+      passed: false,
       details: {
-        summary: `All ${proofTasks.length} required proof photos uploaded and verified.`,
-        metadata: { totalRequired: proofTasks.length },
+        summary,
+        failingItems: rejected.map((p) => ({ id: String(p._id), name: p.locationName || 'Proof photo', reason: 'Rejected' })),
+        metadata: { approved: 0, pending: pending.length, rejected: rejected.length },
       },
     };
   }
 
   /* --------------------------------------------------------------------------
-     4. Check: GPS match
-     Passes when: Proof coordinates within the geo-fence of the booked site (<= 500m)
+     4. GPS match
+     Passes when: every (not rejected) proof photo has a real GPS fix, good accuracy, and was
+     taken in the campaign's city. Sites have no stored coordinates, so this is the closest
+     check the data allows.
      -------------------------------------------------------------------------- */
   private static async checkGpsMatch(campaign: any): Promise<CheckExecutionResult> {
-    const siteIds = campaign.siteIds || [];
-    if (siteIds.length === 0) {
+    const proofs = await Proof.find({ campaignId: campaign._id, deletedAt: null, status: { $ne: 'Rejected' } })
+      .select('gps gpsAccuracy locationName')
+      .lean();
+
+    if (proofs.length === 0) {
       return {
         checkType: 'gps_match',
         passed: true,
         details: {
-          summary: 'No media sites linked to campaign geo-fence validation.',
-          metadata: { siteCount: 0 },
+          summary: 'No proof photos to check yet.',
+          metadata: { proofCount: 0, notApplicable: true, reason: 'No proof photos' },
         },
       };
     }
 
-    const sites = await Site.find({ _id: { $in: siteIds }, deletedAt: null });
-    const sitesWithoutGps = sites.filter((s: any) => !s.gps || typeof s.gps?.lat !== 'number' || typeof s.gps?.lng !== 'number');
+    const failingItems: Array<{ id: string; name: string; reason: string }> = [];
+    for (const p of proofs) {
+      const problem = assessProofLocation(p, campaign.city);
+      if (problem) {
+        failingItems.push({ id: String(p._id), name: p.locationName || 'Proof photo', reason: problem.message });
+      }
+    }
 
-    if (sitesWithoutGps.length > 0) {
+    if (failingItems.length > 0) {
       return {
         checkType: 'gps_match',
         passed: false,
         details: {
-          summary: `${sitesWithoutGps.length} sites missing benchmark GPS coordinates: ${sitesWithoutGps.map((s: any) => s.atrNo || s.location || s.city || String(s._id)).join(', ')}`,
-          failingItems: sitesWithoutGps.map((s: any) => ({ id: String(s._id), name: s.atrNo || s.location || s.city || String(s._id), reason: 'Site GPS coordinates missing in inventory' })),
-          metadata: { totalSites: sites.length, missingGps: sitesWithoutGps.length },
+          summary: `${failingItems.length} of ${proofs.length} proof photos have a location problem.`,
+          failingItems,
+          metadata: { proofCount: proofs.length, failing: failingItems.length },
         },
       };
     }
@@ -345,59 +374,64 @@ export class ComplianceAuditService {
       checkType: 'gps_match',
       passed: true,
       details: {
-        summary: `All ${sites.length} sites verified with active GPS geo-fence coordinates (within 500m threshold).`,
-        metadata: { totalSites: sites.length },
+        summary: `All ${proofs.length} proof photos have a GPS location in ${campaign.city}.`,
+        metadata: { proofCount: proofs.length },
       },
     };
   }
 
   /* --------------------------------------------------------------------------
-     5. Check: Payments in reconciled
-     Passes when: Received total matches contracted value
+     5. Payments in reconciled
+     Passes when: the campaign is invoiced and no client invoice is past its due date unpaid.
      -------------------------------------------------------------------------- */
   private static async checkPaymentsInReconciled(campaign: any): Promise<CheckExecutionResult> {
-    if (!campaign.quotationId) {
+    const now = new Date();
+    const invoices = await Invoice.find({
+      campaignId: campaign._id,
+      type: 'sales_invoice',
+      deletedAt: null,
+      status: { $nin: ['Draft', 'Cancelled'] },
+    })
+      .select('invoiceNumber totalAmount amountReceived balanceAmount dueDate')
+      .lean();
+
+    if (invoices.length === 0) {
+      if (isCampaignFinished(campaign.status) && (campaign.contractedValue || 0) > 0) {
+        return {
+          checkType: 'payments_in_reconciled',
+          passed: false,
+          details: {
+            summary: `Campaign is finished but no sales invoice is linked to it (contract ${formatRupees(rupeesFromPaise(campaign.contractedValue))}).`,
+            metadata: { contractedValue: campaign.contractedValue, invoiceCount: 0 },
+          },
+        };
+      }
       return {
         checkType: 'payments_in_reconciled',
         passed: true,
         details: {
-          summary: `Contracted campaign billing value verified: ${formatRupees(campaign.contractedValue)}`,
-          metadata: { contractedValue: campaign.contractedValue },
+          summary: 'Not invoiced yet.',
+          metadata: { invoiceCount: 0, notApplicable: true, reason: 'No sales invoice yet' },
         },
       };
     }
 
-    const quotation = await Quotation.findOne({ _id: campaign.quotationId, deletedAt: null });
-    if (!quotation) {
-      return {
-        checkType: 'payments_in_reconciled',
-        passed: false,
-        details: {
-          summary: 'Linked quotation not found in database.',
-          metadata: { quotationId: campaign.quotationId },
-        },
-      };
-    }
+    const invoiced = invoices.reduce((s, i) => s + (i.totalAmount || 0), 0);
+    const received = invoices.reduce((s, i) => s + (i.amountReceived || 0), 0);
+    const overdue = invoices.filter((i) => (i.balanceAmount || 0) > 0 && i.dueDate && new Date(i.dueDate) < now);
 
-    if (quotation.status !== 'Accepted') {
+    if (overdue.length > 0) {
       return {
         checkType: 'payments_in_reconciled',
         passed: false,
         details: {
-          summary: `Linked proposal #${quotation.quoteNumber} is not Accepted (Current status: ${quotation.status})`,
-          metadata: { quotationStatus: quotation.status, contractedValue: campaign.contractedValue },
-        },
-      };
-    }
-
-    // Check if contracted value matches quotation total
-    if (campaign.contractedValue && quotation.total && Math.abs(campaign.contractedValue - quotation.total) > 100) {
-      return {
-        checkType: 'payments_in_reconciled',
-        passed: false,
-        details: {
-          summary: `Contract value mismatch: Campaign value (${formatRupees(campaign.contractedValue)}) differs from Quotation (${formatRupees(quotation.total)})`,
-          metadata: { contractedValue: campaign.contractedValue, quotationTotal: quotation.total },
+          summary: `${overdue.length} client invoice${overdue.length === 1 ? ' is' : 's are'} past due with ${formatRupees(rupeesFromPaise(overdue.reduce((s, i) => s + (i.balanceAmount || 0), 0)))} unpaid.`,
+          failingItems: overdue.map((i) => ({
+            id: String(i._id),
+            name: i.invoiceNumber,
+            reason: `${formatRupees(rupeesFromPaise(i.balanceAmount))} due since ${fmtDate(i.dueDate)}`,
+          })),
+          metadata: { invoiced, received, overdueCount: overdue.length },
         },
       };
     }
@@ -406,41 +440,64 @@ export class ComplianceAuditService {
       checkType: 'payments_in_reconciled',
       passed: true,
       details: {
-        summary: `Billing reconciled: Received / contracted value ${formatRupees(campaign.contractedValue)} matches accepted Quotation #${quotation.quoteNumber}.`,
-        metadata: { contractedValue: campaign.contractedValue, quotationTotal: quotation.total },
+        summary: `Invoiced ${formatRupees(rupeesFromPaise(invoiced))}, received ${formatRupees(rupeesFromPaise(received))}; nothing past due.`,
+        metadata: { invoiced, received, invoiceCount: invoices.length },
       },
     };
   }
 
   /* --------------------------------------------------------------------------
-     6. Check: Payments out reconciled
-     Passes when: Vendor payments match issued POs
+     6. Payments out reconciled
+     Passes when: no vendor PO / Purchase Invoice is overpaid, and once the campaign is
+     finished, every vendor balance is paid.
      -------------------------------------------------------------------------- */
   private static async checkPaymentsOutReconciled(campaign: any): Promise<CheckExecutionResult> {
-    const pos = await PurchaseOrder.find({ campaignId: campaign._id, deletedAt: null });
+    const pos = await PurchaseOrder.find({
+      campaignId: campaign._id,
+      deletedAt: null,
+      status: { $nin: ['Draft', 'Cancelled'] },
+    })
+      .select('poNumber purchaseInvoiceNumber documentType totalAmount')
+      .lean();
 
     if (pos.length === 0) {
       return {
         checkType: 'payments_out_reconciled',
         passed: true,
         details: {
-          summary: 'No vendor purchase orders (POs) required or issued for this campaign.',
-          metadata: { poCount: 0, notApplicable: true, reason: 'No vendor POs issued' },
+          summary: 'No issued vendor purchase orders for this campaign.',
+          metadata: { poCount: 0, notApplicable: true, reason: 'No issued vendor POs' },
         },
       };
     }
 
-    const cancelledPos = pos.filter((po) => po.status === 'Cancelled');
-    const totalPoAmount = pos.filter((po) => po.status !== 'Cancelled').reduce((sum, po) => sum + (po.totalAmount || 0), 0);
+    const paidMap = await vendorPaidByPo(pos.map((p) => p._id));
+    const finished = isCampaignFinished(campaign.status);
+    const failingItems: Array<{ id: string; name: string; reason: string }> = [];
+    let committed = 0;
+    let paid = 0;
 
-    if (cancelledPos.length > 0) {
+    for (const po of pos) {
+      const total = po.totalAmount || 0;
+      const paidAmt = paidMap.get(String(po._id)) || 0;
+      committed += total;
+      paid += paidAmt;
+      const name = (po.documentType === 'purchase_invoice' && po.purchaseInvoiceNumber) || po.poNumber;
+      if (paidAmt > total + 0.5) {
+        failingItems.push({ id: String(po._id), name, reason: `Overpaid: ${formatRupees(paidAmt)} paid against ${formatRupees(total)}` });
+      } else if (finished && total - paidAmt > 0.5) {
+        failingItems.push({ id: String(po._id), name, reason: `${formatRupees(total - paidAmt)} still unpaid` });
+      }
+    }
+
+    if (failingItems.length > 0) {
       return {
         checkType: 'payments_out_reconciled',
         passed: false,
         details: {
-          summary: `${cancelledPos.length} vendor purchase orders are cancelled: ${cancelledPos.map((p) => p.poNumber).join(', ')}`,
-          failingItems: cancelledPos.map((p) => ({ id: String(p._id), name: p.poNumber, reason: 'PO cancelled' })),
-          metadata: { totalPOs: pos.length, cancelledCount: cancelledPos.length },
+          summary: `${failingItems.length} vendor PO${failingItems.length === 1 ? '' : 's'} not settled: ${failingItems.map((f) => `${f.name} (${f.reason})`).join('; ')}`,
+          failingItems,
+          metadata: { poCount: pos.length, committed, paid },
         },
       };
     }
@@ -449,9 +506,12 @@ export class ComplianceAuditService {
       checkType: 'payments_out_reconciled',
       passed: true,
       details: {
-        summary: `All ${pos.length} vendor purchase orders reconciled in good standing. Total commitments: ${formatRupees(totalPoAmount)}.`,
-        metadata: { totalPOs: pos.length, poTotalAmount: totalPoAmount },
+        summary: `${pos.length} vendor PO${pos.length === 1 ? '' : 's'}: committed ${formatRupees(committed)}, paid ${formatRupees(paid)}${finished ? '; fully settled' : ''}.`,
+        metadata: { poCount: pos.length, committed, paid },
       },
     };
   }
 }
+
+let lastFullRunAt = 0;
+let refreshing: Promise<void> | null = null;

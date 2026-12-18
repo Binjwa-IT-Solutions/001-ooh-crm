@@ -31,12 +31,13 @@ export interface Proof {
   watermarkedImageKey?: string;
   watermarkedAt?: string;
 
-  gps: {
+  /** Missing when the upload had no GPS (e.g. an office upload). */
+  gps?: {
     lat: number;
     lng: number;
   };
 
-  gpsAccuracy: number;
+  gpsAccuracy?: number;
 
   // Geo-fence distance
   distanceFromSite?: number;

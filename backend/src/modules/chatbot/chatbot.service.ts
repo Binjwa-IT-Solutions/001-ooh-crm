@@ -11,6 +11,11 @@ export interface SendMessageParams {
   userId: string;
   role: string;
   name: string;
+  /**
+   * The user's own access token. The chatbot uses it to call the CRM API as that
+   * user (leave balance, team attendance), so it sees exactly what their screens show.
+   */
+  authToken?: string;
 }
 
 export interface ChatbotResponse {
@@ -30,6 +35,7 @@ export interface ExecuteToolParams {
   role: string;
   name: string;
   sessionId?: string;
+  authToken?: string;
 }
 
 export const CHATBOT_TOOL_PERMISSIONS: Record<string, readonly Permission[]> = {
@@ -56,6 +62,7 @@ export const CHATBOT_TOOL_PERMISSIONS: Record<string, readonly Permission[]> = {
 
   // Attendance
   get_attendance_status: ['attendance.view_team', 'attendance.self'],
+  get_team_attendance: ['attendance.view_team'],
   update_attendance_status: ['attendance.view_team', 'holiday.manage'],
 
   // Salary / Finance
@@ -115,7 +122,7 @@ export class ChatbotService {
    * enforcing user-scoped conversation identity and persisting history in MongoDB.
    */
   static async sendMessage(params: SendMessageParams): Promise<ChatbotResponse> {
-    const { message, sessionId, conversationId, userId, role, name } = params;
+    const { message, sessionId, conversationId, userId, role, name, authToken } = params;
     const requestedSessionId = conversationId || sessionId;
 
     let conversation: IConversation | null = null;
@@ -163,6 +170,7 @@ export class ChatbotService {
       userId,
       role,
       name,
+      auth_token: authToken,
     };
 
     const pythonUrl = `${config.pythonChatbot.url}/api/chat`;
@@ -256,7 +264,7 @@ export class ChatbotService {
    * Executes a tool with strict server-side authorization checks.
    */
   static async executeTool(params: ExecuteToolParams) {
-    const { toolName, toolArgs = {}, userId, role, name, sessionId } = params;
+    const { toolName, toolArgs = {}, userId, role, name, sessionId, authToken } = params;
 
     // 1. RBAC authorization check before executing the tool
     if (!isToolAllowedForRole(role, toolName)) {
@@ -278,6 +286,7 @@ export class ChatbotService {
           role,
           name,
           sessionId: sessionId || `tool_${Date.now()}`,
+          auth_token: authToken,
         }),
         signal: AbortSignal.timeout(config.pythonChatbot.timeoutMs),
       });

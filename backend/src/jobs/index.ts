@@ -10,6 +10,7 @@ import { employeePurgeJob } from './employee-purge.job.js';
 import { proofPurgeJob } from './proof-purge.job.js';
 
 import { profitCalculationJob } from './profitCalculation.job.js';
+import { ComplianceAuditService } from '../modules/audit/compliance.service.js';
 
 export { withJobLock } from './job-runner.js';
 export { attendanceAutoCloseJob } from './attendance-autoclose.job.js';
@@ -25,7 +26,7 @@ export { profitCalculationJob } from './profitCalculation.job.js';
  *   escalation.job.ts           every 15 minutes   D4
  *   attendance-autoclose.job.ts nightly (23:55)    G2
  *   profitCalculation.job.ts    nightly (23:59)    F3
- *   audit-checks.job.ts         nightly + manual   H1
+ *   audit-checks                hourly + manual    H1
  *
  * Wrap the body in `withJobLock` — see job-runner.ts for why that is not
  * optional once the app runs in PM2 cluster mode.
@@ -103,6 +104,14 @@ const JOBS: JobDefinition[] = [
     lockTtlSeconds: 15 * 60,
     description: 'F3 — nightly profit & margin rollup calculation',
     run: profitCalculationJob,
+  },
+  {
+    name: 'audit-checks',
+    // Hourly. Re-runs the 6 campaign compliance checks so Audit and Exceptions stay current.
+    schedule: '5 * * * *',
+    lockTtlSeconds: 30 * 60,
+    description: 'H1 — campaign compliance checks (feeds Exceptions → Failed Compliance Checks)',
+    run: () => ComplianceAuditService.runAllCampaigns(),
   },
   {
     name: 'heartbeat',

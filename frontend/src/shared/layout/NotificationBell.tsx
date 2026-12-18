@@ -1,13 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Bell,
   Check,
   CheckCheck,
-  ExternalLink,
   ArrowUpRight,
   X,
 } from "lucide-react";
@@ -265,18 +263,6 @@ export default function NotificationBell() {
                 );
               })
             )}
-          </div>
-
-          {/* Footer */}
-          <div className="border-t border-gray-100 bg-gray-50/70 px-4 py-2.5 text-center">
-            <Link
-              href="/escalations"
-              onClick={() => setOpen(false)}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8B2424] hover:underline"
-            >
-              View all in Escalations
-              <ExternalLink className="h-3 w-3" />
-            </Link>
           </div>
         </div>
       )}

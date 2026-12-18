@@ -107,6 +107,15 @@ export async function validateProofLinkToken(token: string) {
   };
 }
 
+/** GPS is saved only when the upload really had a location; otherwise the proof has none. */
+function gpsFields(input: { lat?: number; lng?: number; gpsAccuracy?: number }) {
+  if (typeof input.lat !== "number" || typeof input.lng !== "number") return {};
+  return {
+    gps: { lat: input.lat, lng: input.lng },
+    ...(typeof input.gpsAccuracy === "number" ? { gpsAccuracy: input.gpsAccuracy } : {}),
+  };
+}
+
 // =====================================================
 // Create Proof - Authenticated Flow
 // =====================================================
@@ -147,12 +156,7 @@ export async function createProof(
     campaignId,
     vendorId,
 
-    gps: {
-      lat: input.lat,
-      lng: input.lng,
-    },
-
-    gpsAccuracy: input.gpsAccuracy,
+    ...gpsFields(input),
 
     capturedAt:
       new Date(input.capturedAt),
@@ -240,13 +244,7 @@ export async function createProofByToken(
       campaignId: link.campaignId,
       vendorId: link.vendorId,
 
-      gps: {
-        lat: input.lat,
-        lng: input.lng,
-      },
-
-      gpsAccuracy:
-        input.gpsAccuracy,
+      ...gpsFields(input),
 
       capturedAt:
         new Date(input.capturedAt),

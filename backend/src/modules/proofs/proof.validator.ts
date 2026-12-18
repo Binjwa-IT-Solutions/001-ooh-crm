@@ -1,26 +1,20 @@
 import { z } from "zod";
 
+/** Form fields arrive as strings; an empty / missing one means "no value", never 0. */
+const optionalNumber = (schema: z.ZodNumber) =>
+  z.preprocess(
+    (v) => (v === undefined || v === null || v === "" ? undefined : Number(v)),
+    schema.optional(),
+  );
+
 export const createProofSchema =
   z.object({
-    lat: z.coerce
-      .number()
-      .min(-90)
-      .max(90)
-      .optional()
-      .default(22.7196),
+    // No GPS (e.g. an office upload) is saved as no location — never a made-up one.
+    lat: optionalNumber(z.number().min(-90).max(90)),
 
-    lng: z.coerce
-      .number()
-      .min(-180)
-      .max(180)
-      .optional()
-      .default(75.8577),
+    lng: optionalNumber(z.number().min(-180).max(180)),
 
-    gpsAccuracy: z.coerce
-      .number()
-      .positive()
-      .optional()
-      .default(15),
+    gpsAccuracy: optionalNumber(z.number().positive()),
 
     capturedAt: z
       .string()
