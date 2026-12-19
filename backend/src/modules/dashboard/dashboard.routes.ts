@@ -6,6 +6,7 @@ import { dashboardController } from './dashboard.controller.js';
 import { getHrDashboard, getMyDashboard, getOpsDashboard } from './role-dashboards.service.js';
 import { getSalesDashboard } from './sales-dashboard.service.js';
 import { getMarketingDashboard } from './marketing-dashboard.service.js';
+import { getOpsSummary } from './ops-summary.service.js';
 
 const router = Router();
 
@@ -33,6 +34,16 @@ router.get(
   requireRole(['ops', 'ops_manager', 'admin', 'manager']),
   asyncHandler(async (req, res) => {
     res.json({ success: true, data: await getOpsDashboard(req.ctx!) });
+  }),
+);
+// Operations Manager summary cards: total sales / purchase / profit for ?from=&to=
+// (YYYY-MM-DD, India time). Whole-company billed amounts, with and without GST.
+router.get(
+  '/ops/summary',
+  requireAuth,
+  requireRole(['ops_manager', 'admin', 'manager']),
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await getOpsSummary(String(req.query.from ?? ''), String(req.query.to ?? '')) });
   }),
 );
 router.get(

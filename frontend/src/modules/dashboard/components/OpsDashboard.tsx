@@ -17,6 +17,7 @@ import { dashboardApi } from '../api';
 import { useDashboardData } from '../hooks/use-dashboard';
 import type { OpsCampaign, OpsDashboardData } from '../role-types';
 import { Empty, LoadError, Panel, Row, SectionTitle, Skeleton, Stat, fmtDay, plural, relDay } from './dashboard-kit';
+import { OpsSummaryCards } from './OpsSummaryCards';
 
 /**
  * Operations desk — Operations Executives see their own ATR / Proof of Work numbers;
@@ -161,6 +162,9 @@ export function OpsDashboard() {
         {headline(data, own)}
       </p>
 
+      {/* ---- Operations Manager only: sales / purchase / profit for a period ---- */}
+      {user?.role === 'ops_manager' && <OpsSummaryCards />}
+
       {/* ---- At a glance ---- */}
       <div className="space-y-2">
         <SectionTitle>At a glance</SectionTitle>
@@ -171,7 +175,7 @@ export function OpsDashboard() {
             label="Live campaigns"
             value={data.campaigns.live}
             hint={`${data.campaigns.inProgress} in progress · ${data.campaigns.ended} ended`}
-            href="/campaigns"
+            href="/campaigns?status=Campaign%20Live"
           />
           <Stat
             icon={MapPin}
