@@ -37,9 +37,15 @@ export default function CampaignPage() {
   const urlLeadId = searchParams.get("leadId") || "";
 const shouldCreate = searchParams.get("create") === "true";
 const urlSearch = searchParams.get("search") || "";
+// ?status=Campaign Live (from the dashboard cards): open with that status filter set.
+const rawStatus = searchParams.get("status") || "";
+const urlStatus = (CAMPAIGN_STATUS_GROUPS as readonly string[]).includes(rawStatus)
+  ? (rawStatus as CampaignStatus)
+  : undefined;
 
 const [filters, setFilters] = useState<CampaignFiltersType>(() => ({
   search: urlSearch || undefined,
+  status: urlStatus,
 }));
 
 useEffect(() => {
@@ -47,6 +53,7 @@ useEffect(() => {
     setFilters((prev) => ({ ...prev, search: urlSearch }));
   }
 }, [urlSearch]);
+
 
   const apiQuery = useMemo(
     () => ({

@@ -420,3 +420,19 @@ export interface MarketingDashboardData {
   } | null;
   generatedAt: string;
 }
+
+/** Operations Manager summary cards. Amounts in paise. */
+export interface OpsMoneyFigure {
+  withGst: number;
+  gst: number;
+  withoutGst: number;
+  count: number;
+}
+
+export interface OpsSummary {
+  from: string;
+  to: string;
+  sales: OpsMoneyFigure;
+  purchase: OpsMoneyFigure;
+  profit: { withGst: number; withoutGst: number };
+}
