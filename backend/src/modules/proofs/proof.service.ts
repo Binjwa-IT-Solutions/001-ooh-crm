@@ -555,7 +555,7 @@ export async function syncCampaignPow(campaignId: string, userId?: string) {
           ? new mongoose.Types.ObjectId(userId)
           : undefined,
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   campaign.isPowUpdated = true;
@@ -705,7 +705,7 @@ export async function restoreProof(proofId: string) {
   const proof = await Proof.findOneAndUpdate(
     { _id: proofId, deletedAt: { $ne: null } },
     { $set: { deletedAt: null }, $unset: { deletedBy: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!proof) {
     throw new Error("Deleted proof not found (it may already have been permanently removed)");
@@ -721,7 +721,7 @@ export async function restoreCampaignPow(powId: string) {
   const record = await CampaignPow.findOneAndUpdate(
     { _id: powId, deletedAt: { $ne: null } },
     { $set: { deletedAt: null }, $unset: { deletedBy: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!record) {
     throw new Error("Deleted Campaign POW record not found (it may already have been permanently removed)");
@@ -754,7 +754,7 @@ export async function deleteProof(proofId: string, userId?: string) {
       // A deleted link record must not accept further uploads.
       proofLinkActive: false,
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!proof) {
@@ -772,7 +772,7 @@ export async function deleteCampaignPow(powId: string, userId?: string) {
   const record = await CampaignPow.findOneAndUpdate(
     { _id: powId, deletedAt: null },
     { deletedAt: new Date(), deletedBy: toDeletedBy(userId) },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!record) {

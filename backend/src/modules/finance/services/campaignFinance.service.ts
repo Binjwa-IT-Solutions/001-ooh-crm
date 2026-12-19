@@ -138,6 +138,19 @@ function toFinanceDto(doc: ICampaignFinance, campaign?: any): CampaignFinanceDto
   };
 }
 
+/**
+ * The part of a payment that belongs to a campaign: for a party payment (spread over
+ * bills) the sum allocated to that campaign's bills, else the whole amount.
+ */
+function campaignShare(
+  p: { amount?: number; partyKey?: string | null; allocations?: Array<{ campaignId?: unknown; amount: number }> | null },
+  campaignId: Types.ObjectId,
+): number {
+  if (!p.partyKey) return p.amount || 0;
+  const id = String(campaignId);
+  return (p.allocations || []).reduce((s, a) => s + (String(a.campaignId ?? '') === id ? a.amount || 0 : 0), 0);
+}
+
 export const campaignFinanceService = {
   /**
    * CRITICAL ROLLUP CALCULATION FUNCTION.
@@ -156,22 +169,30 @@ export const campaignFinanceService = {
     const contractedValue = campaign.contractedValue || 0;
 
     // 1. Calculate REVENUE from non-deleted PaymentIn
+    //    Party payments (spread over invoices) count only the part allocated to this
+    //    campaign's invoices; older single-campaign payments count in full.
     const paymentsIn = await PaymentIn.find({
-      campaignId,
       deletedAt: null,
+      $or: [
+        { 'allocations.campaignId': campaignId },
+        { campaignId, partyKey: { $in: [null, ''] } },
+      ],
     }).sort({ receivedAt: -1 });
 
     const paymentInCount = paymentsIn.length;
     let revenue = 0;
     for (const p of paymentsIn) {
-      revenue += p.amount || 0;
+      revenue += campaignShare(p, campaignId);
     }
     const lastPaymentInAt = paymentsIn.length > 0 ? paymentsIn[0].receivedAt : null;
 
     // 2. Calculate EXPENSES with category breakdown from non-deleted PaymentOut
     const paymentsOut = await PaymentOut.find({
-      campaignId,
       deletedAt: null,
+      $or: [
+        { 'allocations.campaignId': campaignId },
+        { campaignId, partyKey: { $in: [null, ''] } },
+      ],
     }).sort({ paidAt: -1 });
 
     const paymentOutCount = paymentsOut.length;
@@ -182,7 +203,7 @@ export const campaignFinanceService = {
     let expenses_other = 0;
 
     for (const p of paymentsOut) {
-      const amt = p.amount || 0;
+      const amt = campaignShare(p, campaignId);
       expenses += amt;
       switch (p.category) {
         case 'media_cost':

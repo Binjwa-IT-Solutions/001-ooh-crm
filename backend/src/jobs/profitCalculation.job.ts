@@ -72,7 +72,7 @@ export async function profitCalculationJob(): Promise<{
           timestamp: new Date(),
           notes,
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     } catch (err) {
       console.error(`[job:profit-calculation] Error processing campaign ${campaign._id}:`, err);

@@ -299,7 +299,10 @@ export type POPaymentMethod = "bank_transfer" | "cheque" | "cash" | "upi" | "cre
 /** A payment made to the vendor against a PO (a Vendor Payment). Rupees. */
 export interface POPayment {
   _id: string;
+  /** Part of the payment applied to this purchase invoice (rupees). */
   amount: number;
+  /** The whole payment, when it was spread over several purchase invoices (rupees). */
+  paymentTotal?: number;
   paidAt: string;
   method: POPaymentMethod;
   transactionId?: string;

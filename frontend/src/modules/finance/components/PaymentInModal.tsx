@@ -1,18 +1,19 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Search, X } from 'lucide-react';
-import { invoicesApi } from '../api';
-import type { Invoice, PaymentMethod } from '../types';
-import { formatDate, formatPaiseAmount } from '../utils/formatters';
+import React, { useCallback, useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import { financeApi, invoicesApi } from '../api';
+import type { PartyOutstanding, PaymentMethod } from '../types';
+import { formatPaiseAmount } from '../utils/formatters';
+import { AllocationPreview, OutstandingCard, PartyPicker, clientPartyKey } from './PartyPaymentParts';
 
 interface PaymentInModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  /** Opened from an invoice: that invoice is selected and can't be changed. */
+  /** Opened from an invoice: that invoice's client is selected and can't be changed. */
   invoiceId?: string;
-  /** Kept for older callers; the invoice now supplies campaign / client. */
+  /** Kept for older callers; the client's invoices now supply campaign / amounts. */
   defaultCampaignId?: string;
   defaultAmountRupees?: number;
   prefillData?: {
@@ -24,26 +25,15 @@ interface PaymentInModalProps {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** A sales invoice that can still take a payment. */
-const isOpenInvoice = (inv: Invoice) =>
-  inv.type === 'sales_invoice' && inv.status !== 'Cancelled' && (inv.balanceAmount || 0) > 0;
-
-const isOverdue = (inv: Invoice) =>
-  !!inv.dueDate && new Date(inv.dueDate).getTime() < new Date(today()).getTime() && inv.balanceAmount > 0;
-
 /**
- * Record Client Payment — against a sales invoice. Picking the invoice fills in the
- * client, campaign and amounts; the payment is added to that invoice's Amount Received
- * and its balance / status update.
+ * Record Client Payment — from a client (party). The amount is spread over the client's
+ * sales invoices oldest first; whatever is left after every invoice is paid is kept as
+ * the client's advance and fills the next invoice raised.
  */
 export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: PaymentInModalProps) {
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [loadingInvoices, setLoadingInvoices] = useState(false);
-  const [selectedId, setSelectedId] = useState(invoiceId || '');
-  const [pinned, setPinned] = useState<Invoice | null>(null);
-  const [query, setQuery] = useState('');
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement>(null);
+  const [party, setParty] = useState<{ key: string; name: string } | null>(null);
+  const [fetched, setFetched] = useState<PartyOutstanding | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
 
   const [amountRupees, setAmountRupees] = useState('');
   const [receivedAt, setReceivedAt] = useState(today());
@@ -56,8 +46,9 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
   // Fresh form each time it opens
   useEffect(() => {
     if (!isOpen) return;
-    setSelectedId(invoiceId || '');
-    setQuery('');
+    setParty(null);
+    setFetched(null);
+    setFailedKey(null);
     setAmountRupees('');
     setReceivedAt(today());
     setMethod('bank_transfer');
@@ -66,77 +57,56 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
     setError(null);
   }, [isOpen, invoiceId]);
 
-  // Open sales invoices; the search box also asks the server, so older ones can be found.
-  useEffect(() => {
-    if (!isOpen) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      setLoadingInvoices(true);
-      invoicesApi
-        .getInvoices({ type: 'sales_invoice', search: query.trim() || undefined, pageSize: 100 })
-        .then((res) => {
-          if (!cancelled) setInvoices((res.invoices || []).filter(isOpenInvoice));
-        })
-        .catch(() => {
-          if (!cancelled) setInvoices([]);
-        })
-        .finally(() => {
-          if (!cancelled) setLoadingInvoices(false);
-        });
-    }, query ? 300 : 0);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [isOpen, query]);
-
-  // Opened from an invoice: load it even if it isn't in the list.
+  // Opened from an invoice: its client is the party.
   useEffect(() => {
     if (!isOpen || !invoiceId) return;
     invoicesApi
       .getInvoiceById(invoiceId)
-      .then((res) => setPinned(res.invoice || res.data || null))
-      .catch(() => setPinned(null));
+      .then((res) => {
+        const inv = res.invoice || res.data;
+        if (inv) setParty({ key: clientPartyKey(inv.partyId, inv.partyName), name: inv.partyName || '' });
+      })
+      .catch(() => setError('Could not load the invoice'));
   }, [isOpen, invoiceId]);
 
+  // The party's open invoices and advance.
   useEffect(() => {
-    if (!pickerOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) setPickerOpen(false);
+    if (!isOpen || !party) return;
+    let cancelled = false;
+    const key = party.key;
+    financeApi
+      .getClientOutstanding(party.key)
+      .then((res) => !cancelled && setFetched({ ...res, key }))
+      .catch(() => !cancelled && setFailedKey(key));
+    return () => {
+      cancelled = true;
     };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [pickerOpen]);
+  }, [isOpen, party]);
 
-  const selected = useMemo(
-    () =>
-      (pinned && pinned.id === selectedId ? pinned : null) ||
-      invoices.find((inv) => inv.id === selectedId) ||
-      null,
-    [pinned, invoices, selectedId],
+  const loadParties = useCallback(
+    (search?: string) => financeApi.getClientParties(search).then((r) => r.parties || []),
+    [],
   );
+
+  // The open bills of the party now selected (a reply for an earlier pick is ignored).
+  const outstanding = party && fetched?.key === party.key ? fetched : null;
+  const loadingOutstanding = !!party && !outstanding && failedKey !== party.key;
 
   if (!isOpen) return null;
 
   const rupees = parseFloat(amountRupees);
-  const balancePaise = selected?.balanceAmount || 0;
   const amountPaise = Number.isFinite(rupees) ? Math.round(rupees * 100) : 0;
-  const balanceAfter = Math.max(0, balancePaise - amountPaise);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!selected) {
-      setError('Select the invoice this payment is for');
+    if (!party) {
+      setError('Select the client this payment is from');
       return;
     }
     if (!Number.isFinite(rupees) || rupees <= 0) {
       setError('Enter the amount received');
-      return;
-    }
-    if (amountPaise > balancePaise) {
-      setError(`The amount is more than the balance due (${formatPaiseAmount(balancePaise)})`);
       return;
     }
     if (!receivedAt) {
@@ -146,7 +116,8 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
 
     setSubmitting(true);
     try {
-      await invoicesApi.recordPayment(selected.id, {
+      await financeApi.createPartyPaymentIn({
+        partyKey: party.key,
         amount: amountPaise,
         receivedAt: new Date(receivedAt).toISOString(),
         method,
@@ -177,7 +148,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900">Record Client Payment</h3>
-              <p className="text-xs text-slate-500">Received against a sales invoice</p>
+              <p className="text-xs text-slate-500">Applied to the client&apos;s invoices, oldest first</p>
             </div>
           </div>
           <button
@@ -194,117 +165,19 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
             <div className="p-3 text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg">{error}</div>
           )}
 
-          {/* Invoice picker */}
-          <div ref={pickerRef} className="relative">
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Select Invoice <span className="text-red-500">*</span>
-            </label>
-            <button
-              type="button"
-              disabled={!!invoiceId}
-              onClick={() => setPickerOpen((o) => !o)}
-              className={`${field} flex items-center justify-between gap-2 text-left disabled:bg-slate-50 disabled:cursor-default`}
-            >
-              {selected ? (
-                <span className="truncate">
-                  <span className="font-bold font-mono">{selected.invoiceNumber}</span>
-                  <span className="text-slate-500"> · {selected.partyName || '—'}</span>
-                </span>
-              ) : (
-                <span className="text-slate-400">Select a sales invoice…</span>
-              )}
-              {!invoiceId && <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />}
-            </button>
+          <PartyPicker
+            label="Client / Party"
+            placeholder="Select the client…"
+            selected={party}
+            locked={!!invoiceId}
+            load={loadParties}
+            onSelect={(p) => {
+              setParty({ key: p.key, name: p.name });
+              setError(null);
+            }}
+          />
 
-            {pickerOpen && (
-              <div className="absolute z-20 mt-1 w-full rounded-xl border border-slate-200 bg-white shadow-xl">
-                <div className="relative border-b border-slate-100 p-2">
-                  <Search className="absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    autoFocus
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search invoice # or client…"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2 text-xs focus:border-[#6E1D1D] focus:bg-white focus:outline-none"
-                  />
-                </div>
-                <ul className="max-h-72 overflow-y-auto py-1">
-                  {loadingInvoices ? (
-                    <li className="px-3 py-4 text-center text-xs text-slate-400">Loading invoices…</li>
-                  ) : invoices.length === 0 ? (
-                    <li className="px-3 py-4 text-center text-xs text-slate-400">
-                      {query ? 'No unpaid invoice matches.' : 'No sales invoices with a balance due.'}
-                    </li>
-                  ) : (
-                    invoices.map((inv) => {
-                      const overdue = isOverdue(inv);
-                      return (
-                        <li key={inv.id}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedId(inv.id);
-                              setPickerOpen(false);
-                              setError(null);
-                            }}
-                            className={`w-full px-3 py-2 text-left hover:bg-[#F8E6E6] ${
-                              inv.id === selectedId ? 'bg-[#F8E6E6]/60' : ''
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-xs">
-                                <span className="font-bold font-mono text-slate-900">{inv.invoiceNumber}</span>
-                                <span className="text-slate-600"> · {inv.partyName || '—'}</span>
-                              </span>
-                              <span className="shrink-0 text-xs font-bold text-[#6E1D1D]">
-                                {formatPaiseAmount(inv.balanceAmount)} due
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                              <span>Total {formatPaiseAmount(inv.totalAmount)}</span>
-                              <span className={overdue ? 'font-semibold text-rose-600' : ''}>
-                                Due {formatDate(inv.dueDate)}
-                                {overdue ? ' · Overdue' : ''}
-                              </span>
-                            </div>
-                          </button>
-                        </li>
-                      );
-                    })
-                  )}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          {/* Filled from the invoice */}
-          {selected && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
-                <span className="text-slate-500">Client / Party</span>
-                <span className="text-right font-semibold text-slate-900 truncate">{selected.partyName || '—'}</span>
-                {selected.campaignName && (
-                  <>
-                    <span className="text-slate-500">Campaign</span>
-                    <span className="text-right font-semibold text-slate-900 truncate">{selected.campaignName}</span>
-                  </>
-                )}
-                <span className="text-slate-500">Invoice date</span>
-                <span className="text-right text-slate-800">{formatDate(selected.invoiceDate)}</span>
-                <span className="text-slate-500">Due date</span>
-                <span className={`text-right ${isOverdue(selected) ? 'font-semibold text-rose-600' : 'text-slate-800'}`}>
-                  {formatDate(selected.dueDate)}
-                  {isOverdue(selected) ? ' (overdue)' : ''}
-                </span>
-                <span className="text-slate-500">Invoice total</span>
-                <span className="text-right font-semibold text-slate-900">{formatPaiseAmount(selected.totalAmount)}</span>
-                <span className="text-slate-500">Received so far</span>
-                <span className="text-right font-semibold text-emerald-700">{formatPaiseAmount(selected.amountReceived)}</span>
-                <span className="text-slate-500 font-semibold">Balance due</span>
-                <span className="text-right font-bold text-[#6E1D1D]">{formatPaiseAmount(balancePaise)}</span>
-              </div>
-            </div>
-          )}
+          {party && <OutstandingCard data={outstanding} loading={loadingOutstanding} />}
 
           {/* Amount */}
           <div>
@@ -312,13 +185,13 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
               <label className="block text-xs font-semibold text-slate-700">
                 Amount Received (₹) <span className="text-red-500">*</span>
               </label>
-              {selected && (
+              {outstanding && outstanding.totalOutstanding > 0 && (
                 <button
                   type="button"
-                  onClick={() => setAmountRupees(String(balancePaise / 100))}
+                  onClick={() => setAmountRupees(String(outstanding.totalOutstanding / 100))}
                   className="text-[11px] font-semibold text-[#6E1D1D] hover:underline"
                 >
-                  Full balance
+                  Full outstanding ({formatPaiseAmount(outstanding.totalOutstanding)})
                 </button>
               )}
             </div>
@@ -331,20 +204,12 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
                 placeholder="e.g. 50000"
                 value={amountRupees}
                 onChange={(e) => setAmountRupees(e.target.value)}
-                disabled={!selected}
+                disabled={!party}
                 required
                 className="w-full pl-9 pr-3 py-2 text-sm font-semibold font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#6E1D1D] focus:border-[#6E1D1D] text-slate-900 transition-colors disabled:bg-slate-50"
               />
             </div>
-            {selected && amountPaise > 0 && (
-              <p className={`mt-1 text-[11px] ${amountPaise > balancePaise ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>
-                {amountPaise > balancePaise
-                  ? `More than the balance due (${formatPaiseAmount(balancePaise)})`
-                  : balanceAfter > 0
-                  ? `${formatPaiseAmount(balanceAfter)} will still be due on ${selected.invoiceNumber}`
-                  : `Clears ${selected.invoiceNumber} in full`}
-              </p>
-            )}
+            {outstanding && <AllocationPreview bills={outstanding.bills} amount={amountPaise} />}
           </div>
 
           {/* Date & Method */}
@@ -430,7 +295,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
             </button>
             <button
               type="submit"
-              disabled={submitting || !selected}
+              disabled={submitting || !party}
               className="px-5 py-2 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
               {submitting ? 'Saving...' : 'Save Payment'}

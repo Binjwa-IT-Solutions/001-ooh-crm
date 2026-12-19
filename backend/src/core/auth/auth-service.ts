@@ -879,7 +879,7 @@ export class AuthService {
           decisionNote: note.trim(),
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!claimed) throw new ConflictError('Another reviewer already handled this login request.');
 

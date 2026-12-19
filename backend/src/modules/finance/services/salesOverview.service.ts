@@ -137,13 +137,15 @@ export const salesOverviewService = {
     ]);
 
     // Payments against sales invoices: monthly "received" and how clients paid.
+    // Party payments (spread over a client's invoices, maybe partly an advance) count too.
+    const salesPayment = { $or: [{ invoiceId: { $in: salesInvoiceIds } }, { partyKey: { $nin: [null, ''] } }] };
     const periodPaymentMatch: Record<string, unknown> = {
       deletedAt: null,
-      invoiceId: { $in: salesInvoiceIds },
+      ...salesPayment,
       receivedAt: from ? { $gte: from, $lte: now } : { $lte: now },
     };
     const [trendPayments, methods] = await Promise.all([
-      PaymentIn.find({ deletedAt: null, invoiceId: { $in: salesInvoiceIds }, receivedAt: { $gte: trendStart, $lte: now } })
+      PaymentIn.find({ deletedAt: null, ...salesPayment, receivedAt: { $gte: trendStart, $lte: now } })
         .select('receivedAt amount')
         .lean(),
       PaymentIn.aggregate<{ _id: string; count: number; amount: number }>([

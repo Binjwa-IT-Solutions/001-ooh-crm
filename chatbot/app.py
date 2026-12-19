@@ -320,5 +320,9 @@ if __name__ == "__main__":
     os.makedirs("static", exist_ok=True)
     os.makedirs("static/charts", exist_ok=True)
     port = int(os.environ.get("PORT", os.environ.get("PYTHON_CHATBOT_PORT", 8000)))
-    print(f"Starting Media Octus CRM AI Assistant Web Server on http://localhost:{port} ...")
-    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
+    # Only the CRM backend (same machine) should reach this service: it trusts the user and
+    # role sent in each request, so it must never be open to the internet. Set CHATBOT_HOST
+    # only if the backend runs on a different machine (and firewall the port).
+    host = os.environ.get("CHATBOT_HOST", "127.0.0.1")
+    print(f"Starting Media Octus CRM AI Assistant Web Server on http://{host}:{port} ...")
+    app.run(host=host, port=port, debug=False, threaded=True)

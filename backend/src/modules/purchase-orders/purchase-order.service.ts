@@ -24,6 +24,7 @@ import { getCompanyProfile } from "../settings/company-profile.js";
 import { getSitesByIds } from "../sites/site.service.js";
 import { PaymentOut } from "../finance/models/paymentOut.model.js";
 import { paymentOutService } from "../finance/services/paymentOut.service.js";
+import { reallocateVendor, sumPaidByBill } from "../finance/services/allocation.service.js";
 import { ConflictError, NotFoundError, ValidationError } from "../../core/errors/index.js";
 
 type RequestContext = NonNullable<Request["ctx"]>;
@@ -422,11 +423,8 @@ export type POPaymentStatus = "Pending" | "Partial" | "Paid";
 /** Adds paidAmount / balanceAmount / paymentStatus (rupees) from the linked vendor payments. */
 async function withPaymentSummary<T extends { _id: unknown; totalAmount?: number }>(orders: T[]) {
   if (!orders.length) return orders as Array<T & { paidAmount: number; balanceAmount: number; paymentStatus: POPaymentStatus }>;
-  const sums = await PaymentOut.aggregate<{ _id: mongoose.Types.ObjectId; paise: number; last: Date }>([
-    { $match: { poId: { $in: orders.map((o) => o._id) }, deletedAt: null } },
-    { $group: { _id: "$poId", paise: { $sum: "$amount" }, last: { $max: "$paidAt" } } },
-  ]);
-  const byId = new Map(sums.map((s) => [String(s._id), s]));
+  // A vendor payment can be spread over several purchase invoices: only its share counts here.
+  const byId = await sumPaidByBill("po", orders.map((o) => o._id));
   return orders.map((o) => {
     const s = byId.get(String(o._id));
     const total = o.totalAmount || 0;
@@ -440,13 +438,23 @@ async function withPaymentSummary<T extends { _id: unknown; totalAmount?: number
 
 export async function listPurchaseOrderPayments(id: string) {
   if (!mongoose.isValidObjectId(id)) throw new Error("Invalid purchase order ID");
-  const payments = await PaymentOut.find({ poId: new mongoose.Types.ObjectId(id), deletedAt: null })
+  const poId = new mongoose.Types.ObjectId(id);
+  const payments = await PaymentOut.find({
+    deletedAt: null,
+    $or: [{ "allocations.poId": poId }, { poId, partyKey: { $in: [null, ""] } }],
+  })
     .sort({ paidAt: -1, createdAt: -1 })
     .populate("recordedBy", "fullName workEmail")
     .lean();
+  // A payment spread over several purchase invoices shows the part applied to this one.
+  const share = (p: any) =>
+    p.partyKey
+      ? (p.allocations || []).filter((a: any) => String(a.poId) === id).reduce((s: number, a: any) => s + (a.amount || 0), 0)
+      : p.amount || 0;
   return payments.map((p: any) => ({
     _id: String(p._id),
-    amount: round2((p.amount || 0) / 100),
+    amount: round2(share(p) / 100),
+    paymentTotal: round2((p.amount || 0) / 100),
     paidAt: p.paidAt,
     method: p.method,
     transactionId: p.transactionId || "",
@@ -458,6 +466,11 @@ export async function listPurchaseOrderPayments(id: string) {
   }));
 }
 
+/**
+ * Record a vendor payment from a purchase invoice's page. The payment belongs to the
+ * vendor and is spread over the vendor's purchase invoices oldest first, so it may first
+ * clear an older bill; anything above every balance stays as an advance.
+ */
 export async function recordPurchaseOrderPayment(
   id: string,
   input: RecordPOPaymentInput,
@@ -476,34 +489,24 @@ export async function recordPurchaseOrderPayment(
   if (po.status === "Cancelled") {
     throw new ValidationError("A cancelled purchase order can't be paid");
   }
-  const campaignId = po.campaignId && typeof po.campaignId === "object" ? (po.campaignId as any)._id : po.campaignId;
-  if (!campaignId) {
-    throw new ValidationError("Link this purchase order to a campaign before recording a payment");
-  }
-  if (input.amount > po.balanceAmount + 0.005) {
-    throw new ValidationError(
-      `Amount is more than the balance due (₹${po.balanceAmount.toLocaleString("en-IN")})`,
-    );
-  }
 
   const vendorId = po.vendorId && typeof po.vendorId === "object" ? (po.vendorId as any)._id : po.vendorId;
-  await paymentOutService.createPaymentOut(
+  await paymentOutService.createPartyPaymentOut(
     {
-      campaignId: String(campaignId),
       vendorId: String(vendorId),
-      poId: id,
       amount: Math.round(input.amount * 100),
-      paidAt: input.paidAt,
-      method: input.method,
-      category: input.category || "media_cost",
+      paidAt: new Date(input.paidAt as any),
+      method: input.method as any,
+      category: (input.category || "media_cost") as any,
       // The vendor's bill number from the Purchase Invoice, unless another was given.
       vendorInvoice: input.vendorInvoice || po.vendorInvoiceNumber || "",
       transactionId: input.transactionId || "",
       notes: input.notes || `Payment for ${po.purchaseInvoiceNumber || po.poNumber}`,
+      attachments: [],
     },
     ctx as any,
   );
-  await pushHistory(id, ctx, `Payment recorded: ${rupeeText(input.amount)}${input.method ? ` (${input.method})` : ""}`);
+  await pushHistory(id, ctx, `Payment recorded: ${rupeeText(input.amount)}${input.method ? ` (${input.method})` : ""} — applied to the vendor's purchase invoices oldest first`);
 
   return {
     order: await getPurchaseOrderById(id),
@@ -515,10 +518,11 @@ export async function deletePurchaseOrderPayment(id: string, paymentId: string, 
   if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(paymentId)) {
     throw new ValidationError("Invalid payment");
   }
+  const poObjId = new mongoose.Types.ObjectId(id);
   const linked = await PaymentOut.exists({
     _id: new mongoose.Types.ObjectId(paymentId),
-    poId: new mongoose.Types.ObjectId(id),
     deletedAt: null,
+    $or: [{ poId: poObjId }, { "allocations.poId": poObjId }],
   });
   if (!linked) throw new ValidationError("This payment isn't on this purchase order");
   const payment = await PaymentOut.findById(paymentId).select("amount").lean();
@@ -818,6 +822,7 @@ export async function updatePurchaseOrder(
   if (existing.status === "Cancelled") {
     throw new ConflictError(`A cancelled ${docLabel(existing).toLowerCase()} can't be edited`);
   }
+  const vendorBefore = String(existing.vendorId ?? "");
   const before = {
     vendor: existing.vendorName ?? "",
     campaign: existing.campaignName ?? "",
@@ -929,19 +934,8 @@ export async function updatePurchaseOrder(
     existing.totalAmount = negotiatedRate;
   }
 
-  // Not below what's already been paid to the vendor.
-  if (!wasDraft) {
-    const paidAgg = await PaymentOut.aggregate<{ total: number }>([
-      { $match: { poId: existing._id, deletedAt: null } },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-    const paidRupees = (paidAgg[0]?.total ?? 0) / 100;
-    if (paidRupees > 0 && (existing.totalAmount ?? 0) + 0.005 < paidRupees) {
-      throw new ValidationError(
-        `The total (${rupeeText(existing.totalAmount)}) can't be less than the ${rupeeText(paidRupees)} already paid to the vendor`,
-      );
-    }
-  }
+  // Lowering the total below what's been paid is allowed: the vendor's payments are
+  // spread again oldest first and the extra moves to other bills or the advance.
 
   const changes: string[] = [];
   if (before.vendor !== (existing.vendorName ?? "")) changes.push(`Vendor: ${before.vendor || "—"} → ${existing.vendorName}`);
@@ -964,6 +958,10 @@ export async function updatePurchaseOrder(
   existing.updatedBy = getUserId(ctx);
 
   await existing.save();
+
+  // Total, vendor or status may have changed: spread the vendor's payments again.
+  await reallocateVendor(existing.vendorId);
+  if (vendorBefore && vendorBefore !== String(existing.vendorId)) await reallocateVendor(vendorBefore);
 
   return getPurchaseOrderById(id);
 }
@@ -1072,6 +1070,8 @@ export async function issuePurchaseOrder(
   logHistory(po, ctx, `${docLabel(po)} issued`);
 
   await po.save();
+  // An issued purchase invoice is a bill: an advance to the vendor fills it.
+  await reallocateVendor(po.vendorId);
 
   return getPurchaseOrderById(id);
 }
@@ -1110,6 +1110,8 @@ export async function cancelPurchaseOrder(
   po.updatedBy = getUserId(ctx);
 
   await po.save();
+  // Its payments move to the vendor's other bills (or the advance).
+  await reallocateVendor(po.vendorId);
 
   return getPurchaseOrderById(id);
 }
@@ -1123,7 +1125,7 @@ export async function deletePurchaseOrder(id: string, ctx: RequestContext) {
   const po = await PurchaseOrder.findOne({ _id: id, deletedAt: null });
   if (!po) throw new NotFoundError("Purchase order not found");
 
-  const payments = await PaymentOut.countDocuments({ poId: po._id, deletedAt: null });
+  const payments = (await listPurchaseOrderPayments(String(po._id))).filter((p) => p.amount > 0).length;
   if (payments > 0) {
     throw new ConflictError(
       `This ${po.documentType === "purchase_invoice" ? "purchase invoice" : "purchase order"} has ${payments} vendor payment${payments === 1 ? "" : "s"}. Remove them first, then delete it.`,
@@ -1133,6 +1135,7 @@ export async function deletePurchaseOrder(id: string, ctx: RequestContext) {
   po.deletedAt = new Date();
   po.updatedBy = getUserId(ctx);
   await po.save();
+  await reallocateVendor(po.vendorId);
   return { _id: String(po._id) };
 }
 
@@ -1205,5 +1208,7 @@ export async function convertToPurchaseInvoice(
     }
   }
 
+  // Now a bill: an advance to the vendor fills it.
+  await reallocateVendor(po.vendorId);
   return getPurchaseOrderById(id);
 }

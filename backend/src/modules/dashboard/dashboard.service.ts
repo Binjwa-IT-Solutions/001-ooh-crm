@@ -10,6 +10,7 @@ import { EscalationModel } from '../escalations/escalation.model.js';
 import { Invoice } from '../finance/models/invoice.model.js';
 import { PaymentIn } from '../finance/models/paymentIn.model.js';
 import { PaymentOut } from '../finance/models/paymentOut.model.js';
+import { sumPaidByBill } from '../finance/services/allocation.service.js';
 import { CampaignFinance } from '../finance/models/campaignFinance.model.js';
 import { campaignFinanceService } from '../finance/services/campaignFinance.service.js';
 import { Payroll } from '../payroll/payroll.model.js';
@@ -408,11 +409,9 @@ export const dashboardService = {
 
           // 5. Vendor bills: Purchase Invoices minus the vendor payments made against them.
           //    (Purchase Orders are commitments, not bills — nothing is owed until converted.)
-          const piPaid = await PaymentOut.aggregate<{ _id: mongoose.Types.ObjectId; paise: number }>([
-            { $match: { poId: { $in: purchaseInvoices.map((p) => p._id) }, deletedAt: null } },
-            { $group: { _id: '$poId', paise: { $sum: '$amount' } } },
-          ]);
-          const paidByPi = new Map(piPaid.map((s) => [String(s._id), s.paise]));
+          // A vendor payment can be spread over several purchase invoices: count each one's share.
+          const piPaid = await sumPaidByBill('po', purchaseInvoices.map((p) => p._id));
+          const paidByPi = new Map([...piPaid].map(([id, v]) => [id, v.paise]));
           let totalVendorBills = 0;
           let vendorOutstandingPayables = 0;
           const vendorPayablesList: VendorPayableItem[] = [];

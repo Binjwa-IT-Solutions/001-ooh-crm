@@ -48,6 +48,27 @@ export const createPaymentInSchema = z.object({
 
 export type CreatePaymentInInput = z.input<typeof createPaymentInSchema>;
 
+/** Ledger key of a client: c:<partyId> or c:name:<lower-case name>. */
+const clientPartyKeySchema = z
+  .string()
+  .trim()
+  .refine((v) => /^c:(name:.+|[0-9a-fA-F]{24})$/.test(v), { message: 'Select the client' });
+
+/** A payment from a client, spread over its sales invoices oldest first. */
+export const createPartyPaymentInSchema = z.object({
+  partyKey: clientPartyKeySchema,
+  amount: z.coerce.number().int().positive({ message: 'Amount must be a positive number' }),
+  receivedAt: dateCoerceSchema,
+  method: z.enum(PAYMENT_IN_METHODS, {
+    errorMap: () => ({ message: 'Invalid payment method' }),
+  }),
+  transactionId: z.string().trim().optional(),
+  notes: z.string().trim().optional(),
+  attachments: z.array(z.string().trim()).optional().default([]),
+});
+
+export type CreatePartyPaymentInInput = z.infer<typeof createPartyPaymentInSchema>;
+
 export const updatePaymentInSchema = z.object({
   amount: z.coerce.number().int().positive().optional(),
   receivedAt: dateCoerceSchema.optional(),
@@ -99,6 +120,28 @@ export const createPaymentOutSchema = z.object({
 });
 
 export type CreatePaymentOutInput = z.input<typeof createPaymentOutSchema>;
+
+/** A payment to a vendor, spread over its purchase invoices oldest first. */
+export const createPartyPaymentOutSchema = z.object({
+  vendorId: objectIdSchema,
+  amount: z.coerce.number().int().positive({ message: 'Amount must be a positive number' }),
+  paidAt: dateCoerceSchema,
+  method: z.enum(PAYMENT_OUT_METHODS, {
+    errorMap: () => ({ message: 'Invalid payment method' }),
+  }),
+  category: z
+    .enum(PAYMENT_OUT_CATEGORIES, {
+      errorMap: () => ({ message: 'Invalid expense category' }),
+    })
+    .optional()
+    .default('media_cost'),
+  vendorInvoice: z.string().trim().optional(),
+  transactionId: z.string().trim().optional(),
+  notes: z.string().trim().optional(),
+  attachments: z.array(z.string().trim()).optional().default([]),
+});
+
+export type CreatePartyPaymentOutInput = z.infer<typeof createPartyPaymentOutSchema>;
 
 export const updatePaymentOutSchema = z.object({
   amount: z.coerce.number().int().positive().optional(),

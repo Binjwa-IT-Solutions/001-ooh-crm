@@ -897,7 +897,7 @@ export async function updateSite(
         $set: updateData,
       },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       }
     ).lean();

@@ -8,8 +8,10 @@ import { Employee } from '../../employees/employees.model.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { toObjectId } from '../../../core/db/basePlugin.js';
 import type { RequestContext } from '../../../core/context.js';
+import { reallocateVendor } from './allocation.service.js';
 import type {
   CreatePaymentOutInput,
+  CreatePartyPaymentOutInput,
   UpdatePaymentOutInput,
   ListPaymentsOutQuery,
 } from '../validators/finance.validator.js';
@@ -29,6 +31,12 @@ export interface PaymentOutDto {
   vendorId: string;
   vendorName?: string;
   poId?: string | null;
+  /** `v:<vendorId>` for a payment spread over the vendor's purchase invoices. */
+  partyKey?: string | null;
+  /** Purchase invoices this payment pays, oldest first (paise). */
+  allocations: Array<{ poId: string; number: string; amount: number }>;
+  /** Paise not used on any purchase invoice yet (advance to the vendor). */
+  advance: number;
   amount: number;
   paidAt: string;
   method: string;
@@ -99,6 +107,13 @@ function toPaymentOutDto(doc: IPaymentOut): PaymentOutDto {
     ? String(campaign.leadId)
     : null;
 
+  const allocations = (doc.allocations || []).map((a: any) => ({
+    poId: String(a.poId?._id || a.poId),
+    number: a.poId?.purchaseInvoiceNumber || a.poId?.poNumber || '',
+    amount: a.amount || 0,
+  }));
+  const allocatedTotal = allocations.reduce((s, a) => s + a.amount, 0);
+
   return {
     id: String(doc._id),
     _id: String(doc._id),
@@ -110,7 +125,10 @@ function toPaymentOutDto(doc: IPaymentOut): PaymentOutDto {
     client: clientIdStr ? { id: clientIdStr, name: clientName } : null,
     vendorId: vendorIdStr,
     vendorName: vendor?.name || 'Vendor',
-    poId: doc.poId ? String(doc.poId) : null,
+    poId: doc.poId ? String((doc.poId as any)?._id || doc.poId) : null,
+    partyKey: doc.partyKey || null,
+    allocations,
+    advance: doc.partyKey ? Math.max(0, (doc.amount || 0) - allocatedTotal) : 0,
     amount: doc.amount,
     paidAt: (iso(doc.paidAt) || new Date().toISOString()) as string,
     method: doc.method,
@@ -140,7 +158,66 @@ function toPaymentOutDto(doc: IPaymentOut): PaymentOutDto {
   };
 }
 
+const PAYMENT_OUT_POPULATE = [
+  {
+    path: 'campaignId',
+    select: 'name campaignCode contractedValue leadId',
+    populate: { path: 'leadId', select: 'companyName contactPerson' },
+  },
+  { path: 'vendorId', select: 'name' },
+  { path: 'allocations.poId', select: 'poNumber purchaseInvoiceNumber' },
+  { path: 'recordedBy', select: 'fullName workEmail' },
+  { path: 'reconciledBy', select: 'fullName workEmail' },
+];
+
+async function loadPaymentOutDto(id: unknown): Promise<PaymentOutDto> {
+  const doc = await PaymentOut.findById(id).populate(PAYMENT_OUT_POPULATE as any);
+  if (!doc) throw new NotFoundError('Payment not found');
+  return toPaymentOutDto(doc);
+}
+
+async function recorderEmployeeId(ctx: RequestContext): Promise<Types.ObjectId> {
+  const emp = await Employee.findOne({ userId: toObjectId(ctx.user.id), deletedAt: null });
+  if (emp) return emp._id as Types.ObjectId;
+  const anyEmp = await Employee.findOne({ deletedAt: null });
+  return anyEmp ? (anyEmp._id as Types.ObjectId) : toObjectId(ctx.user.id);
+}
+
 export const paymentOutService = {
+  /**
+   * Record a payment to a vendor: one PaymentOut for the full amount, spread over the
+   * vendor's purchase invoices oldest first. What is left stays as an advance and fills
+   * the next purchase invoice.
+   */
+  async createPartyPaymentOut(input: CreatePartyPaymentOutInput, ctx: RequestContext): Promise<PaymentOutDto> {
+    const vendorId = toObjectId(input.vendorId);
+    const vendor = await Vendor.findById(vendorId);
+    if (!vendor) throw new NotFoundError('Vendor not found');
+
+    const isCash = input.method === 'cash';
+    const created = await PaymentOut.create({
+      campaignId: null,
+      vendorId,
+      poId: null,
+      partyKey: `v:${String(vendorId)}`,
+      allocations: [],
+      amount: input.amount,
+      paidAt: input.paidAt,
+      method: input.method,
+      category: input.category || 'media_cost',
+      vendorInvoice: input.vendorInvoice || '',
+      transactionId: isCash ? '' : input.transactionId || '',
+      notes: input.notes || '',
+      recordedBy: await recorderEmployeeId(ctx),
+      recordedAt: new Date(),
+      reconciled: false,
+      attachments: input.attachments || [],
+    });
+
+    await reallocateVendor(vendorId);
+    return loadPaymentOutDto(created._id);
+  },
+
   /** Create a new vendor payment (Payment-Out / Expense) */
   async createPaymentOut(input: CreatePaymentOutInput, ctx: RequestContext): Promise<PaymentOutDto> {
     const campaignId = toObjectId(input.campaignId);
@@ -280,6 +357,7 @@ export const paymentOutService = {
           populate: { path: 'leadId', select: 'companyName contactPerson' },
         })
         .populate('vendorId', 'name')
+        .populate('allocations.poId', 'poNumber purchaseInvoiceNumber')
         .populate('recordedBy', 'fullName workEmail')
         .populate('reconciledBy', 'fullName workEmail'),
       PaymentOut.countDocuments(filter),
@@ -312,6 +390,7 @@ export const paymentOutService = {
         populate: { path: 'leadId', select: 'companyName contactPerson' },
       })
       .populate('vendorId', 'name')
+      .populate('allocations.poId', 'poNumber purchaseInvoiceNumber')
       .populate('recordedBy', 'fullName workEmail')
       .populate('reconciledBy', 'fullName workEmail');
 
@@ -355,21 +434,11 @@ export const paymentOutService = {
 
     await payment.save();
 
-    // TRIGGER: Recalculate campaign finance rollup
-    await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    // A party payment: spread it again over the vendor's purchase invoices.
+    if (payment.partyKey) await reallocateVendor(payment.vendorId);
+    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
 
-    await payment.populate([
-      {
-        path: 'campaignId',
-        select: 'name campaignCode contractedValue leadId',
-        populate: { path: 'leadId', select: 'companyName contactPerson' },
-      },
-      { path: 'vendorId', select: 'name' },
-      { path: 'recordedBy', select: 'fullName workEmail' },
-      { path: 'reconciledBy', select: 'fullName workEmail' },
-    ]);
-
-    return toPaymentOutDto(payment);
+    return loadPaymentOutDto(payment._id);
   },
 
   /** Soft-delete a Payment-Out */
@@ -390,8 +459,9 @@ export const paymentOutService = {
     payment.deletedAt = new Date();
     await payment.save();
 
-    // TRIGGER: Recalculate campaign finance rollup
-    await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    // The vendor's other payments fill the purchase invoices this one paid.
+    if (payment.partyKey) await reallocateVendor(payment.vendorId);
+    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
 
     return { success: true, message: 'Expense record deleted' };
   },
@@ -415,17 +485,6 @@ export const paymentOutService = {
     payment.reconciledBy = reconcilerId as Types.ObjectId;
     await payment.save();
 
-    await payment.populate([
-      {
-        path: 'campaignId',
-        select: 'name campaignCode contractedValue leadId',
-        populate: { path: 'leadId', select: 'companyName contactPerson' },
-      },
-      { path: 'vendorId', select: 'name' },
-      { path: 'recordedBy', select: 'fullName workEmail' },
-      { path: 'reconciledBy', select: 'fullName workEmail' },
-    ]);
-
-    return toPaymentOutDto(payment);
+    return loadPaymentOutDto(payment._id);
   },
 };

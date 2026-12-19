@@ -179,7 +179,7 @@ export const clientService = {
     const client = await Client.findByIdAndUpdate(
       id,
       { $push: { documents: { $each: documents } } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean();
     if (!client) throw new NotFoundError("Party not found");
     return client;

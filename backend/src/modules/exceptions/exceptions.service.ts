@@ -140,7 +140,7 @@ export class ExceptionsService {
           notes: notes || undefined,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     );
 
     this.clearCache();

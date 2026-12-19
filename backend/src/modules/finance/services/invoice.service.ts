@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { Invoice, type IInvoice, type IInvoiceItem, type InvoiceType, type InvoiceStatus, type InvoiceTaxType } from '../models/invoice.model.js';
 import { PaymentIn } from '../models/paymentIn.model.js';
 import { paymentInService } from './paymentIn.service.js';
+import { invoicePartyKey, reallocateClient, reallocateForInvoice } from './allocation.service.js';
 import Campaign from '../../campaigns/campaign.model.js';
 import { Lead } from '../../leads/leads.model.js';
 import { Client } from '../models/client.model.js';
@@ -91,7 +92,10 @@ export interface InvoiceDto {
   } | null;
   payments?: Array<{
     id: string;
+    /** Part of the payment applied to this invoice (paise). */
     amount: number;
+    /** The whole payment, when it was spread over several invoices. */
+    paymentTotal?: number;
     receivedAt: string;
     method: string;
     transactionId?: string;
@@ -290,6 +294,30 @@ async function generateNextInvoiceNumber(type: InvoiceType, requestedPrefix?: st
   return candidate;
 }
 
+/**
+ * Payments that pay this invoice, newest first. A party payment can pay several
+ * invoices: `amount` here is only the part applied to this one.
+ */
+async function invoicePayments(invoiceId: unknown): Promise<any[]> {
+  const id = String(invoiceId);
+  const docs = await PaymentIn.find({
+    deletedAt: null,
+    $or: [
+      { 'allocations.invoiceId': toObjectId(id) },
+      { invoiceId: toObjectId(id), partyKey: { $in: [null, ''] } },
+    ],
+  })
+    .sort({ receivedAt: -1 })
+    .lean();
+  return docs.map((p: any) => {
+    if (!p.partyKey) return p;
+    const share = (p.allocations || [])
+      .filter((a: any) => String(a.invoiceId) === id)
+      .reduce((s: number, a: any) => s + (a.amount || 0), 0);
+    return { ...p, totalAmount: p.amount, amount: share };
+  });
+}
+
 function toInvoiceDto(doc: any, linkedPayments: any[] = []): InvoiceDto {
   const creator = doc.createdBy as any;
   const campaign = doc.campaignId as any;
@@ -360,6 +388,7 @@ function toInvoiceDto(doc: any, linkedPayments: any[] = []): InvoiceDto {
     payments: linkedPayments.map((p) => ({
       id: String(p._id),
       amount: p.amount,
+      paymentTotal: p.totalAmount ?? p.amount,
       receivedAt: iso(p.receivedAt),
       method: p.method,
       transactionId: p.transactionId || '',
@@ -464,9 +493,11 @@ export const invoiceService = {
     });
 
     await doc.save();
-    await doc.populate(['createdBy', 'campaignId']);
 
-    return toInvoiceDto(doc);
+    // A party advance fills a new sales invoice straight away.
+    await reallocateForInvoice(doc, ctx.user.id);
+    const fresh = await Invoice.findById(doc._id).populate(['createdBy', 'campaignId']);
+    return toInvoiceDto(fresh ?? doc, await invoicePayments(doc._id));
   },
 
   /** List invoices with filtering & pagination */
@@ -558,7 +589,7 @@ export const invoiceService = {
     }
 
     // Find linked payments
-    const payments = await PaymentIn.find({ invoiceId: doc._id }).sort({ receivedAt: -1 }).lean();
+    const payments = await invoicePayments(doc._id);
 
     return toInvoiceDto(doc, payments);
   },
@@ -574,6 +605,7 @@ export const invoiceService = {
 
     const modifierId = toObjectId(ctx.user.id);
     const changes: string[] = [];
+    const keyBefore = invoicePartyKey(doc);
 
     if (input.partyName && input.partyName !== doc.partyName) {
       changes.push(`Party: ${doc.partyName} → ${input.partyName}`);
@@ -641,10 +673,18 @@ export const invoiceService = {
     }
 
     await doc.save();
-    await doc.populate(['createdBy', 'editHistory.modifiedBy', 'campaignId']);
 
-    const payments = await PaymentIn.find({ invoiceId: doc._id }).sort({ receivedAt: -1 }).lean();
-    return toInvoiceDto(doc, payments);
+    // Total, party or status may have changed: spread the party's payments again
+    // (and the old party's, if the invoice moved to another client).
+    if (doc.type === 'sales_invoice') {
+      const keyAfter = invoicePartyKey(doc);
+      await reallocateClient(keyAfter, ctx.user.id);
+      if (keyBefore !== keyAfter) await reallocateClient(keyBefore, ctx.user.id);
+    }
+    const fresh = await Invoice.findById(doc._id).populate(['createdBy', 'editHistory.modifiedBy', 'campaignId']);
+
+    const payments = await invoicePayments(doc._id);
+    return toInvoiceDto(fresh ?? doc, payments);
   },
 
   /** Soft delete an invoice */
@@ -657,7 +697,7 @@ export const invoiceService = {
     }
 
     // Check if invoice has payments recorded
-    const paymentCount = await PaymentIn.countDocuments({ invoiceId: doc._id });
+    const paymentCount = (await invoicePayments(doc._id)).filter((p) => (p.amount || 0) > 0).length;
     if (paymentCount > 0) {
       throw new ValidationError('Cannot delete an invoice that has recorded client payments. Cancel the invoice or remove linked payments first.');
     }
@@ -671,6 +711,7 @@ export const invoiceService = {
     });
 
     await doc.save();
+    await reallocateForInvoice(doc, ctx.user.id);
     return { success: true, message: `Invoice ${doc.invoiceNumber} deleted successfully` };
   },
 
@@ -725,11 +766,16 @@ export const invoiceService = {
     });
 
     await doc.save();
-    await doc.populate(['createdBy', 'campaignId']);
-    return toInvoiceDto(doc);
+    await reallocateForInvoice(doc, ctx.user.id);
+    const fresh = await Invoice.findById(doc._id).populate(['createdBy', 'campaignId']);
+    return toInvoiceDto(fresh ?? doc, await invoicePayments(doc._id));
   },
 
-  /** Record a client payment against an invoice */
+  /**
+   * Record a client payment from an invoice's page. The payment belongs to the invoice's
+   * party and is spread over that party's sales invoices oldest first — so it may first
+   * clear an older invoice, and anything above every balance stays as an advance.
+   */
   async recordInvoicePayment(
     invoiceId: string,
     input: RecordInvoicePaymentInput,
@@ -748,62 +794,26 @@ export const invoiceService = {
         'Payments cannot be recorded on a proforma invoice. Convert it to a tax invoice first.'
       );
     }
-
-    if (invoice.balanceAmount <= 0) {
-      throw new ValidationError('This invoice is already fully paid');
+    if (invoice.status === 'Cancelled') {
+      throw new ValidationError('A cancelled invoice cannot take a payment');
     }
 
-    // Refuse rather than quietly trim, so the recorded amount is what Finance entered.
-    if (input.amount > invoice.balanceAmount) {
-      throw new ValidationError(
-        `Amount is more than the balance due on ${invoice.invoiceNumber} (${formatPaise(invoice.balanceAmount)})`
-      );
-    }
-    const payAmount = input.amount;
-
-    // The payment takes the invoice's campaign, or none. (It used to "find" one by
-    // clientId — a field campaigns don't have — which matched the first campaign.)
-    const campaignId = invoice.campaignId;
-
-    // Create payment in record, linked to the invoice
-    const payment = await paymentInService.createPaymentIn(
+    const payment = await paymentInService.createPartyPaymentIn(
       {
-        campaignId: campaignId ? String(campaignId) : '',
-        clientId: invoice.partyId ? String(invoice.partyId) : undefined,
-        amount: payAmount,
-        receivedAt: typeof input.receivedAt === 'string' ? input.receivedAt : input.receivedAt.toISOString(),
+        partyKey: invoicePartyKey(invoice),
+        amount: input.amount,
+        receivedAt: new Date(input.receivedAt),
         method: input.method,
-        transactionId: input.transactionId || `INV-PAY-${invoice.invoiceNumber}`,
-        notes: input.notes || `Payment recorded for ${invoice.invoiceNumber}`,
+        transactionId: input.transactionId || '',
+        notes: input.notes || '',
         attachments: input.attachments || [],
       },
       ctx,
-      { invoiceId: invoice._id as Types.ObjectId }
     );
 
-    // Update invoice totals and status
-    invoice.amountReceived += payAmount;
-    invoice.balanceAmount = Math.max(0, invoice.totalAmount - invoice.amountReceived);
-
-    if (invoice.balanceAmount === 0) {
-      invoice.status = 'Paid';
-    } else if (invoice.amountReceived > 0) {
-      invoice.status = 'Partially Paid';
-    }
-
-    invoice.editHistory.push({
-      modifiedBy: toObjectId(ctx.user.id),
-      modifiedAt: new Date(),
-      changesSummary: `Payment of ${formatPaise(payAmount)} received (${input.method})`,
-      note: input.notes || 'Payment recorded',
-    });
-
-    await invoice.save();
-    await invoice.populate(['createdBy', 'campaignId']);
-
-    const allPayments = await PaymentIn.find({ invoiceId: invoice._id }).sort({ receivedAt: -1 }).lean();
+    const fresh = await Invoice.findById(invoice._id).populate(['createdBy', 'campaignId']);
     return {
-      invoice: toInvoiceDto(invoice, allPayments),
+      invoice: toInvoiceDto(fresh ?? invoice, await invoicePayments(invoice._id)),
       payment,
     };
   },
@@ -1074,10 +1084,12 @@ export const invoiceService = {
     });
 
     await doc.save();
-    await doc.populate(['createdBy', 'campaignId']);
+    // Now a bill: the party's advance (if any) fills it.
+    await reallocateForInvoice(doc, ctx.user.id);
+    const fresh = await Invoice.findById(doc._id).populate(['createdBy', 'campaignId']);
 
-    const payments = await PaymentIn.find({ invoiceId: doc._id }).sort({ receivedAt: -1 }).lean();
-    return toInvoiceDto(doc, payments);
+    const payments = await invoicePayments(doc._id);
+    return toInvoiceDto(fresh ?? doc, payments);
   },
 
   /** Public unauthenticated invoice lookup by secure shareToken */
@@ -1101,7 +1113,7 @@ export const invoiceService = {
       throw new NotFoundError('Invoice not found or link has expired');
     }
 
-    const payments = await PaymentIn.find({ invoiceId: doc._id }).sort({ receivedAt: -1 }).lean();
+    const payments = await invoicePayments(doc._id);
     // Admin-set company bank + UPI QR, shown in place of the invoice's own bank when set.
     return { ...toInvoiceDto(doc, payments), documentBank: await getDocumentBank() };
   },

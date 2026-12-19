@@ -166,7 +166,7 @@ export const candidateService = {
     const candidate = await CandidateModel.findOneAndUpdate(
       filter,
       { $set: updateData },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .populate('interviewedBy', 'name email role')
       .populate('interviewRounds.interviewedBy', 'name email role')
@@ -280,7 +280,7 @@ export const candidateService = {
     const candidate = await CandidateModel.findOneAndUpdate(
       { _id: id, deletedAt: null },
       { $set: { deletedAt: new Date(), updatedBy: toObjectId(ctx.user.id) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!candidate) throw new NotFoundError('Candidate not found');
     return { id: String(candidate._id), name: candidate.name };

@@ -592,7 +592,12 @@ export default function PurchaseOrderDetails({
                   {payments.map((p) => (
                     <tr key={p._id}>
                       <td className="px-5 py-3 text-xs text-slate-700">{formatDate(p.paidAt)}</td>
-                      <td className="px-5 py-3 text-right font-bold text-emerald-700">{rupees(p.amount)}</td>
+                      <td className="px-5 py-3 text-right font-bold text-emerald-700">
+                        {rupees(p.amount)}
+                        {p.paymentTotal && Math.abs(p.paymentTotal - p.amount) > 0.004 ? (
+                          <span className="block text-[10px] font-normal text-slate-500">of a {rupees(p.paymentTotal)} payment</span>
+                        ) : null}
+                      </td>
                       <td className="px-5 py-3 text-xs text-slate-700">{methodLabel(p.method)}</td>
                       <td className="px-5 py-3 font-mono text-xs text-slate-600">{p.transactionId || "—"}</td>
                       <td className="px-5 py-3 text-xs text-slate-600">{p.vendorInvoice || "—"}</td>
@@ -636,9 +641,9 @@ export default function PurchaseOrderDetails({
           afterPaymentChange(
             res.data.order,
             res.data.payments,
-            input.amount >= balance - 0.005
-              ? `Payment of ${rupees(input.amount)} recorded — ${docNumber} is fully paid.`
-              : `Payment of ${rupees(input.amount)} recorded.`,
+            res.data.order.paymentStatus === "Paid"
+              ? `Payment of ${rupees(input.amount)} recorded (applied oldest bill first) — ${docNumber} is fully paid.`
+              : `Payment of ${rupees(input.amount)} recorded — applied to the vendor's oldest bills first.`,
           );
           setPayOpen(null);
         }}
@@ -794,7 +799,6 @@ function RecordPaymentModal({
 
   const submit = async () => {
     if (!(value > 0)) return setError("Enter the amount paid.");
-    if (value > balance + 0.005) return setError(`The amount is more than the balance due (${rupees(balance)}).`);
     if (!paidAt) return setError("Enter the payment date.");
     if (method !== "cash" && !transactionId.trim()) {
       return setError("Enter the transaction / UTR / cheque number.");
@@ -825,6 +829,9 @@ function RecordPaymentModal({
       <div className="space-y-4">
         <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
           Balance due: <span className="font-bold text-slate-900">{rupees(balance)}</span>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Payments are applied to the vendor&apos;s purchase invoices oldest first, so an older unpaid bill is cleared before this one.
+          </p>
         </div>
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</div>
@@ -840,9 +847,13 @@ function RecordPaymentModal({
               onChange={(e) => setAmount(e.target.value)}
               className={input}
             />
-            {value > 0 && value <= balance && (
+            {value > 0 && (
               <span className="mt-1 block text-[11px] text-slate-500">
-                {remaining > 0 ? `${rupees(remaining)} will still be due` : "Clears the full balance"}
+                {value > balance + 0.005
+                  ? `${rupees(Math.round((value - balance) * 100) / 100)} more than this bill: it goes to the vendor's other bills, or is kept as an advance`
+                  : remaining > 0
+                  ? `${rupees(remaining)} will still be due`
+                  : "Clears the full balance"}
               </span>
             )}
           </label>

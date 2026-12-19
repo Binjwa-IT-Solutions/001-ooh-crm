@@ -10,6 +10,7 @@ import { Campaign, CampaignStatus } from '../campaigns/campaign.model.js';
 import { Lead } from '../leads/leads.model.js';
 import { Invoice } from './models/invoice.model.js';
 import { PaymentIn } from './models/paymentIn.model.js';
+import { paymentInService } from './services/paymentIn.service.js';
 import { invoiceService } from './services/invoice.service.js';
 
 describe('Track F: Invoice & Billing Module Integration Tests', () => {
@@ -244,6 +245,70 @@ describe('Track F: Invoice & Billing Module Integration Tests', () => {
     // Verify linked PaymentIn records
     const full = await invoiceService.getInvoiceById(invoice.id, adminCtx);
     assert.equal(full.payments?.length, 2);
+  });
+
+  it('4b. A payment above one invoice\'s balance clears the oldest invoices first; the rest is an advance', async () => {
+    const mk = (days: number, rate: number) =>
+      invoiceService.createInvoice(
+        {
+          type: 'sales_invoice',
+          partyId: String(testLead._id),
+          partyName: 'Acme Retail Ltd',
+          invoiceDate: new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString(),
+          dueDate: new Date().toISOString(),
+          items: [{ name: 'Hoarding', quantity: 1, rate, taxPercent: 0 }],
+          status: 'Sent',
+        },
+        adminCtx
+      );
+    const older = await mk(30, 1000000); // ₹10,000
+    const newer = await mk(10, 2000000); // ₹20,000
+
+    // Recorded from the NEWER invoice's page: still fills the older one first.
+    const res = await invoiceService.recordInvoicePayment(
+      newer.id,
+      { amount: 2500000, receivedAt: new Date().toISOString(), method: 'bank_transfer' },
+      adminCtx
+    );
+    assert.equal(res.payment.allocations.length, 2);
+    assert.equal(res.payment.advance, 0);
+
+    const o = await invoiceService.getInvoiceById(older.id, adminCtx);
+    const n = await invoiceService.getInvoiceById(newer.id, adminCtx);
+    assert.equal(o.status, 'Paid');
+    assert.equal(o.amountReceived, 1000000);
+    assert.equal(n.status, 'Partially Paid');
+    assert.equal(n.balanceAmount, 500000);
+    assert.equal(n.payments?.[0].amount, 1500000); // its share of the ₹25,000 payment
+    assert.equal(n.payments?.[0].paymentTotal, 2500000);
+
+    // ₹8,000 more: ₹5,000 clears the newer invoice, ₹3,000 is an advance...
+    const more = await paymentInService.createPartyPaymentIn(
+      {
+        partyKey: `c:${String(testLead._id)}`,
+        amount: 800000,
+        receivedAt: new Date(),
+        method: 'upi',
+        attachments: [],
+      },
+      adminCtx
+    );
+    assert.equal(more.advance, 300000);
+    assert.equal((await invoiceService.getInvoiceById(newer.id, adminCtx)).status, 'Paid');
+
+    // ...which fills the next invoice raised.
+    const third = await mk(0, 500000);
+    assert.equal(third.amountReceived, 300000);
+    assert.equal(third.status, 'Partially Paid');
+
+    // Deleting the first payment moves the later one back onto the oldest invoice.
+    await paymentInService.deletePaymentIn(res.payment.id, adminCtx);
+    const o2 = await invoiceService.getInvoiceById(older.id, adminCtx);
+    const n2 = await invoiceService.getInvoiceById(newer.id, adminCtx);
+    assert.equal(o2.amountReceived, 800000);
+    assert.equal(o2.status, 'Partially Paid');
+    assert.equal(n2.amountReceived, 0);
+    assert.equal(n2.status, 'Sent');
   });
 
   it('5. Retrieves recent historical prices for a party and item', async () => {

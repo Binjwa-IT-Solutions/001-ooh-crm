@@ -7,8 +7,10 @@ import { Employee } from '../../employees/employees.model.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { toObjectId } from '../../../core/db/basePlugin.js';
 import type { RequestContext } from '../../../core/context.js';
+import { clientOutstanding, reallocateClient } from './allocation.service.js';
 import type {
   CreatePaymentInInput,
+  CreatePartyPaymentInInput,
   UpdatePaymentInInput,
   ListPaymentsInQuery,
 } from '../validators/finance.validator.js';
@@ -19,6 +21,12 @@ export interface PaymentInDto {
   /** The sales invoice this payment was recorded against, if any. */
   invoiceId?: string | null;
   invoiceNumber?: string;
+  /** Ledger key of the client, for a payment spread over the party's invoices. */
+  partyKey?: string | null;
+  /** Invoices this payment pays, oldest first (paise). */
+  allocations: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
+  /** Paise not used on any invoice yet (party advance). */
+  advance: number;
   campaignId: string;
   campaignCode?: string;
   campaignName?: string;
@@ -95,7 +103,13 @@ function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
   // Invoice payments name the invoice's party (a Party, not a Lead).
   // Who paid: the invoice's party first (that is who was billed), else the campaign's client.
   const clientName =
-    invoiceDoc?.partyName || resolvedLead?.companyName || resolvedLead?.contactPerson || '';
+    invoiceDoc?.partyName || doc.partyName || resolvedLead?.companyName || resolvedLead?.contactPerson || '';
+  const allocations = (doc.allocations || []).map((a: any) => ({
+    invoiceId: String(a.invoiceId?._id || a.invoiceId),
+    invoiceNumber: a.invoiceId?.invoiceNumber || '',
+    amount: a.amount || 0,
+  }));
+  const allocatedTotal = allocations.reduce((s, a) => s + a.amount, 0);
   const clientIdStr = resolvedLead?._id
     ? String(resolvedLead._id)
     : doc.clientId
@@ -110,7 +124,10 @@ function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
     id: String(doc._id),
     _id: String(doc._id),
     invoiceId: invoiceDoc ? String(invoiceDoc._id) : doc.invoiceId ? String(doc.invoiceId) : null,
-    invoiceNumber: invoiceDoc?.invoiceNumber || '',
+    invoiceNumber: invoiceDoc?.invoiceNumber || allocations[0]?.invoiceNumber || '',
+    partyKey: doc.partyKey || null,
+    allocations,
+    advance: doc.partyKey ? Math.max(0, (doc.amount || 0) - allocatedTotal) : 0,
     campaignId: campaignIdStr,
     campaignCode: campaign?.campaignCode || '',
     campaignName: campaign?.name || '',
@@ -144,7 +161,68 @@ function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
   };
 }
 
+/** Everything the DTO reads. */
+const PAYMENT_IN_POPULATE = [
+  {
+    path: 'campaignId',
+    select: 'name campaignCode contractedValue leadId',
+    populate: { path: 'leadId', select: 'companyName contactPerson' },
+  },
+  { path: 'clientId', select: 'companyName contactPerson' },
+  { path: 'invoiceId', select: 'invoiceNumber partyName campaignId' },
+  { path: 'allocations.invoiceId', select: 'invoiceNumber' },
+  { path: 'recordedBy', select: 'fullName workEmail' },
+  { path: 'reconciledBy', select: 'fullName workEmail' },
+];
+
+async function recorderEmployeeId(ctx: RequestContext): Promise<Types.ObjectId> {
+  const emp = await Employee.findOne({ userId: toObjectId(ctx.user.id), deletedAt: null });
+  if (emp) return emp._id as Types.ObjectId;
+  const anyEmp = await Employee.findOne({ deletedAt: null });
+  return anyEmp ? (anyEmp._id as Types.ObjectId) : toObjectId(ctx.user.id);
+}
+
+async function loadPaymentInDto(id: unknown): Promise<PaymentInDto> {
+  const doc = await PaymentIn.findById(id).populate(PAYMENT_IN_POPULATE as any);
+  if (!doc) throw new NotFoundError('Payment not found');
+  return toPaymentInDto(doc);
+}
+
 export const paymentInService = {
+  /**
+   * Record a payment from a client (party): one PaymentIn for the full amount, spread
+   * over the party's sales invoices oldest first. What is left after every invoice is
+   * paid stays as the party's advance and fills the next invoice raised.
+   */
+  async createPartyPaymentIn(input: CreatePartyPaymentInInput, ctx: RequestContext): Promise<PaymentInDto> {
+    const party = await clientOutstanding(input.partyKey).catch(() => null);
+    if (!party || (!party.name && party.bills.length === 0)) {
+      throw new NotFoundError('Party not found: record a sales invoice for this client first');
+    }
+    const partyId = input.partyKey.startsWith('c:') && !input.partyKey.startsWith('c:name:') ? input.partyKey.slice(2) : '';
+    const isCash = input.method === 'cash';
+    const created = await PaymentIn.create({
+      campaignId: null,
+      clientId: partyId && Types.ObjectId.isValid(partyId) ? toObjectId(partyId) : null,
+      invoiceId: null,
+      partyKey: input.partyKey,
+      partyName: party.name,
+      allocations: [],
+      amount: input.amount,
+      receivedAt: input.receivedAt,
+      method: input.method,
+      transactionId: isCash ? '' : input.transactionId || '',
+      notes: input.notes || '',
+      recordedBy: await recorderEmployeeId(ctx),
+      recordedAt: new Date(),
+      reconciled: false,
+      attachments: input.attachments || [],
+    });
+
+    await reallocateClient(input.partyKey, ctx.user.id);
+    return loadPaymentInDto(created._id);
+  },
+
   /** Create a new client payment (Payment-In) */
   async createPaymentIn(
     input: CreatePaymentInInput,
@@ -251,6 +329,7 @@ export const paymentInService = {
       const orConditions: any[] = [
         { transactionId: regex },
         { notes: regex },
+        { partyName: regex },
       ];
       if (campIds.length > 0) {
         orConditions.push({ campaignId: { $in: campIds } });
@@ -277,6 +356,7 @@ export const paymentInService = {
         })
         .populate('clientId', 'companyName contactPerson')
         .populate('invoiceId', 'invoiceNumber partyName campaignId')
+        .populate('allocations.invoiceId', 'invoiceNumber')
         .populate('recordedBy', 'fullName workEmail')
         .populate('reconciledBy', 'fullName workEmail'),
       PaymentIn.countDocuments(filter),
@@ -311,6 +391,7 @@ export const paymentInService = {
       })
       .populate('clientId', 'companyName contactPerson')
       .populate('invoiceId', 'invoiceNumber partyName campaignId')
+      .populate('allocations.invoiceId', 'invoiceNumber')
       .populate('recordedBy', 'fullName workEmail')
       .populate('reconciledBy', 'fullName workEmail');
 
@@ -353,21 +434,12 @@ export const paymentInService = {
 
     await payment.save();
 
-    // TRIGGER: Recalculate campaign finance rollup
-    if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    // A party payment: spread it again over the party's invoices (amount / date may have
+    // changed). Otherwise just refresh its campaign's rollup.
+    if (payment.partyKey) await reallocateClient(payment.partyKey, ctx.user.id);
+    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
 
-    await payment.populate([
-      {
-        path: 'campaignId',
-        select: 'name campaignCode contractedValue leadId',
-        populate: { path: 'leadId', select: 'companyName contactPerson' },
-      },
-      { path: 'clientId', select: 'companyName contactPerson' },
-      { path: 'recordedBy', select: 'fullName workEmail' },
-      { path: 'reconciledBy', select: 'fullName workEmail' },
-    ]);
-
-    return toPaymentInDto(payment);
+    return loadPaymentInDto(payment._id);
   },
 
   /** Soft-delete a Payment-In */
@@ -388,8 +460,9 @@ export const paymentInService = {
     payment.deletedAt = new Date();
     await payment.save();
 
-    // TRIGGER: Recalculate campaign finance rollup
-    if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    // The party's other payments fill the invoices this one paid.
+    if (payment.partyKey) await reallocateClient(payment.partyKey, ctx.user.id);
+    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
 
     return { success: true, message: 'Payment record deleted' };
   },
@@ -413,17 +486,6 @@ export const paymentInService = {
     payment.reconciledBy = reconcilerId as Types.ObjectId;
     await payment.save();
 
-    await payment.populate([
-      {
-        path: 'campaignId',
-        select: 'name campaignCode contractedValue leadId',
-        populate: { path: 'leadId', select: 'companyName contactPerson' },
-      },
-      { path: 'clientId', select: 'companyName contactPerson' },
-      { path: 'recordedBy', select: 'fullName workEmail' },
-      { path: 'reconciledBy', select: 'fullName workEmail' },
-    ]);
-
-    return toPaymentInDto(payment);
+    return loadPaymentInDto(payment._id);
   },
 };

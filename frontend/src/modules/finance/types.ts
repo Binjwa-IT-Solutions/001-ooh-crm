@@ -39,9 +39,15 @@ export interface PaymentIn {
   amount: number; // integer paise
   receivedAt: string;
   method: PaymentMethod;
-  /** The sales invoice this payment was recorded against. */
+  /** The sales invoice this payment was recorded against (the first one it pays). */
   invoiceId?: string | null;
   invoiceNumber?: string;
+  /** Set for a payment spread over the client's invoices, oldest first. */
+  partyKey?: string | null;
+  /** Invoices this payment pays, oldest first (paise). */
+  allocations?: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
+  /** Paise not used on any invoice yet (client advance). */
+  advance?: number;
   transactionId?: string;
   notes?: string;
   recordedBy: RecordedBy | null;
@@ -69,6 +75,12 @@ export interface PaymentOut {
   vendorId: string;
   vendorName?: string;
   poId?: string | null;
+  /** Set for a payment spread over the vendor's purchase invoices, oldest first. */
+  partyKey?: string | null;
+  /** Purchase invoices this payment pays, oldest first (paise). */
+  allocations?: Array<{ poId: string; number: string; amount: number }>;
+  /** Paise not used on any purchase invoice yet (advance to the vendor). */
+  advance?: number;
   amount: number; // integer paise
   paidAt: string;
   method: PaymentMethod;
@@ -314,7 +326,10 @@ export interface Invoice {
   } | null;
   payments?: Array<{
     id: string;
+    /** Part of the payment applied to this invoice (paise). */
     amount: number;
+    /** The whole payment, when it was spread over several invoices (paise). */
+    paymentTotal?: number;
     receivedAt: string;
     method: string;
     transactionId?: string;
@@ -414,4 +429,58 @@ export interface CreateBankAccountPayload {
   notes?: string;
 }
 
+// ============================================================================
+// Party payments: one payment spread over a party's bills, oldest first
+// ============================================================================
 
+/** A client or vendor in the Record Payment picker. Amounts in paise. */
+export interface PartyOption {
+  key: string;
+  vendorId?: string;
+  name: string;
+  outstanding: number;
+  advance: number;
+  openBills: number;
+}
+
+/** A bill that still has a balance. Amounts in paise. */
+export interface OutstandingBill {
+  id: string;
+  number: string;
+  date: string | null;
+  dueDate: string | null;
+  total: number;
+  received: number;
+  balance: number;
+  campaignId: string | null;
+}
+
+export interface PartyOutstanding {
+  key: string;
+  kind: 'client' | 'vendor';
+  name: string;
+  /** Oldest first. */
+  bills: OutstandingBill[];
+  totalOutstanding: number;
+  advance: number;
+}
+
+export interface CreatePartyPaymentInPayload {
+  partyKey: string;
+  amount: number; // paise
+  receivedAt: string;
+  method: PaymentMethod;
+  transactionId?: string;
+  notes?: string;
+}
+
+export interface CreatePartyPaymentOutPayload {
+  vendorId: string;
+  amount: number; // paise
+  paidAt: string;
+  method: PaymentMethod;
+  category?: PaymentOutCategory;
+  vendorInvoice?: string;
+  transactionId?: string;
+  notes?: string;
+}
