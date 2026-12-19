@@ -10,6 +10,10 @@ import type {
   PaginatedList,
   CreatePaymentInPayload,
   CreatePaymentOutPayload,
+  CreatePartyPaymentInPayload,
+  CreatePartyPaymentOutPayload,
+  PartyOption,
+  PartyOutstanding,
 } from './types';
 
 export const financeApi = {
@@ -46,6 +50,22 @@ export const financeApi = {
 
   async createPaymentIn(data: CreatePaymentInPayload): Promise<{ message: string; payment: PaymentIn }> {
     return api.post<{ message: string; payment: PaymentIn }>('/api/finance/payments-in', data);
+  },
+
+  /** A payment from a client, spread over its sales invoices oldest first (rest = advance). */
+  async createPartyPaymentIn(data: CreatePartyPaymentInPayload): Promise<{ message: string; payment: PaymentIn }> {
+    return api.post<{ message: string; payment: PaymentIn }>('/api/finance/payments-in/party', data);
+  },
+
+  /** Clients we raised sales invoices for, with what each owes (paise). */
+  async getClientParties(search?: string): Promise<{ parties: PartyOption[] }> {
+    const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return api.get<{ parties: PartyOption[] }>(`/api/finance/payments-in/parties${qs}`);
+  },
+
+  /** A client's open invoices, oldest first, and its advance (paise). */
+  async getClientOutstanding(key: string): Promise<PartyOutstanding> {
+    return api.get<PartyOutstanding>(`/api/finance/payments-in/outstanding?key=${encodeURIComponent(key)}`);
   },
 
   async updatePaymentIn(id: string, data: Partial<CreatePaymentInPayload>): Promise<{ message: string; payment: PaymentIn }> {
@@ -97,6 +117,22 @@ export const financeApi = {
 
   async createPaymentOut(data: CreatePaymentOutPayload): Promise<{ message: string; payment: PaymentOut }> {
     return api.post<{ message: string; payment: PaymentOut }>('/api/finance/payments-out', data);
+  },
+
+  /** A payment to a vendor, spread over its purchase invoices oldest first (rest = advance). */
+  async createPartyPaymentOut(data: CreatePartyPaymentOutPayload): Promise<{ message: string; payment: PaymentOut }> {
+    return api.post<{ message: string; payment: PaymentOut }>('/api/finance/payments-out/party', data);
+  },
+
+  /** Active vendors, with what we owe each (paise). */
+  async getVendorParties(search?: string): Promise<{ parties: PartyOption[] }> {
+    const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return api.get<{ parties: PartyOption[] }>(`/api/finance/payments-out/parties${qs}`);
+  },
+
+  /** A vendor's open purchase invoices, oldest first, and our advance with them (paise). */
+  async getVendorOutstanding(vendorId: string): Promise<PartyOutstanding> {
+    return api.get<PartyOutstanding>(`/api/finance/payments-out/outstanding?vendorId=${encodeURIComponent(vendorId)}`);
   },
 
   async updatePaymentOut(id: string, data: Partial<CreatePaymentOutPayload>): Promise<{ message: string; payment: PaymentOut }> {

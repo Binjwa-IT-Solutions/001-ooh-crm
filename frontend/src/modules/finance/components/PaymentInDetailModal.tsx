@@ -123,8 +123,31 @@ export function PaymentInDetailModal({
             ))}
           </dl>
 
+          {/* A party payment: the invoices it pays, oldest first, and any advance */}
+          {p.partyKey && (
+            <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-gray-900">Applied to (oldest invoice first)</h3>
+              <ul className="mt-2 space-y-1 text-sm">
+                {(p.allocations || []).map((a) => (
+                  <li key={a.invoiceId} className="flex items-center justify-between gap-3">
+                    <Link href={`/finance/invoices/${a.invoiceId}`} className="font-mono font-semibold text-[#6E1D1D] hover:underline">
+                      {a.invoiceNumber || 'Invoice'}
+                    </Link>
+                    <span className="font-semibold text-gray-900">{formatPaiseAmount(a.amount)}</span>
+                  </li>
+                ))}
+                {(p.advance || 0) > 0 && (
+                  <li className="flex items-center justify-between gap-3 border-t border-gray-200 pt-1">
+                    <span className="text-gray-700">Advance (fills the next invoice)</span>
+                    <span className="font-semibold text-emerald-700">{formatPaiseAmount(p.advance || 0)}</span>
+                  </li>
+                )}
+              </ul>
+            </div>
+          )}
+
           {/* The invoice it was paid against */}
-          {p.invoiceId && (
+          {p.invoiceId && !p.partyKey && (
             <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-gray-900">

@@ -86,6 +86,26 @@ const METHOD_LABELS: Record<string, string> = {
 };
 const methodLabel = (m?: string) => METHOD_LABELS[m ?? ''] ?? (m ? m.replace(/_/g, ' ') : 'Bank');
 
+const inr = (rupeeAmount: number) =>
+  `₹${rupeeAmount.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
+/**
+ * "· Agst INV-1, INV-2 · On account ₹x" for a party payment spread over bills
+ * (amounts in paise). Empty for older single-bill payments.
+ */
+function allocationNote(
+  pay: Record<string, any>,
+  billField: 'invoiceId' | 'poId',
+  numbers: Map<string, string>,
+): string {
+  if (!pay.partyKey) return '';
+  const allocs: Array<Record<string, any>> = pay.allocations || [];
+  const nos = allocs.map((a) => numbers.get(String(a[billField])) || '').filter(Boolean);
+  const used = allocs.reduce((s, a) => s + (Number(a.amount) || 0), 0);
+  const advance = (Number(pay.amount) || 0) - used;
+  return `${nos.length ? ` · Agst ${nos.join(', ')}` : ''}${advance > 0 ? ` · On account ${inr(rupees(advance))}` : ''}`;
+}
+
 /** A client's ledger key: its saved party / lead id, else its name. */
 export function clientKey(partyId: unknown, name: string): string {
   return partyId ? `c:${String(partyId)}` : `c:name:${name.trim().toLowerCase()}`;
@@ -148,16 +168,19 @@ export function buildLedger(src: LedgerSource): Map<string, PartyAcc> {
     });
   }
 
-  // Receipts: money in, credited to the invoice's client.
+  const invoiceNumbers = new Map(src.invoices.map((inv) => [String(inv._id), String(inv.invoiceNumber || '')]));
+
+  // Receipts: money in, credited to the client — the party it was recorded for (one line
+  // for the whole payment, even when it pays several invoices), else the invoice's client.
   for (const pay of src.paymentsIn) {
     const viaInvoice = pay.invoiceId ? invoiceParty.get(String(pay.invoiceId)) : undefined;
-    const key = viaInvoice ?? (pay.clientId ? clientKey(pay.clientId, '') : null);
+    const key = pay.partyKey || viaInvoice || (pay.clientId ? clientKey(pay.clientId, '') : null);
     if (!key) continue; // not tied to any party
-    const p = party(key, 'client', pay.clientId ? src.leads.get(String(pay.clientId)) ?? '' : '');
+    const p = party(key, 'client', pay.partyName || (pay.clientId ? src.leads.get(String(pay.clientId)) ?? '' : ''));
     p.entries.push({
       id: String(pay._id),
       date: istDay(pay.receivedAt),
-      particulars: `${methodLabel(pay.method)}${pay.transactionId ? ` · Ref ${pay.transactionId}` : ''}`,
+      particulars: `${methodLabel(pay.method)}${pay.transactionId ? ` · Ref ${pay.transactionId}` : ''}${allocationNote(pay, 'invoiceId', invoiceNumbers)}`,
       vchType: 'Receipt',
       vchNo: pay.transactionId ? String(pay.transactionId) : `RCPT-${String(pay._id).slice(-6).toUpperCase()}`,
       debit: 0,
@@ -186,6 +209,10 @@ export function buildLedger(src: LedgerSource): Map<string, PartyAcc> {
     });
   }
 
+  const purchaseNumbers = new Map(
+    src.purchases.map((po) => [String(po._id), String(po.purchaseInvoiceNumber || po.poNumber || '')]),
+  );
+
   // Payments: money out to vendors (paise), debited.
   for (const pay of src.paymentsOut) {
     if (!pay.vendorId) continue;
@@ -193,7 +220,7 @@ export function buildLedger(src: LedgerSource): Map<string, PartyAcc> {
     party(vendorKey(pay.vendorId), 'vendor', v?.name ?? '', v?.gstin ?? '').entries.push({
       id: String(pay._id),
       date: istDay(pay.paidAt),
-      particulars: `${methodLabel(pay.method)}${pay.vendorInvoice ? ` · Vendor bill ${pay.vendorInvoice}` : ''}`,
+      particulars: `${methodLabel(pay.method)}${pay.vendorInvoice ? ` · Vendor bill ${pay.vendorInvoice}` : ''}${allocationNote(pay, 'poId', purchaseNumbers)}`,
       vchType: 'Payment',
       vchNo: pay.transactionId ? String(pay.transactionId) : `PMT-${String(pay._id).slice(-6).toUpperCase()}`,
       debit: rupees(Number(pay.amount) || 0),
@@ -266,10 +293,10 @@ async function loadSource(): Promise<LedgerSource> {
     PurchaseOrder.find({ deletedAt: null, status: { $ne: 'Cancelled' } })
       .select('documentType poNumber purchaseInvoiceNumber purchaseInvoiceDate vendorInvoiceNumber poDate convertedAt createdAt vendorId vendorName vendorGstin totalAmount')
       .lean(),
-    PaymentOut.find({ deletedAt: null }).select('vendorId amount paidAt method transactionId vendorInvoice').lean(),
+    PaymentOut.find({ deletedAt: null }).select('vendorId amount paidAt method transactionId vendorInvoice partyKey allocations').lean(),
   ]);
   const paymentsIn = await PaymentIn.find({ deletedAt: null })
-    .select('invoiceId clientId amount receivedAt method transactionId')
+    .select('invoiceId clientId amount receivedAt method transactionId partyKey partyName allocations')
     .lean();
 
   const vendorIds = [...new Set([...purchases.map((p) => String(p.vendorId)), ...paymentsOut.map((p) => String(p.vendorId))])]

@@ -11,6 +11,8 @@ import {
   updatePaymentInSchema,
   listPaymentsInQuerySchema,
   createPaymentOutSchema,
+  createPartyPaymentInSchema,
+  createPartyPaymentOutSchema,
   updatePaymentOutSchema,
   listPaymentsOutQuerySchema,
   profitLeaderboardQuerySchema,
@@ -22,6 +24,12 @@ import {
 import { UnauthorizedError, ValidationError } from '../../../core/errors/index.js';
 import { gstReportsService, type GstRange } from '../services/gstReports.service.js';
 import { ledgerService, type LedgerRange } from '../services/ledger.service.js';
+import {
+  clientOutstanding,
+  listClientParties,
+  listVendorParties,
+  vendorOutstanding,
+} from '../services/allocation.service.js';
 
 /** Optional ?from=&to= (YYYY-MM-DD, inclusive); both left out = all time. */
 function ledgerRange(query: Request['query']): LedgerRange {
@@ -62,6 +70,28 @@ export class FinanceController {
     const input = createPaymentInSchema.parse(req.body);
     const result = await paymentInService.createPaymentIn(input, req.ctx);
     res.status(201).json({ message: 'Client payment recorded', payment: result });
+  }
+
+  /** A payment from a client, spread over its sales invoices oldest first. */
+  static async createPartyPaymentIn(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const input = createPartyPaymentInSchema.parse(req.body);
+    const result = await paymentInService.createPartyPaymentIn(input, req.ctx);
+    res.status(201).json({ message: 'Client payment recorded', payment: result });
+  }
+
+  /** Clients for the Record Client Payment picker, with what each owes. */
+  static async listClientParties(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json({ parties: await listClientParties(req.query.search ? String(req.query.search) : undefined) });
+  }
+
+  /** ?key=c:… — a client's open invoices (oldest first) and advance. */
+  static async getClientOutstanding(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const key = String(req.query.key ?? '');
+    if (!key) throw new ValidationError('Select the client');
+    res.status(200).json(await clientOutstanding(key));
   }
 
   static async listPaymentsIn(req: Request, res: Response) {
@@ -109,6 +139,28 @@ export class FinanceController {
     const input = createPaymentOutSchema.parse(req.body);
     const result = await paymentOutService.createPaymentOut(input, req.ctx);
     res.status(201).json({ message: 'Vendor payment recorded', payment: result });
+  }
+
+  /** A payment to a vendor, spread over its purchase invoices oldest first. */
+  static async createPartyPaymentOut(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const input = createPartyPaymentOutSchema.parse(req.body);
+    const result = await paymentOutService.createPartyPaymentOut(input, req.ctx);
+    res.status(201).json({ message: 'Vendor payment recorded', payment: result });
+  }
+
+  /** Vendors for the Record Vendor Payment picker, with what we owe each. */
+  static async listVendorParties(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json({ parties: await listVendorParties(req.query.search ? String(req.query.search) : undefined) });
+  }
+
+  /** ?vendorId= — a vendor's open purchase invoices (oldest first) and our advance. */
+  static async getVendorOutstanding(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const vendorId = String(req.query.vendorId ?? '');
+    if (!Types.ObjectId.isValid(vendorId)) throw new ValidationError('Select the vendor');
+    res.status(200).json(await vendorOutstanding(vendorId));
   }
 
   static async listPaymentsOut(req: Request, res: Response) {

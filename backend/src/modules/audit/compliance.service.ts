@@ -79,7 +79,7 @@ export class ComplianceAuditService {
             checkedAt: now,
           },
         },
-        { upsert: true, new: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
       );
       if (updated) {
         savedRecords.push(updated);

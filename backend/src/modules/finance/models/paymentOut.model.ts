@@ -19,10 +19,23 @@ export const PAYMENT_OUT_CATEGORIES = [
 export type PaymentOutMethod = (typeof PAYMENT_OUT_METHODS)[number];
 export type PaymentOutCategory = (typeof PAYMENT_OUT_CATEGORIES)[number];
 
+/** The part of a payment applied to one purchase invoice (paise). */
+export interface IPaymentOutAllocation {
+  poId: Types.ObjectId;
+  campaignId?: Types.ObjectId | null;
+  amount: number;
+}
+
 export interface IPaymentOut extends BaseDocument {
-  campaignId: Types.ObjectId;
+  /** Campaign of the first bill paid; null for a payment that is all advance. */
+  campaignId: Types.ObjectId | null;
   vendorId: Types.ObjectId;
+  /** First purchase invoice this payment pays (kept for older screens; totals use `allocations`). */
   poId?: Types.ObjectId | null;
+  /** `v:<vendorId>` = the payment is spread over the vendor's purchase invoices, oldest first. */
+  partyKey?: string | null;
+  /** Purchase invoices this payment pays, oldest first. amount − Σ allocations = advance. */
+  allocations?: IPaymentOutAllocation[];
   /** Amount in integer paise (e.g. ₹30,000.00 = 3000000) */
   amount: number;
   paidAt: Date;
@@ -44,7 +57,7 @@ const paymentOutSchema = new Schema<IPaymentOut>(
     campaignId: {
       type: Schema.Types.ObjectId,
       ref: 'Campaign',
-      required: true,
+      default: null,
       index: true,
     },
     vendorId: {
@@ -58,6 +71,24 @@ const paymentOutSchema = new Schema<IPaymentOut>(
       ref: 'PurchaseOrder',
       default: null,
       index: true,
+    },
+    partyKey: {
+      type: String,
+      default: null,
+      index: true,
+    },
+    allocations: {
+      type: [
+        new Schema(
+          {
+            poId: { type: Schema.Types.ObjectId, ref: 'PurchaseOrder', required: true },
+            campaignId: { type: Schema.Types.ObjectId, ref: 'Campaign', default: null },
+            amount: { type: Number, required: true, min: 1 },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
     },
     amount: {
       type: Number,
@@ -132,6 +163,8 @@ paymentOutSchema.plugin(basePlugin);
 paymentOutSchema.index({ campaignId: 1, paidAt: -1 });
 paymentOutSchema.index({ vendorId: 1, paidAt: -1 });
 paymentOutSchema.index({ category: 1, paidAt: -1 });
+paymentOutSchema.index({ 'allocations.poId': 1 });
+paymentOutSchema.index({ 'allocations.campaignId': 1 });
 
 export const PaymentOut =
   (mongoose.models.PaymentOut as mongoose.Model<IPaymentOut>) ??

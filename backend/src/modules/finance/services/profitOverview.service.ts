@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { Invoice } from '../models/invoice.model.js';
 import { PaymentOut } from '../models/paymentOut.model.js';
+import { sumPaidByBill } from './allocation.service.js';
 import { Expense } from '../models/expense.model.js';
 import { PurchaseOrder } from '../../purchase-orders/purchase-order.model.js';
 import { Payroll } from '../../payroll/payroll.model.js';
@@ -177,15 +178,12 @@ async function purchaseInvoicePaid(from: Date | null, to: Date, limit: number): 
   });
   if (!inRange.length) return { total: 0, count: 0, columns: COLUMNS.purchasePaid, rows: [] };
 
-  const sums = await PaymentOut.aggregate<{ _id: Types.ObjectId; paise: number; last: Date }>([
-    { $match: { poId: { $in: inRange.map((p) => p._id) }, deletedAt: null } },
-    { $group: { _id: '$poId', paise: { $sum: '$amount' }, last: { $max: '$paidAt' } } },
-  ]);
-  const byId = new Map(sums.map((s) => [String(s._id), s]));
+  // A vendor payment can be spread over several purchase invoices: count each one's share.
+  const byId = await sumPaidByBill('po', inRange.map((p) => p._id));
   const paid = inRange
     .map((p) => ({ p, s: byId.get(String(p._id)) }))
     .filter((x) => (x.s?.paise ?? 0) > 0)
-    .sort((a, b) => new Date(b.s!.last).getTime() - new Date(a.s!.last).getTime());
+    .sort((a, b) => new Date(b.s!.last ?? 0).getTime() - new Date(a.s!.last ?? 0).getTime());
 
   return {
     total: paid.reduce((acc, x) => acc + (x.s?.paise ?? 0), 0),

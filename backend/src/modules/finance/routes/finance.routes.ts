@@ -164,6 +164,29 @@ router.delete(
 // ============================================================================
 // F1: Payments In (Client Payments)
 // ============================================================================
+// Party payments: one bank receipt spread over the client's invoices, oldest first.
+// (Declared before '/payments-in/:id' so the paths aren't read as an id.)
+router.post(
+  '/payments-in/party',
+  requireAuth,
+  requirePermission('finance.create_payment_in'),
+  FinanceController.createPartyPaymentIn
+);
+
+router.get(
+  '/payments-in/parties',
+  requireAuth,
+  requirePermission('finance.create_payment_in'),
+  FinanceController.listClientParties
+);
+
+router.get(
+  '/payments-in/outstanding',
+  requireAuth,
+  requirePermission('finance.create_payment_in'),
+  FinanceController.getClientOutstanding
+);
+
 router.post(
   '/payments-in',
   requireAuth,
@@ -209,6 +232,28 @@ router.patch(
 // ============================================================================
 // F2: Payments Out (Vendor Payments)
 // ============================================================================
+// Party payments: one payment spread over the vendor's purchase invoices, oldest first.
+router.post(
+  '/payments-out/party',
+  requireAuth,
+  requirePermission('finance.create_payment_out'),
+  FinanceController.createPartyPaymentOut
+);
+
+router.get(
+  '/payments-out/parties',
+  requireAuth,
+  requirePermission('finance.create_payment_out'),
+  FinanceController.listVendorParties
+);
+
+router.get(
+  '/payments-out/outstanding',
+  requireAuth,
+  requirePermission('finance.create_payment_out'),
+  FinanceController.getVendorOutstanding
+);
+
 router.post(
   '/payments-out',
   requireAuth,

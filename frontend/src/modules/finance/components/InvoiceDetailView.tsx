@@ -684,6 +684,11 @@ export function InvoiceDetailView({ invoice, onRefresh }: InvoiceDetailViewProps
                     <td className="py-2.5 px-3 text-slate-500 max-w-xs truncate">{p.notes || '—'}</td>
                     <td className="py-2.5 px-3 text-right font-bold text-emerald-600">
                       {formatPaiseAmount(p.amount)}
+                      {p.paymentTotal && p.paymentTotal !== p.amount ? (
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          of a {formatPaiseAmount(p.paymentTotal)} payment
+                        </span>
+                      ) : null}
                     </td>
                     <td className="py-2.5 px-3 text-center">
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800">

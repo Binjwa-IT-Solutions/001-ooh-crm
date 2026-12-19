@@ -127,7 +127,7 @@ export const updateVendor = async (id: string, data: any) => {
     id,
     data,
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     }
   );
@@ -146,7 +146,7 @@ export const setVendorStatus = async (
   const vendor = await Vendor.findByIdAndUpdate(
     id,
     { status },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
 
   if (!vendor) {
@@ -163,7 +163,7 @@ export const setRegistrationStatus = async (
   const vendor = await Vendor.findByIdAndUpdate(
     id,
     { registrationStatus },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
 
   if (!vendor) {
@@ -196,7 +196,7 @@ export const addDocuments = async (
   const vendor = await Vendor.findByIdAndUpdate(
     id,
     { $push: { documents: { $each: documents } } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
 
   if (!vendor) {
@@ -225,7 +225,7 @@ export const removeDocument = async (
         documents: { _id: documentId },
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   // Files stored through fileService have a "folder/date/uuid" key; best-effort cleanup.

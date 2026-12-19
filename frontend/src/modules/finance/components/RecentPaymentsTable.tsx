@@ -175,7 +175,14 @@ export function RecentPaymentsTable({
                       {payment.campaignName || 'No campaign'}
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono">
-                      {payment.invoiceNumber ? `Invoice ${payment.invoiceNumber}` : payment.campaignCode || payment.campaignId}
+                      {payment.allocations && payment.allocations.length > 0
+                        ? `Agst ${payment.allocations.map((a) => a.invoiceNumber).filter(Boolean).join(', ')}`
+                        : payment.invoiceNumber
+                        ? `Invoice ${payment.invoiceNumber}`
+                        : payment.partyKey
+                        ? 'On account'
+                        : payment.campaignCode || payment.campaignId}
+                      {payment.advance ? ` · Advance ${formatPaise(payment.advance)}` : ''}
                     </div>
                   </td>
                   <td className="px-4 sm:px-5 py-3.5 text-right whitespace-nowrap font-mono font-bold text-slate-900">

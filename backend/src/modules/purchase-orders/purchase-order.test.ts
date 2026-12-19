@@ -6,11 +6,16 @@ import type { RequestContext } from '../../core/context.js';
 import { AuthUser } from '../../core/auth/auth-model.js';
 import { Vendor } from '../vendors/vendor.model.js';
 import { PurchaseOrder } from './purchase-order.model.js';
+import { PaymentOut } from '../finance/models/paymentOut.model.js';
+import { paymentOutService } from '../finance/services/paymentOut.service.js';
 import {
   cancelPurchaseOrder,
+  convertToPurchaseInvoice,
   createPurchaseOrder,
   duplicatePurchaseOrder,
+  getPurchaseOrderById,
   issuePurchaseOrder,
+  recordPurchaseOrderPayment,
   updatePurchaseOrder,
 } from './purchase-order.service.js';
 
@@ -29,6 +34,7 @@ describe('Purchase order quick actions', () => {
   beforeEach(async () => {
     assertTestDatabase();
     await PurchaseOrder.deleteMany({});
+    await PaymentOut.deleteMany({});
     await Vendor.deleteMany({});
     await AuthUser.deleteMany({});
     const user = await AuthUser.create({
@@ -92,5 +98,38 @@ describe('Purchase order quick actions', () => {
     assert.equal(copy.lineItems.length, 1);
     assert.equal(copy.editHistory?.length, 1);
     assert.match(copy.editHistory![0].changesSummary, new RegExp(`Duplicated from ${po.poNumber}`));
+  });
+
+  it('a vendor payment fills the oldest purchase invoice first; the rest is an advance', async () => {
+    const newPI = async (date: string) => {
+      const po = await newPO(); // ₹11,800
+      await issuePurchaseOrder(String(po._id), ctx);
+      return convertToPurchaseInvoice(String(po._id), { invoiceDate: date } as never, ctx);
+    };
+    const older = await newPI('2026-11-01');
+    const newer = await newPI('2026-12-01');
+
+    // Recorded from the newer bill's page: ₹11,800 clears the older one, ₹3,200 goes on the newer.
+    const res = await recordPurchaseOrderPayment(String(newer._id), { amount: 15000, paidAt: new Date(), method: 'bank_transfer' } as never, ctx);
+    assert.equal(res.order.paidAmount, 3200);
+    assert.equal(res.order.paymentStatus, 'Partial');
+    assert.equal(res.payments[0].amount, 3200);
+    assert.equal(res.payments[0].paymentTotal, 15000);
+    const o = await getPurchaseOrderById(String(older._id));
+    assert.equal(o.paymentStatus, 'Paid');
+
+    // ₹10,000 more: ₹8,600 clears the newer bill, ₹1,400 is an advance.
+    const more = await paymentOutService.createPartyPaymentOut(
+      { vendorId, amount: 1000000, paidAt: new Date(), method: 'upi', category: 'media_cost', attachments: [] },
+      ctx,
+    );
+    assert.equal(more.advance, 140000);
+    assert.equal((await getPurchaseOrderById(String(newer._id))).paymentStatus, 'Paid');
+
+    // Cancelling the older bill moves its money onto the newer one and the advance.
+    await cancelPurchaseOrder(String(older._id), ctx);
+    const after = await paymentOutService.getPaymentOutById(more.id, ctx);
+    assert.equal(after.allocations.length, 0);
+    assert.equal(after.advance, 1000000);
   });
 });
