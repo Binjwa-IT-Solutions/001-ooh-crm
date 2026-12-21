@@ -8,7 +8,7 @@ import { Employee } from '../../employees/employees.model.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { toObjectId } from '../../../core/db/basePlugin.js';
 import type { RequestContext } from '../../../core/context.js';
-import { reallocateVendor } from './allocation.service.js';
+import { reallocateVendor, resyncVendorPayment } from './allocation.service.js';
 import type {
   CreatePaymentOutInput,
   CreatePartyPaymentOutInput,
@@ -435,8 +435,7 @@ export const paymentOutService = {
     await payment.save();
 
     // A party payment: spread it again over the vendor's purchase invoices.
-    if (payment.partyKey) await reallocateVendor(payment.vendorId);
-    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    await resyncVendorPayment(payment);
 
     return loadPaymentOutDto(payment._id);
   },
@@ -460,8 +459,7 @@ export const paymentOutService = {
     await payment.save();
 
     // The vendor's other payments fill the purchase invoices this one paid.
-    if (payment.partyKey) await reallocateVendor(payment.vendorId);
-    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    await resyncVendorPayment(payment);
 
     return { success: true, message: 'Expense record deleted' };
   },

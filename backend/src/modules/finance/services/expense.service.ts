@@ -10,7 +10,7 @@ import {
 } from '../models/expense.model.js';
 import { PAYMENT_OUT_METHODS } from '../models/paymentOut.model.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
-import { auditService } from '../../../core/audit/index.js';
+import { auditService, diffFields } from '../../../core/audit/index.js';
 import type { RequestContext } from '../../../core/context.js';
 
 /* ------------------------------------------------------------------ Validation */
@@ -210,27 +210,34 @@ function findLive(id: string) {
 
 /* ------------------------------------------------------------------ Service */
 
+/** What the form decides, for a new or an edited expense. Every total is worked out here. */
+export function expenseFields(input: CreateExpenseInput) {
+  const totals = computeExpenseTotals(input);
+  if (totals.amount <= 0) {
+    throw new ValidationError('The total must be more than ₹0. Check the rates, quantities and discount.');
+  }
+  return {
+    title: input.title || titleFromItems(totals.items),
+    category: input.category,
+    paidTo: input.paidTo || '',
+    vendorGstin: input.vendorGstin || '',
+    billNumber: input.billNumber || '',
+    billDate: input.billDate instanceof Date ? input.billDate : null,
+    ...totals,
+    ratesIncludeGst: input.ratesIncludeGst,
+    isAsset: input.isAsset,
+    paidAt: input.paidAt,
+    method: input.method,
+    transactionId: input.method === 'cash' ? '' : input.transactionId || '',
+    notes: input.notes || '',
+  };
+}
+
 export const expenseService = {
   async create(input: CreateExpenseInput, ctx: RequestContext): Promise<ExpenseDto> {
-    const totals = computeExpenseTotals(input);
-    if (totals.amount <= 0) {
-      throw new ValidationError('The total must be more than ₹0. Check the rates, quantities and discount.');
-    }
     const userId = new Types.ObjectId(ctx.user.id);
     const doc = await Expense.create({
-      title: input.title || titleFromItems(totals.items),
-      category: input.category,
-      paidTo: input.paidTo || '',
-      vendorGstin: input.vendorGstin || '',
-      billNumber: input.billNumber || '',
-      billDate: input.billDate instanceof Date ? input.billDate : null,
-      ...totals,
-      ratesIncludeGst: input.ratesIncludeGst,
-      isAsset: input.isAsset,
-      paidAt: input.paidAt,
-      method: input.method,
-      transactionId: input.method === 'cash' ? '' : input.transactionId || '',
-      notes: input.notes || '',
+      ...expenseFields(input),
       recordedByName: ctx.user.name || ctx.user.email,
       createdBy: userId,
       updatedBy: userId,
@@ -281,6 +288,28 @@ export const expenseService = {
     const doc = await findLive(id);
     if (!doc) throw new NotFoundError('Expense not found');
     return toDto(doc);
+  },
+
+  /** Edit an expense: the form sends the whole bill again. Who recorded it is kept. */
+  async update(id: string, input: CreateExpenseInput, ctx: RequestContext): Promise<ExpenseDto> {
+    const doc = await findLive(id);
+    if (!doc) throw new NotFoundError('Expense not found');
+    // Same rule as deleting: a reconciled entry is only changed by Admin / GM.
+    if (doc.reconciled && !['admin', 'superadmin', 'manager'].includes(ctx.user.role)) {
+      throw new ForbiddenError('Reconciled expenses cannot be modified. Contact an administrator.');
+    }
+    const before = toDto(doc);
+    doc.set({ ...expenseFields(input), updatedBy: new Types.ObjectId(ctx.user.id) });
+    await doc.save();
+    const after = toDto(doc);
+    void auditService.record({
+      action: 'update',
+      entity: 'Expense',
+      entityId: id,
+      ctx,
+      changes: diffFields({ ...before }, { ...after }),
+    });
+    return after;
   },
 
   async reconcile(id: string, ctx: RequestContext): Promise<ExpenseDto> {

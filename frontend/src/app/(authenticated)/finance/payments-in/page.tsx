@@ -9,6 +9,7 @@ import { CampaignDetailModal } from '@/modules/finance/components/CampaignDetail
 import { PaymentInDetailModal } from '@/modules/finance/components/PaymentInDetailModal';
 import { formatPaise } from '@/modules/finance/utils/formatters';
 import { RequireAuth } from '@/shared/auth/require-auth';
+import { useAuth } from '@/shared/auth/auth-context';
 import {
   PaymentsShell,
   PaymentStatCard,
@@ -20,6 +21,11 @@ import { RefreshCw, Plus, CheckCircle, Clock, FileText } from 'lucide-react';
 type InCache = { payments: PaymentIn[]; totalAmount: number };
 
 export default function PaymentsInPage() {
+  const { user, hasPermission } = useAuth();
+  // A reconciled payment is only changed by Admin / GM (the server checks the same).
+  const isTopAdmin = ['admin', 'manager'].includes(user?.role || '');
+  const canEdit = (p: PaymentIn) => hasPermission('finance.update_payment') && (!p.reconciled || isTopAdmin);
+  const canDelete = (p: PaymentIn) => hasPermission('finance.delete_payment') && (!p.reconciled || isTopAdmin);
   // Start from the last loaded data (if any) so switching tabs doesn't flash zeros.
   const [cached] = useState(() => readPaymentsCache<InCache>('in'));
   const [payments, setPayments] = useState<PaymentIn[]>(cached?.payments ?? []);
@@ -27,6 +33,7 @@ export default function PaymentsInPage() {
   const [loaded, setLoaded] = useState(!!cached);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<PaymentIn | null>(null);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [selectedPayment, setSelectedPayment] = useState<PaymentIn | null>(null);
 
@@ -56,6 +63,22 @@ export default function PaymentsInPage() {
       fetchPayments();
     } catch (err: any) {
       alert(err?.message || 'Failed to reconcile payment');
+    }
+  };
+
+  const handleDelete = async (p: PaymentIn) => {
+    const name = `from ${p.clientName || p.client?.name || 'this client'}`;
+    if (
+      !confirm(
+        `Delete the payment of ${formatPaise(p.amount)} ${name}?\n\nThe bills it paid will show that amount as due again, unless other payments cover them.`,
+      )
+    )
+      return;
+    try {
+      await financeApi.deletePaymentIn(p.id || p._id!);
+      fetchPayments();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to delete payment');
     }
   };
 
@@ -122,11 +145,19 @@ export default function PaymentsInPage() {
         onViewDetails={(p) => setSelectedPayment(p)}
         onReconcile={handleReconcile}
         isFinanceOrAdmin={true}
+        onEdit={setEditing}
+        onDelete={handleDelete}
+        canEdit={canEdit}
+        canDelete={canDelete}
       />
 
       <PaymentInModal
-        isOpen={showModal}
-        onClose={() => setShowModal(false)}
+        isOpen={showModal || !!editing}
+        payment={editing}
+        onClose={() => {
+          setShowModal(false);
+          setEditing(null);
+        }}
         onSuccess={fetchPayments}
       />
 

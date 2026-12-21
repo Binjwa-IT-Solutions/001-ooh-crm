@@ -3,9 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { financeApi, invoicesApi } from '../api';
-import type { PartyOutstanding, PaymentMethod } from '../types';
-import { formatPaiseAmount } from '../utils/formatters';
-import { AllocationPreview, OutstandingCard, PartyPicker, clientPartyKey } from './PartyPaymentParts';
+import type { PartyOutstanding, PaymentIn, PaymentMethod } from '../types';
+import { formatPaiseAmount, toDateInput } from '../utils/formatters';
+import { AllocationPreview, EditAllocationNote, OutstandingCard, PartyPicker, clientPartyKey } from './PartyPaymentParts';
 
 interface PaymentInModalProps {
   isOpen: boolean;
@@ -13,6 +13,8 @@ interface PaymentInModalProps {
   onSuccess: () => void;
   /** Opened from an invoice: that invoice's client is selected and can't be changed. */
   invoiceId?: string;
+  /** Edit this payment instead of recording a new one. Its client can't be changed. */
+  payment?: PaymentIn | null;
   /** Kept for older callers; the client's invoices now supply campaign / amounts. */
   defaultCampaignId?: string;
   defaultAmountRupees?: number;
@@ -30,7 +32,7 @@ const today = () => new Date().toISOString().slice(0, 10);
  * sales invoices oldest first; whatever is left after every invoice is paid is kept as
  * the client's advance and fills the next invoice raised.
  */
-export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: PaymentInModalProps) {
+export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment }: PaymentInModalProps) {
   const [party, setParty] = useState<{ key: string; name: string } | null>(null);
   const [fetched, setFetched] = useState<PartyOutstanding | null>(null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
@@ -46,16 +48,16 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
   // Fresh form each time it opens
   useEffect(() => {
     if (!isOpen) return;
-    setParty(null);
+    setParty(payment ? { key: payment.partyKey || '', name: payment.clientName || payment.client?.name || '' } : null);
     setFetched(null);
     setFailedKey(null);
-    setAmountRupees('');
-    setReceivedAt(today());
-    setMethod('bank_transfer');
-    setTransactionId('');
-    setNotes('');
+    setAmountRupees(payment ? String(payment.amount / 100) : '');
+    setReceivedAt(payment ? toDateInput(payment.receivedAt) : today());
+    setMethod(payment?.method ?? 'bank_transfer');
+    setTransactionId(payment?.transactionId ?? '');
+    setNotes(payment?.notes ?? '');
     setError(null);
-  }, [isOpen, invoiceId]);
+  }, [isOpen, invoiceId, payment]);
 
   // Opened from an invoice: its client is the party.
   useEffect(() => {
@@ -71,7 +73,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
 
   // The party's open invoices and advance.
   useEffect(() => {
-    if (!isOpen || !party) return;
+    if (!isOpen || !party || payment) return;
     let cancelled = false;
     const key = party.key;
     financeApi
@@ -81,7 +83,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
     return () => {
       cancelled = true;
     };
-  }, [isOpen, party]);
+  }, [isOpen, party, payment]);
 
   const loadParties = useCallback(
     (search?: string) => financeApi.getClientParties(search).then((r) => r.parties || []),
@@ -116,6 +118,19 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
 
     setSubmitting(true);
     try {
+      if (payment) {
+        await financeApi.updatePaymentIn(payment.id || payment._id!, {
+          amount: amountPaise,
+          // Left alone when unchanged, so the time saved with it is kept.
+          ...(receivedAt !== toDateInput(payment.receivedAt) && { receivedAt: new Date(receivedAt).toISOString() }),
+          method,
+          transactionId: method === 'cash' ? '' : transactionId.trim(),
+          notes: notes.trim(),
+        });
+        onSuccess();
+        onClose();
+        return;
+      }
       await financeApi.createPartyPaymentIn({
         partyKey: party.key,
         amount: amountPaise,
@@ -127,7 +142,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to record payment';
+      const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to save payment';
       setError(msg);
     } finally {
       setSubmitting(false);
@@ -147,7 +162,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
               ₹
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Record Client Payment</h3>
+              <h3 className="text-base font-bold text-slate-900">{payment ? 'Edit Client Payment' : 'Record Client Payment'}</h3>
               <p className="text-xs text-slate-500">Applied to the client&apos;s invoices, oldest first</p>
             </div>
           </div>
@@ -169,7 +184,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
             label="Client / Party"
             placeholder="Select the client…"
             selected={party}
-            locked={!!invoiceId}
+            locked={!!invoiceId || !!payment}
             load={loadParties}
             onSelect={(p) => {
               setParty({ key: p.key, name: p.name });
@@ -177,7 +192,14 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
             }}
           />
 
-          {party && <OutstandingCard data={outstanding} loading={loadingOutstanding} />}
+          {payment ? (
+            <EditAllocationNote
+              parts={(payment.allocations || []).map((a) => ({ id: a.invoiceId, number: a.invoiceNumber, amount: a.amount }))}
+              advance={payment.partyKey ? payment.advance : 0}
+            />
+          ) : (
+            party && <OutstandingCard data={outstanding} loading={loadingOutstanding} />
+          )}
 
           {/* Amount */}
           <div>
@@ -298,7 +320,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId }: Paymen
               disabled={submitting || !party}
               className="px-5 py-2 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
-              {submitting ? 'Saving...' : 'Save Payment'}
+              {submitting ? 'Saving...' : payment ? 'Save Changes' : 'Save Payment'}
             </button>
           </div>
         </form>

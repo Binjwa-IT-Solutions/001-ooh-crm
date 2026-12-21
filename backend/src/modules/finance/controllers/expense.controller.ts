@@ -23,6 +23,13 @@ export class ExpenseController {
     res.status(200).json({ expense: await expenseService.getById(String(req.params.id)) });
   }
 
+  static async update(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const input = createExpenseSchema.parse(req.body);
+    const expense = await expenseService.update(String(req.params.id), input, req.ctx);
+    res.status(200).json({ message: 'Expense updated', expense });
+  }
+
   static async reconcile(req: Request, res: Response) {
     if (!req.ctx) throw new UnauthorizedError();
     const expense = await expenseService.reconcile(String(req.params.id), req.ctx);

@@ -14,9 +14,10 @@ import {
   expenseCategoryLabel,
   expenseCategoryValue,
   isPresetCategory,
+  type Expense,
   type ExpenseMethod,
 } from '../expenses';
-import { formatPaise } from '../utils/formatters';
+import { formatPaise, toDateInput } from '../utils/formatters';
 import { SearchSelect } from '@/shared/ui/search-select';
 import { INVOICE_TAX_OPTIONS, parseTaxKey, taxBreakdown, taxKey, taxSplitText, type InvoiceTaxType } from '../tax';
 
@@ -35,6 +36,31 @@ const newRow = (): Row => ({ key: ++rowSeq, name: '', quantity: '1', unit: 'pcs'
 const rowTaxKey = (r: Pick<Row, 'gstRate' | 'gstType'>) => taxKey(r.gstRate, r.gstType);
 const isBlank = (r: Row) => !r.name.trim() && !r.rate.trim();
 
+const rupeesText = (paise: number) => (paise > 0 ? String(paise / 100) : '');
+
+/** Rows for editing. An expense saved before itemised bills becomes one line for the whole amount. */
+const rowsOf = (e: Expense): Row[] =>
+  e.items.length
+    ? e.items.map((i) => ({
+        key: ++rowSeq,
+        name: i.name,
+        quantity: String(i.quantity),
+        unit: i.unit,
+        rate: rupeesText(i.rate),
+        gstRate: i.gstRate,
+        gstType: i.gstType,
+      }))
+    : [{ ...newRow(), name: e.title, rate: rupeesText(e.amount) }];
+
+/** The summary used when none is typed: "Laptop × 10 + 2 more" (same as the server's). */
+const titleFor = (items: Array<{ name: string; quantity: number }>) => {
+  const filled = items.filter((i) => i.name);
+  if (!filled.length) return '';
+  const f = filled[0];
+  const head = f.quantity === 1 ? f.name : `${f.name} × ${+f.quantity.toFixed(3)}`;
+  return (filled.length > 1 ? `${head} + ${filled.length - 1} more` : head).slice(0, 150);
+};
+
 /**
  * Record Expense: an itemised bill for any company expense (10 laptops, a month
  * of water cans, rent, a cab ride…). Item names can be picked from suggestions
@@ -44,10 +70,13 @@ export function ExpenseModal({
   isOpen,
   onClose,
   onSuccess,
+  expense,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  /** Edit this expense instead of recording a new one. */
+  expense?: Expense | null;
 }) {
   // Bill details
   // A preset key, or a category typed in by hand.
@@ -90,7 +119,24 @@ export function ExpenseModal({
     setIsAsset(false);
     setNotes('');
     setError(null);
-  }, [isOpen]);
+    if (!expense) return;
+    setCategory(expense.category);
+    // A summary built from the items is left blank, so it follows the edited items.
+    setTitle(expense.title === titleFor(expense.items) ? '' : expense.title);
+    setPaidTo(expense.paidTo);
+    setVendorGstin(expense.vendorGstin);
+    setBillNumber(expense.billNumber);
+    setBillDate(toDateInput(expense.billDate));
+    setRows(rowsOf(expense));
+    setRatesIncludeGst(expense.ratesIncludeGst);
+    setOtherCharges(rupeesText(expense.otherCharges));
+    setDiscount(rupeesText(expense.discount));
+    setPaidAt(toDateInput(expense.paidAt));
+    setMethod(expense.method);
+    setTransactionId(expense.transactionId);
+    setIsAsset(expense.isAsset);
+    setNotes(expense.notes);
+  }, [isOpen, expense]);
 
   const suggestions = (isPresetCategory(category) && EXPENSE_ITEM_SUGGESTIONS[category]) || [];
 
@@ -146,13 +192,7 @@ export function ExpenseModal({
     setIsAsset(isPresetCategory(c) && ASSET_CATEGORIES.includes(c));
   };
 
-  const autoTitle = (() => {
-    const filled = itemInputs.filter((i) => i.name);
-    if (!filled.length) return '';
-    const f = filled[0];
-    const head = f.quantity === 1 ? f.name : `${f.name} × ${+f.quantity.toFixed(3)}`;
-    return filled.length > 1 ? `${head} + ${filled.length - 1} more` : head;
-  })();
+  const autoTitle = titleFor(itemInputs);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,7 +216,7 @@ export function ExpenseModal({
 
     setSubmitting(true);
     try {
-      await expensesApi.create({
+      const data = {
         title: title.trim() || undefined,
         category,
         paidTo: paidTo.trim() || undefined,
@@ -192,11 +232,13 @@ export function ExpenseModal({
         method,
         transactionId: method === 'cash' ? undefined : transactionId.trim() || undefined,
         notes: notes.trim() || undefined,
-      });
+      };
+      if (expense) await expensesApi.update(expense.id, data);
+      else await expensesApi.create(data);
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to record expense');
+      setError(err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to save expense');
     } finally {
       setSubmitting(false);
     }
@@ -227,7 +269,7 @@ export function ExpenseModal({
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 flex items-center justify-center bg-[#6E1D1D] text-white rounded-lg font-bold text-sm shadow-2xs">₹</div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Record Expense</h3>
+              <h3 className="text-base font-bold text-slate-900">{expense ? 'Edit Expense' : 'Record Expense'}</h3>
               <p className="text-xs text-slate-500">Enter the bill item by item: what was bought, how many, and at what rate.</p>
             </div>
           </div>
@@ -643,7 +685,7 @@ export function ExpenseModal({
                 disabled={submitting}
                 className="px-5 py-2 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
               >
-                {submitting ? 'Saving...' : 'Record Expense'}
+                {submitting ? 'Saving...' : expense ? 'Save Changes' : 'Record Expense'}
               </button>
             </div>
           </div>

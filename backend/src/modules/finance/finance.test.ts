@@ -15,6 +15,9 @@ import { ProfitLog } from './models/profitLog.model.js';
 import { paymentInService } from './services/paymentIn.service.js';
 import { paymentOutService } from './services/paymentOut.service.js';
 import { campaignFinanceService } from './services/campaignFinance.service.js';
+import { createExpenseSchema, expenseService } from './services/expense.service.js';
+import { Expense } from './models/expense.model.js';
+import { Invoice } from './models/invoice.model.js';
 import { profitCalculationJob } from '../../jobs/profitCalculation.job.js';
 
 describe('Track F: Finance Module Backend Integration Tests', () => {
@@ -363,5 +366,103 @@ describe('Track F: Finance Module Backend Integration Tests', () => {
     );
     assert.equal(cashOut.method, 'cash');
     assert.equal(cashOut.transactionId, '');
+  });
+
+  it('editing / deleting an older invoice payment (no party key) updates the invoice', async () => {
+    const invoiceId = new Types.ObjectId();
+    await Invoice.collection.insertOne({
+      _id: invoiceId,
+      type: 'sales_invoice',
+      invoiceNumber: 'EDIT-DEL-1',
+      invoiceDate: new Date('2026-05-01'),
+      partyName: 'Edit Delete Client',
+      partyId: null,
+      totalAmount: 100000,
+      amountReceived: 60000,
+      balanceAmount: 40000,
+      status: 'Partially Paid',
+      isDeleted: false,
+    } as any);
+    try {
+      const { insertedId } = await PaymentIn.collection.insertOne({
+        invoiceId,
+        campaignId: null,
+        amount: 60000,
+        receivedAt: new Date('2026-05-02'),
+        method: 'upi',
+        recordedBy: adminEmp._id,
+        recordedAt: new Date(),
+        reconciled: false,
+        deletedAt: null,
+      } as any);
+
+      await paymentInService.updatePaymentIn(String(insertedId), { amount: 100000 }, adminCtx);
+      let inv = await Invoice.findById(invoiceId).lean();
+      assert.equal(inv!.amountReceived, 100000);
+      assert.equal(inv!.status, 'Paid');
+
+      await paymentInService.deletePaymentIn(String(insertedId), adminCtx);
+      inv = await Invoice.findById(invoiceId).lean();
+      assert.equal(inv!.amountReceived, 0);
+      assert.equal(inv!.balanceAmount, 100000);
+      assert.equal(inv!.status, 'Sent');
+    } finally {
+      await Invoice.collection.deleteOne({ _id: invoiceId });
+    }
+  });
+
+  it('editing the category / deleting a vendor party payment refreshes its campaign', async () => {
+    const { insertedId } = await PaymentOut.collection.insertOne({
+      partyKey: `v:${testVendor._id}`,
+      vendorId: testVendor._id,
+      campaignId: testCampaign._id,
+      allocations: [],
+      amount: 50000,
+      paidAt: new Date('2026-05-02'),
+      method: 'upi',
+      category: 'media_cost',
+      recordedBy: adminEmp._id,
+      recordedAt: new Date(),
+      reconciled: false,
+      deletedAt: null,
+    } as any);
+    const campaignId = testCampaign._id.toString();
+    await campaignFinanceService.updateCampaignFinance(campaignId);
+    const start = await campaignFinanceService.getCampaignFinance(campaignId);
+
+    await paymentOutService.updatePaymentOut(String(insertedId), { category: 'logistics' }, adminCtx);
+    const edited = await campaignFinanceService.getCampaignFinance(campaignId);
+    assert.equal(edited.expenses_media, 0);
+    assert.equal(edited.expenses_logistics, start.expenses_media);
+
+    await paymentOutService.deletePaymentOut(String(insertedId), adminCtx);
+    const gone = await campaignFinanceService.getCampaignFinance(campaignId);
+    assert.equal(gone.expenses, 0);
+  });
+
+  it('edits an expense: totals are worked out again and reconciled ones need Admin / GM', async () => {
+    const bill = (rate: number) =>
+      createExpenseSchema.parse({
+        category: 'office_supplies',
+        items: [{ name: 'Chair', quantity: 2, unit: 'pcs', rate, gstRate: 18 }],
+        paidAt: '2026-05-02',
+        method: 'upi',
+        transactionId: 'UTR1',
+      });
+    const created = await expenseService.create(bill(10000), adminCtx);
+    try {
+      assert.equal(created.amount, 23600);
+      const edited = await expenseService.update(created.id, { ...bill(20000), method: 'cash' }, adminCtx);
+      assert.equal(edited.id, created.id);
+      assert.equal(edited.amount, 47200);
+      assert.equal(edited.transactionId, '');
+      assert.equal(edited.recordedByName, created.recordedByName);
+
+      await expenseService.reconcile(created.id, adminCtx);
+      const financeCtx = { ...adminCtx, user: { ...adminCtx.user, role: 'finance' as any } };
+      await assert.rejects(expenseService.update(created.id, bill(1), financeCtx), { name: 'ForbiddenError' });
+    } finally {
+      await Expense.deleteOne({ _id: created.id });
+    }
   });
 });

@@ -5,6 +5,7 @@ import { Search, CheckCircle, Clock, ArrowUpRight, Plus } from 'lucide-react';
 import type { PaymentIn } from '../types';
 import { formatPaise, formatDate } from '../utils/formatters';
 import { TableSkeletonRows } from './PaymentsShell';
+import { RowActions } from './RowActions';
 
 // The global `select` rule in globals.css is unlayered and beats Tailwind utilities, so the
 // filters need `!` overrides to match the 36px search box and button.
@@ -17,6 +18,11 @@ interface RecentPaymentsTableProps {
   onNewPayment?: () => void;
   onReconcile?: (id: string) => Promise<void>;
   isFinanceOrAdmin?: boolean;
+  /** Edit / Delete icons; left out when not given or when canEdit / canDelete says no. */
+  onEdit?: (payment: PaymentIn) => void;
+  onDelete?: (payment: PaymentIn) => void;
+  canEdit?: (payment: PaymentIn) => boolean;
+  canDelete?: (payment: PaymentIn) => boolean;
   /** First load: show placeholder rows instead of "No payment records found". */
   loading?: boolean;
   /** Heading; defaults to "Recent Client Payments (Payment-In)". */
@@ -29,6 +35,10 @@ export function RecentPaymentsTable({
   onNewPayment,
   onReconcile,
   isFinanceOrAdmin = false,
+  onEdit,
+  onDelete,
+  canEdit = () => true,
+  canDelete = () => true,
   loading = false,
   title = 'Recent Client Payments (Payment-In)',
 }: RecentPaymentsTableProps) {
@@ -235,6 +245,10 @@ export function RecentPaymentsTable({
                       >
                         <ArrowUpRight className="w-4 h-4" />
                       </button>
+                      <RowActions
+                        onEdit={onEdit && canEdit(payment) ? () => onEdit(payment) : undefined}
+                        onDelete={onDelete && canDelete(payment) ? () => onDelete(payment) : undefined}
+                      />
                     </div>
                   </td>
                 </tr>
