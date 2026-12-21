@@ -15,9 +15,11 @@ import { ProfitLog } from './models/profitLog.model.js';
 import { paymentInService } from './services/paymentIn.service.js';
 import { paymentOutService } from './services/paymentOut.service.js';
 import { campaignFinanceService } from './services/campaignFinance.service.js';
-import { createExpenseSchema, expenseService } from './services/expense.service.js';
+import { createExpenseSchema, expenseService, listExpensesQuerySchema } from './services/expense.service.js';
 import { Expense } from './models/expense.model.js';
 import { Invoice } from './models/invoice.model.js';
+import { PurchaseOrder } from '../purchase-orders/purchase-order.model.js';
+import { listPaymentsInQuerySchema, listPaymentsOutQuerySchema } from './validators/finance.validator.js';
 import { profitCalculationJob } from '../../jobs/profitCalculation.job.js';
 
 describe('Track F: Finance Module Backend Integration Tests', () => {
@@ -464,5 +466,146 @@ describe('Track F: Finance Module Backend Integration Tests', () => {
     } finally {
       await Expense.deleteOne({ _id: created.id });
     }
+  });
+
+  describe('Payments lists: pages, search and totals', () => {
+    const when = new Date('2026-05-02');
+    const row = (over: Record<string, unknown>) => ({
+      amount: 1000,
+      method: 'upi',
+      notes: '',
+      transactionId: '',
+      recordedBy: adminEmp._id,
+      recordedAt: when,
+      reconciled: false,
+      deletedAt: null,
+      createdAt: when,
+      updatedAt: when,
+      ...over,
+    });
+    const listIn = (q: Record<string, unknown>) =>
+      paymentInService.listPaymentsIn(listPaymentsInQuerySchema.parse(q), adminCtx);
+    const listOut = (q: Record<string, unknown>) =>
+      paymentOutService.listPaymentsOut(listPaymentsOutQuerySchema.parse(q), adminCtx);
+
+    it('client payments: every entry is on exactly one page; totals cover all pages', async () => {
+      await PaymentIn.collection.insertMany(
+        Array.from({ length: 45 }, (_, i) =>
+          row({ receivedAt: when, partyName: `Client ${i}`, method: i < 30 ? 'upi' : 'cheque', reconciled: i % 5 === 0 }),
+        ) as any[],
+      );
+      const pages = await Promise.all([1, 2, 3].map((page) => listIn({ page, pageSize: 20 })));
+      assert.deepEqual(pages.map((p) => p.payments.length), [20, 20, 5]);
+      assert.equal(new Set(pages.flatMap((p) => p.payments.map((x) => x.id))).size, 45);
+      assert.equal(pages[2].totalPages, 3);
+      assert.equal(pages[2].totalAmount, 45000);
+      assert.equal(pages[2].reconciledCount, 9);
+
+      const upiPending = await listIn({ method: 'upi', reconciled: 'false', pageSize: 5 });
+      assert.equal(upiPending.payments.length, 5);
+      assert.equal(upiPending.total, 24);
+      assert.equal(upiPending.totalAmount, 24000);
+      assert.equal(upiPending.reconciledCount, 0);
+    });
+
+    it('client payments: search covers the whole list, not the page', async () => {
+      const invoiceId = new Types.ObjectId();
+      await Invoice.collection.insertOne({
+        _id: invoiceId,
+        type: 'sales_invoice',
+        invoiceNumber: 'SRCH-778',
+        partyName: 'Old Jewellery LLP',
+        totalAmount: 1,
+        isDeleted: false,
+      } as any);
+      try {
+        await PaymentIn.collection.insertMany([
+          ...Array.from({ length: 25 }, () => row({ receivedAt: when, partyName: 'Someone Else' })),
+          // Older than all the others, so never on page 1. No partyName: the invoice names the client.
+          row({ receivedAt: new Date('2025-01-01'), invoiceId, amount: 5324800, transactionId: 'NEFT(77)' }),
+          row({ receivedAt: new Date('2025-01-02'), partyName: 'Split Co', allocations: [{ invoiceId, amount: 5 }] }),
+        ] as any[]);
+        const count = async (search: string) => (await listIn({ search })).total;
+        assert.equal(await count('jewellery'), 2);
+        assert.equal(await count('srch-778'), 2);
+        assert.equal(await count('neft(77)'), 1);
+        assert.equal(await count('53,248'), 1);
+        assert.equal(await count('53248'), 1);
+        assert.equal(await count('split co'), 1);
+        assert.equal(await count('nothing like this'), 0);
+      } finally {
+        await Invoice.collection.deleteOne({ _id: invoiceId });
+      }
+    });
+
+    it('client payments: a campaign that is not shown on the row is not searched', async () => {
+      const invoiceId = new Types.ObjectId();
+      await Invoice.collection.insertOne({
+        _id: invoiceId, type: 'sales_invoice', invoiceNumber: 'NC-1', partyName: 'X', campaignId: null, isDeleted: false,
+      } as any);
+      try {
+        await PaymentIn.collection.insertMany([
+          row({ receivedAt: when, invoiceId, campaignId: testCampaign._id }),
+          row({ receivedAt: when, campaignId: testCampaign._id }),
+        ] as any[]);
+        const res = await listIn({ search: 'summer ooh' });
+        assert.equal(res.total, 1);
+        assert.match(res.payments[0].campaignName!, /Summer OOH/);
+      } finally {
+        await Invoice.collection.deleteOne({ _id: invoiceId });
+      }
+    });
+
+    it('vendor payments: pages, purchase invoice number, vendor and amount search', async () => {
+      const poId = new Types.ObjectId();
+      await PurchaseOrder.collection.insertOne({ _id: poId, poNumber: 'SRCH-PO-9', purchaseInvoiceNumber: 'SRCH-PI-9' } as any);
+      try {
+        await PaymentOut.collection.insertMany([
+          ...Array.from({ length: 24 }, () =>
+            row({ paidAt: when, vendorId: new Types.ObjectId(), category: 'other', reconciled: true }),
+          ),
+          row({
+            paidAt: new Date('2025-01-01'),
+            vendorId: testVendor._id,
+            category: 'media_cost',
+            amount: 259650,
+            allocations: [{ poId, amount: 259650 }],
+          }),
+        ] as any[]);
+        const p2 = await listOut({ page: 2 });
+        assert.equal(p2.payments.length, 5);
+        assert.equal(p2.total, 25);
+        assert.equal(p2.totalAmount, 24000 + 259650);
+        assert.equal(p2.reconciledCount, 24);
+        for (const search of ['srch-pi-9', 'SRCH-PO-9', 'apex', '2,596.50']) {
+          assert.equal((await listOut({ search })).total, 1, search);
+        }
+      } finally {
+        await PurchaseOrder.collection.deleteOne({ _id: poId });
+      }
+    });
+
+    it('expenses: status filter, search, totals and every category in use', async () => {
+      await Expense.deleteMany({});
+      try {
+        await Expense.collection.insertMany([
+          ...Array.from({ length: 22 }, () => row({ paidAt: when, title: 'Tea', category: 'pantry_housekeeping', reconciled: true })),
+          row({ paidAt: new Date('2025-01-01'), title: 'Sign board', category: 'Diwali decor', amount: 75000 }),
+        ] as any[]);
+        const list = (q: Record<string, unknown>) => expenseService.list(listExpensesQuerySchema.parse(q));
+        const all = await list({ limit: 20 });
+        assert.equal(all.expenses.length, 20);
+        assert.equal(all.total, 23);
+        assert.equal(all.reconciledCount, 22);
+        assert.deepEqual([...all.categories].sort(), ['Diwali decor', 'pantry_housekeeping']);
+        const pending = await list({ reconciled: 'false', limit: 20 });
+        assert.equal(pending.total, 1);
+        assert.equal(pending.totalAmount, 75000);
+        assert.equal((await list({ search: '750' })).total, 1);
+        assert.equal((await list({ search: 'sign' })).total, 1);
+      } finally {
+        await Expense.deleteMany({});
+      }
+    });
   });
 });

@@ -90,7 +90,7 @@ export const listPaymentsInQuerySchema = z.object({
     .union([z.boolean(), z.enum(['true', 'false'])])
     .optional()
     .transform((v) => (v === undefined ? undefined : typeof v === 'boolean' ? v : v === 'true')),
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().positive().optional().default(1),
   pageSize: z.coerce.number().int().positive().max(100).optional().default(20),
 });
@@ -167,7 +167,7 @@ export const listPaymentsOutQuerySchema = z.object({
     .union([z.boolean(), z.enum(['true', 'false'])])
     .optional()
     .transform((v) => (v === undefined ? undefined : typeof v === 'boolean' ? v : v === 'true')),
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().positive().optional().default(1),
   pageSize: z.coerce.number().int().positive().max(100).optional().default(20),
 });

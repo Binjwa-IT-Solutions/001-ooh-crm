@@ -41,8 +41,8 @@ export function CampaignDetailModal({ campaignId, onClose }: CampaignDetailModal
 
     Promise.all([
       financeApi.getCampaignFinance(campaignId),
-      financeApi.getPaymentsIn({ campaignId, limit: 10 }),
-      financeApi.getPaymentsOut({ campaignId, limit: 10 }),
+      financeApi.getPaymentsIn({ campaignId, limit: 100 }),
+      financeApi.getPaymentsOut({ campaignId, limit: 100 }),
       financeApi.getExpenseBreakdown(campaignId),
     ])
       .then(([fRes, inRes, outRes, bRes]) => {

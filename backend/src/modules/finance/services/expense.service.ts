@@ -9,6 +9,7 @@ import {
   type IExpenseItem,
 } from '../models/expense.model.js';
 import { PAYMENT_OUT_METHODS } from '../models/paymentOut.model.js';
+import { amountFromSearch, containsRegex, listTotals, reconciledFilter } from './listQuery.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { auditService, diffFields } from '../../../core/audit/index.js';
 import type { RequestContext } from '../../../core/context.js';
@@ -70,6 +71,10 @@ export type CreateExpenseInput = z.infer<typeof createExpenseSchema>;
 export const listExpensesQuerySchema = z.object({
   category: z.string().trim().max(60).optional(),
   method: z.enum(PAYMENT_OUT_METHODS).optional(),
+  reconciled: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
   search: z.string().trim().max(100).optional(),
   fromDate: z.string().trim().optional(),
   toDate: z.string().trim().optional(),
@@ -201,7 +206,6 @@ function toDto(doc: IExpense): ExpenseDto {
     reconciledByName: doc.reconciledByName || '',
   };
 }
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function findLive(id: string) {
   if (!Types.ObjectId.isValid(id)) throw new NotFoundError('Expense not found');
@@ -256,6 +260,7 @@ export const expenseService = {
     const filter: Record<string, unknown> = { deletedAt: null };
     if (query.category) filter.category = query.category;
     if (query.method) filter.method = query.method;
+    if (query.reconciled !== undefined) filter.reconciled = reconciledFilter(query.reconciled);
     if (query.fromDate || query.toDate) {
       const range: Record<string, Date> = {};
       if (query.fromDate && !Number.isNaN(Date.parse(query.fromDate))) range.$gte = new Date(query.fromDate);
@@ -263,21 +268,30 @@ export const expenseService = {
       if (Object.keys(range).length) filter.paidAt = range;
     }
     if (query.search) {
-      const rx = new RegExp(escapeRegex(query.search), 'i');
-      filter.$or = [{ title: rx }, { paidTo: rx }, { transactionId: rx }, { billNumber: rx }, { notes: rx }, { 'items.name': rx }];
+      const rx = containsRegex(query.search);
+      const amount = amountFromSearch(query.search);
+      filter.$or = [
+        ...['title', 'paidTo', 'transactionId', 'billNumber', 'notes', 'recordedByName', 'vendorGstin', 'items.name'].map(
+          (field) => ({ [field]: rx }),
+        ),
+        ...(amount !== null ? [{ amount }] : []),
+      ];
     }
 
     const skip = (query.page - 1) * query.limit;
-    const [docs, total, sum] = await Promise.all([
-      Expense.find(filter).sort({ paidAt: -1, createdAt: -1 }).skip(skip).limit(query.limit),
-      Expense.countDocuments(filter),
-      Expense.aggregate<{ total: number }>([{ $match: filter }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
+    const [docs, { total, totalAmount, reconciledCount }, categories] = await Promise.all([
+      Expense.find(filter).sort({ paidAt: -1, createdAt: -1, _id: -1 }).skip(skip).limit(query.limit),
+      listTotals(Expense, filter),
+      // Every category in use, for the filter: the page alone may not have them all.
+      Expense.distinct('category', { deletedAt: null }),
     ]);
 
     return {
       expenses: docs.map(toDto),
       total,
-      totalAmount: sum[0]?.total ?? 0,
+      totalAmount,
+      reconciledCount,
+      categories: categories as string[],
       page: query.page,
       pageSize: query.limit,
       totalPages: Math.max(1, Math.ceil(total / query.limit)),

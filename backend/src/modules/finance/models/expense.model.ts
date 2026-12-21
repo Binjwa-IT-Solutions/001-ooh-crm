@@ -141,6 +141,8 @@ const expenseSchema = new Schema<IExpense>(
 
 expenseSchema.plugin(basePlugin);
 expenseSchema.index({ category: 1, paidAt: -1 });
+// The Expenses list: newest first, page by page.
+expenseSchema.index({ deletedAt: 1, paidAt: -1, createdAt: -1, _id: -1 });
 
 export const Expense =
   (mongoose.models.Expense as mongoose.Model<IExpense>) ?? mongoose.model<IExpense>('Expense', expenseSchema);

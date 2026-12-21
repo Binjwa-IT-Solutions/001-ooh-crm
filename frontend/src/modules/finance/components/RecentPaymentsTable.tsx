@@ -4,13 +4,30 @@ import React, { useState } from 'react';
 import { Search, CheckCircle, Clock, ArrowUpRight, Plus } from 'lucide-react';
 import type { PaymentIn } from '../types';
 import { formatPaise, formatDate } from '../utils/formatters';
-import { TableSkeletonRows } from './PaymentsShell';
+import { TableMessageRow, TableSkeletonRows } from './PaymentsShell';
 import { RowActions } from './RowActions';
 
 // The global `select` rule in globals.css is unlayered and beats Tailwind utilities, so the
 // filters need `!` overrides to match the 36px search box and button.
 const filterSelect =
   '!h-9 !rounded-lg !border !border-slate-200 !bg-slate-50 !py-0 !pl-3 !pr-8 !text-xs !leading-9 font-medium text-slate-700 transition-colors focus:outline-none focus:!border-[#6E1D1D] focus:ring-2 focus:ring-[#6E1D1D]/20';
+
+type Filters = { method: string; status: string };
+
+/** Set when the server searches and filters the whole list and `payments` is one page of it. */
+export interface PaymentsTableControls {
+  search: string;
+  setSearch: (text: string) => void;
+  filters: Filters;
+  setFilter: (name: keyof Filters, value: string) => void;
+  /** A search or filter is on. */
+  narrowed: boolean;
+  clear: () => void;
+  /** The rows belong to an earlier page or search. */
+  stale: boolean;
+  error: string | null;
+  refresh: () => void;
+}
 
 interface RecentPaymentsTableProps {
   payments: PaymentIn[];
@@ -27,6 +44,10 @@ interface RecentPaymentsTableProps {
   loading?: boolean;
   /** Heading; defaults to "Recent Client Payments (Payment-In)". */
   title?: string;
+  /** Without it, the table searches and filters the rows it was given. */
+  controls?: PaymentsTableControls;
+  /** Under the rows, e.g. pagination. */
+  footer?: React.ReactNode;
 }
 
 export function RecentPaymentsTable({
@@ -41,12 +62,20 @@ export function RecentPaymentsTable({
   canDelete = () => true,
   loading = false,
   title = 'Recent Client Payments (Payment-In)',
+  controls,
+  footer,
 }: RecentPaymentsTableProps) {
-  const [search, setSearch] = useState('');
-  const [methodFilter, setMethodFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [localSearch, setLocalSearch] = useState('');
+  const [localFilters, setLocalFilters] = useState<Filters>({ method: 'all', status: 'all' });
+
+  const search = controls ? controls.search : localSearch;
+  const setSearch = controls ? controls.setSearch : setLocalSearch;
+  const { method: methodFilter, status: statusFilter } = controls ? controls.filters : localFilters;
+  const setFilter = (name: keyof Filters, value: string) =>
+    controls ? controls.setFilter(name, value) : setLocalFilters((f) => ({ ...f, [name]: value }));
 
   const filtered = payments.filter((p) => {
+    if (controls) return true;
     const matchesSearch =
       !search ||
       p.clientName?.toLowerCase().includes(search.toLowerCase()) ||
@@ -94,7 +123,8 @@ export function RecentPaymentsTable({
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search client, campaign, txn..."
+              placeholder={controls ? 'Search client, invoice, txn, amount...' : 'Search client, campaign, txn...'}
+              maxLength={100}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="h-9 w-full pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6E1D1D]/20 focus:border-[#6E1D1D] text-slate-900 transition-colors"
@@ -104,7 +134,7 @@ export function RecentPaymentsTable({
           {/* Status Filter */}
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => setFilter('status', e.target.value)}
             className={filterSelect}
           >
             <option value="all">All Statuses</option>
@@ -115,7 +145,7 @@ export function RecentPaymentsTable({
           {/* Method Filter */}
           <select
             value={methodFilter}
-            onChange={(e) => setMethodFilter(e.target.value)}
+            onChange={(e) => setFilter('method', e.target.value)}
             className={filterSelect}
           >
             <option value="all">All Methods</option>
@@ -154,15 +184,17 @@ export function RecentPaymentsTable({
               <th className="px-4 sm:px-5 py-3 text-center">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className={`divide-y divide-slate-100 transition-opacity ${controls?.stale ? 'opacity-50' : ''}`}>
             {loading && payments.length === 0 ? (
               <TableSkeletonRows cols={9} />
-            ) : filtered.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="px-5 py-8 text-center text-slate-400">
-                  No payment records found
-                </td>
-              </tr>
+            ) : controls?.error || filtered.length === 0 ? (
+              <TableMessageRow
+                cols={9}
+                emptyText="No payment records found"
+                error={controls?.error}
+                onRetry={controls?.refresh}
+                onClear={controls?.narrowed ? controls.clear : undefined}
+              />
             ) : (
               filtered.map((payment) => (
                 <tr
@@ -257,6 +289,7 @@ export function RecentPaymentsTable({
           </tbody>
         </table>
       </div>
+      {footer}
     </div>
   );
 }
