@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, Plus, CheckCircle, Clock, FileText, Search, Trash2 } from 'lucide-react';
+import { RefreshCw, Plus, CheckCircle, Clock, FileText, Search } from 'lucide-react';
 
 import { EXPENSE_CATEGORIES, expenseCategoryLabel, expensesApi, isPresetCategory, type Expense } from '@/modules/finance/expenses';
 import { ExpenseModal } from '@/modules/finance/components/ExpenseModal';
+import { RowActions } from '@/modules/finance/components/RowActions';
 import { ExpenseDetailModal } from '@/modules/finance/components/ExpenseDetailModal';
 import {
   PaymentsShell,
@@ -24,6 +25,7 @@ export default function ExpensesPage() {
   const { user, hasPermission } = useAuth();
   const canRecord = hasPermission('finance.create_payment_out');
   const canVerify = hasPermission('finance.reconcile_payment');
+  const canEdit = hasPermission('finance.update_payment');
   const canDelete = hasPermission('finance.delete_payment');
   const isTopAdmin = ['admin', 'superadmin', 'manager'].includes(user?.role || '');
 
@@ -34,6 +36,7 @@ export default function ExpensesPage() {
   const [loaded, setLoaded] = useState(!!cached);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<Expense | null>(null);
   const [selected, setSelected] = useState<Expense | null>(null);
 
   const [search, setSearch] = useState('');
@@ -325,15 +328,10 @@ export default function ExpensesPage() {
                               Verify
                             </button>
                           )}
-                          {canDelete && (!exp.reconciled || isTopAdmin) && (
-                            <button
-                              onClick={() => handleDelete(exp)}
-                              className="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                              title="Delete expense"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                          <RowActions
+                            onEdit={canEdit && (!exp.reconciled || isTopAdmin) ? () => setEditing(exp) : undefined}
+                            onDelete={canDelete && (!exp.reconciled || isTopAdmin) ? () => handleDelete(exp) : undefined}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -344,7 +342,15 @@ export default function ExpensesPage() {
           </div>
         </div>
 
-        <ExpenseModal isOpen={showModal} onClose={() => setShowModal(false)} onSuccess={fetchExpenses} />
+        <ExpenseModal
+          isOpen={showModal || !!editing}
+          expense={editing}
+          onClose={() => {
+            setShowModal(false);
+            setEditing(null);
+          }}
+          onSuccess={fetchExpenses}
+        />
         <ExpenseDetailModal expense={selected} onClose={() => setSelected(null)} />
       </PaymentsShell>
     </RequireAuth>

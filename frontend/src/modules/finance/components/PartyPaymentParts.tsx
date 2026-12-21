@@ -198,6 +198,40 @@ export function OutstandingCard({ data, loading }: { data: PartyOutstanding | nu
   );
 }
 
+/** Shown while editing: which bills the payment pays now, and what saving does. */
+export function EditAllocationNote({
+  parts,
+  advance,
+}: {
+  parts: Array<{ id: string; number: string; amount: number }>;
+  advance?: number;
+}) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+      {(parts.length > 0 || !!advance) && (
+        <>
+          <p className="font-semibold text-slate-600">Paying now</p>
+          <ul className="mt-1 mb-2 max-h-32 space-y-1 overflow-y-auto">
+            {parts.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-2">
+                <span className="truncate font-mono font-semibold text-slate-800">{p.number || 'Bill'}</span>
+                <span className="shrink-0 font-semibold text-slate-800">{formatPaiseAmount(p.amount)}</span>
+              </li>
+            ))}
+            {!!advance && (
+              <li className="flex items-center justify-between gap-2">
+                <span className="text-slate-600">Kept as advance</span>
+                <span className="font-semibold text-emerald-700">{formatPaiseAmount(advance)}</span>
+              </li>
+            )}
+          </ul>
+        </>
+      )}
+      <p className="text-slate-500">If you change the amount or date, bills are filled again, oldest first.</p>
+    </div>
+  );
+}
+
 /** How the amount entered will be applied, oldest bill first. */
 export function AllocationPreview({ bills, amount }: { bills: OutstandingBill[]; amount: number }) {
   if (!(amount > 0)) return null;

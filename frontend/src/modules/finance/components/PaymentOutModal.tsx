@@ -7,9 +7,9 @@ import { getPurchaseOrder } from '@/modules/purchase-orders/api';
 import { getVendorName } from '@/modules/purchase-orders/format';
 import type { POPaymentMethod } from '@/modules/purchase-orders/types';
 import { financeApi } from '../api';
-import type { PartyOutstanding, PaymentOutCategory } from '../types';
-import { formatPaiseAmount } from '../utils/formatters';
-import { AllocationPreview, OutstandingCard, PartyPicker } from './PartyPaymentParts';
+import type { PartyOutstanding, PaymentOut, PaymentOutCategory } from '../types';
+import { formatPaiseAmount, toDateInput } from '../utils/formatters';
+import { AllocationPreview, EditAllocationNote, OutstandingCard, PartyPicker } from './PartyPaymentParts';
 
 interface PaymentOutModalProps {
   isOpen: boolean;
@@ -17,6 +17,8 @@ interface PaymentOutModalProps {
   onSuccess: () => void;
   /** Opened from a Purchase Invoice: its vendor is selected and locked. */
   purchaseInvoiceId?: string;
+  /** Edit this payment instead of recording a new one. Its vendor can't be changed. */
+  payment?: PaymentOut | null;
   /** Kept for older callers; the vendor's purchase invoices now supply campaign / amounts. */
   defaultCampaignId?: string;
 }
@@ -28,7 +30,7 @@ const today = () => new Date().toISOString().slice(0, 10);
  * invoices oldest first; whatever is left after every bill is paid is kept as an advance
  * and fills the vendor's next purchase invoice.
  */
-export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId }: PaymentOutModalProps) {
+export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId, payment }: PaymentOutModalProps) {
   const [vendor, setVendor] = useState<{ key: string; name: string; vendorId: string } | null>(null);
   const [fetched, setFetched] = useState<PartyOutstanding | null>(null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
@@ -46,18 +48,20 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
   // Fresh form each time it opens.
   useEffect(() => {
     if (!isOpen) return;
-    setVendor(null);
+    setVendor(
+      payment ? { key: `v:${payment.vendorId}`, vendorId: payment.vendorId, name: payment.vendorName || '' } : null,
+    );
     setFetched(null);
     setFailedKey(null);
-    setAmountRupees('');
-    setPaidAt(today());
-    setMethod('bank_transfer');
-    setCategory('media_cost');
-    setVendorInvoice('');
-    setTransactionId('');
-    setNotes('');
+    setAmountRupees(payment ? String(payment.amount / 100) : '');
+    setPaidAt(payment ? toDateInput(payment.paidAt) : today());
+    setMethod(payment?.method ?? 'bank_transfer');
+    setCategory(payment?.category ?? 'media_cost');
+    setVendorInvoice(payment?.vendorInvoice ?? '');
+    setTransactionId(payment?.transactionId ?? '');
+    setNotes(payment?.notes ?? '');
     setError(null);
-  }, [isOpen, purchaseInvoiceId]);
+  }, [isOpen, purchaseInvoiceId, payment]);
 
   // Opened from a Purchase Invoice: its vendor is the party.
   useEffect(() => {
@@ -76,7 +80,7 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
 
   // The vendor's open purchase invoices and our advance with them.
   useEffect(() => {
-    if (!isOpen || !vendor) return;
+    if (!isOpen || !vendor || payment) return;
     let cancelled = false;
     const key = vendor.key;
     financeApi
@@ -86,7 +90,7 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
     return () => {
       cancelled = true;
     };
-  }, [isOpen, vendor]);
+  }, [isOpen, vendor, payment]);
 
   const loadVendors = useCallback(
     (search?: string) => financeApi.getVendorParties(search).then((r) => r.parties || []),
@@ -103,18 +107,36 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
   const amountOk = Number.isFinite(amount) && amount > 0;
   const amountPaise = amountOk ? Math.round(amount * 100) : 0;
 
+  // An older payment saved without a reference can still be edited without one.
+  const needsReference = method !== 'cash' && !(payment && payment.method === method && !payment.transactionId);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!vendor) return setError('Select the vendor this payment is to');
     if (!amountOk) return setError('Enter the amount paid');
     if (!paidAt) return setError('Enter the payment date');
-    if (method !== 'cash' && !transactionId.trim()) {
+    if (needsReference && !transactionId.trim()) {
       return setError(method === 'cheque' ? 'Enter the cheque number' : 'Enter the transaction / UTR reference');
     }
 
     setSubmitting(true);
     try {
+      if (payment) {
+        await financeApi.updatePaymentOut(payment.id || payment._id!, {
+          amount: amountPaise,
+          // Left alone when unchanged, so the time saved with it is kept.
+          ...(paidAt !== toDateInput(payment.paidAt) && { paidAt }),
+          method,
+          category,
+          transactionId: method === 'cash' ? '' : transactionId.trim(),
+          vendorInvoice: vendorInvoice.trim(),
+          notes: notes.trim(),
+        });
+        onSuccess();
+        onClose();
+        return;
+      }
       await financeApi.createPartyPaymentOut({
         vendorId: vendor.vendorId,
         amount: amountPaise,
@@ -128,7 +150,7 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to record vendor payment';
+      const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to save vendor payment';
       setError(msg);
     } finally {
       setSubmitting(false);
@@ -148,7 +170,7 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
               ₹
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Record Vendor Payment</h3>
+              <h3 className="text-base font-bold text-slate-900">{payment ? 'Edit Vendor Payment' : 'Record Vendor Payment'}</h3>
               <p className="text-xs text-slate-500">Applied to the vendor&apos;s purchase invoices, oldest first</p>
             </div>
           </div>
@@ -168,7 +190,7 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
             label="Vendor"
             placeholder="Select the vendor…"
             selected={vendor}
-            locked={!!purchaseInvoiceId}
+            locked={!!purchaseInvoiceId || !!payment}
             load={loadVendors}
             onSelect={(p) => {
               setVendor({ key: p.key, name: p.name, vendorId: p.vendorId || p.key.slice(2) });
@@ -176,7 +198,14 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
             }}
           />
 
-          {vendor && <OutstandingCard data={outstanding} loading={loadingOutstanding} />}
+          {payment ? (
+            <EditAllocationNote
+              parts={(payment.allocations || []).map((a) => ({ id: a.poId, number: a.number, amount: a.amount }))}
+              advance={payment.partyKey ? payment.advance : 0}
+            />
+          ) : (
+            vendor && <OutstandingCard data={outstanding} loading={loadingOutstanding} />
+          )}
 
           {/* Amount & Category */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -286,7 +315,7 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
                 {method === 'cash' ? (
                   <span className="text-slate-400 font-normal ml-1.5">(Not for cash)</span>
                 ) : (
-                  <span className="text-red-500"> *</span>
+                  needsReference && <span className="text-red-500"> *</span>
                 )}
               </label>
               <input
@@ -331,7 +360,7 @@ export function PaymentOutModal({ isOpen, onClose, onSuccess, purchaseInvoiceId 
               disabled={submitting || !vendor}
               className="px-5 py-2 text-xs font-semibold bg-[#6E1D1D] hover:bg-[#581717] text-white rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
-              {submitting ? 'Saving...' : 'Record Payment'}
+              {submitting ? 'Saving...' : payment ? 'Save Changes' : 'Record Payment'}
             </button>
           </div>
         </form>

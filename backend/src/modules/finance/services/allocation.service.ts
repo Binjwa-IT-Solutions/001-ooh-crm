@@ -507,6 +507,42 @@ export async function reallocateVendor(
   return report;
 }
 
+/** Campaigns a payment counts towards: its own and those of the bills it pays. */
+const paymentCampaigns = (p: { campaignId?: unknown; allocations?: unknown }) =>
+  new Set(
+    [p.campaignId, ...((p.allocations as any[]) || []).map((a) => a.campaignId)].filter(Boolean).map((c) => String(c)),
+  );
+
+/**
+ * After a client payment was edited or deleted: spread the client's payments again, then
+ * refresh the campaigns it counted towards (reallocation only refreshes those whose split
+ * changed). A payment from before party payments finds its client through its invoice.
+ */
+export async function resyncClientPayment(
+  p: { partyKey?: string | null; invoiceId?: unknown; campaignId?: unknown; allocations?: unknown },
+  actorUserId?: string | null,
+) {
+  let key = p.partyKey || '';
+  if (!key && p.invoiceId) {
+    const inv = await Invoice.findById(p.invoiceId).select('partyId partyName').lean();
+    if (inv) key = invoicePartyKey(inv);
+  }
+  if (key) await reallocateClient(key, actorUserId);
+  for (const c of paymentCampaigns(p)) await campaignFinanceService.updateCampaignFinance(c);
+}
+
+/** The same for a vendor payment. */
+export async function resyncVendorPayment(p: {
+  partyKey?: string | null;
+  vendorId?: unknown;
+  poId?: unknown;
+  campaignId?: unknown;
+  allocations?: unknown;
+}) {
+  if (p.partyKey || p.poId) await reallocateVendor(p.vendorId);
+  for (const c of paymentCampaigns(p)) await campaignFinanceService.updateCampaignFinance(c);
+}
+
 /** Open purchase invoices of a vendor (oldest first, paise) and our advance with them. */
 export async function vendorOutstanding(vendorIdInput: string): Promise<PartyOutstanding> {
   if (!isId(vendorIdInput)) throw new NotFoundError('Vendor not found');

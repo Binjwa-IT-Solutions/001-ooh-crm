@@ -7,7 +7,7 @@ import { Employee } from '../../employees/employees.model.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { toObjectId } from '../../../core/db/basePlugin.js';
 import type { RequestContext } from '../../../core/context.js';
-import { clientOutstanding, reallocateClient } from './allocation.service.js';
+import { clientOutstanding, reallocateClient, resyncClientPayment } from './allocation.service.js';
 import type {
   CreatePaymentInInput,
   CreatePartyPaymentInInput,
@@ -435,9 +435,8 @@ export const paymentInService = {
     await payment.save();
 
     // A party payment: spread it again over the party's invoices (amount / date may have
-    // changed). Otherwise just refresh its campaign's rollup.
-    if (payment.partyKey) await reallocateClient(payment.partyKey, ctx.user.id);
-    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    // changed) and refresh its campaigns' rollups.
+    await resyncClientPayment(payment, ctx.user.id);
 
     return loadPaymentInDto(payment._id);
   },
@@ -461,8 +460,7 @@ export const paymentInService = {
     await payment.save();
 
     // The party's other payments fill the invoices this one paid.
-    if (payment.partyKey) await reallocateClient(payment.partyKey, ctx.user.id);
-    else if (payment.campaignId) await campaignFinanceService.updateCampaignFinance(payment.campaignId);
+    await resyncClientPayment(payment, ctx.user.id);
 
     return { success: true, message: 'Payment record deleted' };
   },

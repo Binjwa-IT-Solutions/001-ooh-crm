@@ -53,6 +53,9 @@ export function formatPercent(value?: number | null): string {
   return `${value.toFixed(1)}%`;
 }
 
+/** ISO date → yyyy-mm-dd for a date input, on the same (local) day formatDate shows. */
+export const toDateInput = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('en-CA') : '');
+
 /**
  * Formats date into readable string.
  */

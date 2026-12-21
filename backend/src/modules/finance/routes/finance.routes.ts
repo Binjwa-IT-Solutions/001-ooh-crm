@@ -308,6 +308,7 @@ router.patch(
   requirePermission('finance.reconcile_payment'),
   ExpenseController.reconcile
 );
+router.patch('/expenses/:id', requireAuth, requirePermission('finance.update_payment'), ExpenseController.update);
 router.delete('/expenses/:id', requireAuth, requirePermission('finance.delete_payment'), ExpenseController.remove);
 // ============================================================================
 // F3 / F4 / F5: Reports, Analytics & Dashboards

@@ -7,6 +7,8 @@ import { PaymentOutModal } from '@/modules/finance/components/PaymentOutModal';
 import { CampaignDetailModal } from '@/modules/finance/components/CampaignDetailModal';
 import { formatPaise, formatDate } from '@/modules/finance/utils/formatters';
 import { RequireAuth } from '@/shared/auth/require-auth';
+import { useAuth } from '@/shared/auth/auth-context';
+import { RowActions } from '@/modules/finance/components/RowActions';
 import {
   PaymentsShell,
   PaymentStatCard,
@@ -19,6 +21,11 @@ import { RefreshCw, Plus, CheckCircle, Clock, FileText, Search, ArrowUpRight } f
 type OutCache = { payments: PaymentOut[]; totalAmount: number };
 
 export default function PaymentsOutPage() {
+  const { user, hasPermission } = useAuth();
+  // A reconciled payment is only changed by Admin / GM (the server checks the same).
+  const isTopAdmin = ['admin', 'manager'].includes(user?.role || '');
+  const canEdit = (p: PaymentOut) => hasPermission('finance.update_payment') && (!p.reconciled || isTopAdmin);
+  const canDelete = (p: PaymentOut) => hasPermission('finance.delete_payment') && (!p.reconciled || isTopAdmin);
   // Start from the last loaded data (if any) so switching tabs doesn't flash zeros.
   const [cached] = useState(() => readPaymentsCache<OutCache>('out'));
   const [payments, setPayments] = useState<PaymentOut[]>(cached?.payments ?? []);
@@ -26,6 +33,7 @@ export default function PaymentsOutPage() {
   const [loaded, setLoaded] = useState(!!cached);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<PaymentOut | null>(null);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
@@ -65,6 +73,22 @@ export default function PaymentsOutPage() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to reconcile expense';
       alert(msg);
+    }
+  };
+
+  const handleDelete = async (p: PaymentOut) => {
+    const name = `to ${p.vendorName || 'this vendor'}`;
+    if (
+      !confirm(
+        `Delete the payment of ${formatPaise(p.amount)} ${name}?\n\nThe bills it paid will show that amount as due again, unless other payments cover them.`,
+      )
+    )
+      return;
+    try {
+      await financeApi.deletePaymentOut(p.id || p._id!);
+      fetchPayments();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to delete payment');
     }
   };
 
@@ -352,6 +376,10 @@ export default function PaymentsOutPage() {
                         >
                           <ArrowUpRight className="w-4 h-4" />
                         </button>
+                        <RowActions
+                          onEdit={canEdit(payment) ? () => setEditing(payment) : undefined}
+                          onDelete={canDelete(payment) ? () => handleDelete(payment) : undefined}
+                        />
                       </div>
                     </td>
                   </tr>
@@ -363,8 +391,12 @@ export default function PaymentsOutPage() {
       </div>
 
       <PaymentOutModal
-        isOpen={showModal}
-        onClose={() => setShowModal(false)}
+        isOpen={showModal || !!editing}
+        payment={editing}
+        onClose={() => {
+          setShowModal(false);
+          setEditing(null);
+        }}
         onSuccess={fetchPayments}
       />
 

@@ -304,6 +304,10 @@ export const expensesApi = {
   create(data: CreateExpenseInput) {
     return api.post<{ message: string; expense: Expense }>('/api/finance/expenses', data);
   },
+  /** Sends the whole bill again; the server works out every total. */
+  update(id: string, data: CreateExpenseInput) {
+    return api.patch<{ message: string; expense: Expense }>(`/api/finance/expenses/${id}`, data);
+  },
   reconcile(id: string) {
     return api.patch<{ message: string; expense: Expense }>(`/api/finance/expenses/${id}/reconcile`, {});
   },
