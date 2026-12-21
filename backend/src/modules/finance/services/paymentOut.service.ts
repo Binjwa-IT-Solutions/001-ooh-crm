@@ -8,6 +8,8 @@ import { Employee } from '../../employees/employees.model.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { toObjectId } from '../../../core/db/basePlugin.js';
 import type { RequestContext } from '../../../core/context.js';
+import { amountFromSearch, containsRegex, listTotals, reconciledFilter } from './listQuery.js';
+import { PurchaseOrder } from '../../purchase-orders/purchase-order.model.js';
 import { reallocateVendor, resyncVendorPayment } from './allocation.service.js';
 import type {
   CreatePaymentOutInput,
@@ -66,6 +68,8 @@ export interface PaginatedPaymentsOut {
   total: number;
   count: number;
   totalAmount: number;
+  /** Of every matching payment, how many are reconciled. */
+  reconciledCount: number;
   page: number;
   pageSize: number;
   totalPages: number;
@@ -297,7 +301,7 @@ export const paymentOutService = {
     }
 
     if (query.reconciled !== undefined) {
-      filter.reconciled = query.reconciled;
+      filter.reconciled = reconciledFilter(query.reconciled);
     }
 
     if (query.fromDate || query.toDate) {
@@ -307,8 +311,7 @@ export const paymentOutService = {
     }
 
     if (query.search?.trim()) {
-      const safe = query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(safe, 'i');
+      const regex = containsRegex(query.search);
 
       const [matchingVendors, matchingLeads] = await Promise.all([
         Vendor.find({ name: regex }).select('_id'),
@@ -333,12 +336,20 @@ export const paymentOutService = {
         { vendorInvoice: regex },
         { notes: regex },
       ];
+      const billIds = await PurchaseOrder.find({
+        $or: [{ purchaseInvoiceNumber: regex }, { poNumber: regex }],
+      }).distinct('_id');
+      if (billIds.length > 0) {
+        orConditions.push({ poId: { $in: billIds } }, { 'allocations.poId': { $in: billIds } });
+      }
       if (vendorIds.length > 0) {
         orConditions.push({ vendorId: { $in: vendorIds } });
       }
       if (campIds.length > 0) {
         orConditions.push({ campaignId: { $in: campIds } });
       }
+      const amount = amountFromSearch(query.search);
+      if (amount !== null) orConditions.push({ amount });
       filter.$or = orConditions;
     }
 
@@ -346,9 +357,9 @@ export const paymentOutService = {
     const pageSize = Math.min(100, Math.max(1, query.pageSize || 20));
     const skip = (page - 1) * pageSize;
 
-    const [documents, total] = await Promise.all([
+    const [documents, { total, totalAmount, reconciledCount }] = await Promise.all([
       PaymentOut.find(filter)
-        .sort({ paidAt: -1, createdAt: -1 })
+        .sort({ paidAt: -1, createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(pageSize)
         .populate({
@@ -360,17 +371,15 @@ export const paymentOutService = {
         .populate('allocations.poId', 'poNumber purchaseInvoiceNumber')
         .populate('recordedBy', 'fullName workEmail')
         .populate('reconciledBy', 'fullName workEmail'),
-      PaymentOut.countDocuments(filter),
+      listTotals(PaymentOut, filter),
     ]);
-
-    const allFiltered = await PaymentOut.find(filter).select('amount');
-    const totalAmount = allFiltered.reduce((sum, item) => sum + (item.amount || 0), 0);
 
     return {
       payments: documents.map(toPaymentOutDto),
       total,
       count: documents.length,
       totalAmount,
+      reconciledCount,
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),

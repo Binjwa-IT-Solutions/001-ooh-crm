@@ -193,7 +193,10 @@ export interface PaginatedList<T> {
   payments: T[];
   total: number;
   count: number;
+  /** Sum of every matching entry, not only this page (paise). */
   totalAmount: number;
+  /** Of every matching entry, how many are reconciled. */
+  reconciledCount: number;
   page: number;
   pageSize: number;
   totalPages: number;

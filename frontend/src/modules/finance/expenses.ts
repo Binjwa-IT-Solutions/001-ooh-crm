@@ -286,18 +286,35 @@ export function computeExpenseTotals(input: Pick<CreateExpenseInput, 'items' | '
 export interface ExpenseList {
   expenses: Expense[];
   total: number;
+  /** Sum of every matching expense, not only this page (paise). */
   totalAmount: number;
+  /** Of every matching expense, how many are reconciled. */
+  reconciledCount: number;
+  /** Every category in use, on any page. */
+  categories: string[];
   page: number;
   pageSize: number;
   totalPages: number;
 }
 
 export const expensesApi = {
-  list(params: { limit?: number; search?: string; category?: string } = {}) {
+  list(
+    params: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      category?: string;
+      method?: string;
+      reconciled?: boolean;
+    } = {},
+  ) {
     const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.search) qs.set('search', params.search);
     if (params.category) qs.set('category', params.category);
+    if (params.method) qs.set('method', params.method);
+    if (params.reconciled !== undefined) qs.set('reconciled', String(params.reconciled));
     const q = qs.toString();
     return api.get<ExpenseList>(`/api/finance/expenses${q ? `?${q}` : ''}`);
   },

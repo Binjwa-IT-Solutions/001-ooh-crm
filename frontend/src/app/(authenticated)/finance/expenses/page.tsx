@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import { RefreshCw, Plus, CheckCircle, Clock, FileText, Search } from 'lucide-react';
 
 import { EXPENSE_CATEGORIES, expenseCategoryLabel, expensesApi, isPresetCategory, type Expense } from '@/modules/finance/expenses';
@@ -10,13 +10,26 @@ import { ExpenseDetailModal } from '@/modules/finance/components/ExpenseDetailMo
 import {
   PaymentsShell,
   PaymentStatCard,
+  TableMessageRow,
   TableSkeletonRows,
-  readPaymentsCache,
-  writePaymentsCache,
 } from '@/modules/finance/components/PaymentsShell';
 import { formatPaise, formatDate } from '@/modules/finance/utils/formatters';
+import { usePagedList, type PagedQuery } from '@/modules/finance/hooks/use-paged-list';
+import { Pagination } from '@/shared/ui/pagination';
 import { RequireAuth } from '@/shared/auth/require-auth';
 import { useAuth } from '@/shared/auth/auth-context';
+
+// Constants, so the list is only loaded again when the search, filters or page change.
+const DEFAULT_FILTERS = { category: 'all', method: 'all', status: 'all' };
+const loadExpenses = ({ page, pageSize, search, filters }: PagedQuery<typeof DEFAULT_FILTERS>) =>
+  expensesApi.list({
+    page,
+    limit: pageSize,
+    search: search || undefined,
+    category: filters.category === 'all' ? undefined : filters.category,
+    method: filters.method === 'all' ? undefined : filters.method,
+    reconciled: filters.status === 'all' ? undefined : filters.status === 'reconciled',
+  });
 
 const errMsg = (err: unknown, fallback: string) =>
   err instanceof Error ? err.message : (err as { message?: string })?.message || fallback;
@@ -29,50 +42,17 @@ export default function ExpensesPage() {
   const canDelete = hasPermission('finance.delete_payment');
   const isTopAdmin = ['admin', 'superadmin', 'manager'].includes(user?.role || '');
 
-  // Start from the last loaded data (if any) so switching tabs doesn't flash zeros.
-  const [cached] = useState(() => readPaymentsCache<{ expenses: Expense[]; totalAmount: number }>('expenses'));
-  const [expenses, setExpenses] = useState<Expense[]>(cached?.expenses ?? []);
-  const [totalAmount, setTotalAmount] = useState(cached?.totalAmount ?? 0);
-  const [loaded, setLoaded] = useState(!!cached);
-  const [loading, setLoading] = useState(true);
+  const list = usePagedList('expenses', loadExpenses, DEFAULT_FILTERS);
+  const expenses = list.result?.expenses ?? [];
+  const loaded = !!list.result;
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [selected, setSelected] = useState<Expense | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [methodFilter, setMethodFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-
-  const fetchExpenses = useCallback(async () => {
-    try {
-      const res = await expensesApi.list({ limit: 200 });
-      const next = { expenses: res.expenses || [], totalAmount: res.totalAmount || 0 };
-      writePaymentsCache('expenses', next);
-      setExpenses(next.expenses);
-      setTotalAmount(next.totalAmount);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-      setLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchExpenses();
-  }, [fetchExpenses]);
-
-  const handleRefresh = async () => {
-    setLoading(true);
-    await fetchExpenses();
-  };
-
   const handleReconcile = async (id: string) => {
     try {
       await expensesApi.reconcile(id);
-      fetchExpenses();
+      list.refresh();
     } catch (err) {
       alert(errMsg(err, 'Failed to verify expense'));
     }
@@ -82,27 +62,11 @@ export default function ExpensesPage() {
     if (!confirm(`Delete the expense "${e.title}" (${formatPaise(e.amount)})?`)) return;
     try {
       await expensesApi.remove(e.id);
-      fetchExpenses();
+      list.refresh();
     } catch (err) {
       alert(errMsg(err, 'Failed to delete expense'));
     }
   };
-
-  const q = search.trim().toLowerCase();
-  const filtered = expenses.filter((e) => {
-    const matchesSearch =
-      !q ||
-      [e.title, e.paidTo, e.transactionId, e.billNumber, e.notes, e.recordedByName, e.vendorGstin, ...(e.items || []).map((i) => i.name)].some(
-        (v) => v?.toLowerCase().includes(q),
-      );
-    const matchesCategory = categoryFilter === 'all' || e.category === categoryFilter;
-    const matchesMethod = methodFilter === 'all' || e.method === methodFilter;
-    const matchesStatus =
-      statusFilter === 'all' ||
-      (statusFilter === 'reconciled' && e.reconciled) ||
-      (statusFilter === 'pending' && !e.reconciled);
-    return matchesSearch && matchesCategory && matchesMethod && matchesStatus;
-  });
 
   const getMethodBadge = (method: string) => {
     switch (method) {
@@ -127,8 +91,12 @@ export default function ExpensesPage() {
     </span>
   );
 
-  const reconciledCount = expenses.filter((e) => e.reconciled).length;
-  const pendingCount = expenses.length - reconciledCount;
+  // For everything that matches the search and filters, not only this page.
+  const total = list.result?.total ?? 0;
+  const totalAmount = list.result?.totalAmount ?? 0;
+  const reconciledCount = list.result?.reconciledCount ?? 0;
+  const pendingCount = total - reconciledCount;
+  const countText = `across ${loaded ? total : '…'} ${list.narrowed ? 'matching ' : ''}company expenses`;
   const selectCls =
     'px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6E1D1D]/20 focus:border-[#6E1D1D] text-slate-700 font-medium transition-colors';
 
@@ -136,16 +104,16 @@ export default function ExpensesPage() {
     <RequireAuth permission="finance.view_payments">
       <PaymentsShell
         active="expenses"
-        refreshKey={`${expenses.length}:${totalAmount}`}
+        refreshKey={list.version}
         actions={
           <>
             <button
-              onClick={handleRefresh}
-              disabled={loading}
+              onClick={list.refresh}
+              disabled={list.loading}
               className="p-2 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg shadow-2xs transition-colors"
               title="Refresh"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${list.loading ? 'animate-spin' : ''}`} />
             </button>
             {canRecord && (
               <button
@@ -164,7 +132,7 @@ export default function ExpensesPage() {
           <PaymentStatCard
             label="Total Spent"
             value={formatPaise(totalAmount)}
-            hint={loaded ? `across ${expenses.length} company expenses` : 'across … company expenses'}
+            hint={countText}
             icon={<FileText className="h-4 w-4" />}
             loading={!loaded}
           />
@@ -199,20 +167,21 @@ export default function ExpensesPage() {
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Search item, paid to, bill..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search item, paid to, bill, amount..."
+                  maxLength={100}
+                  value={list.search}
+                  onChange={(e) => list.setSearch(e.target.value)}
                   className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6E1D1D]/20 focus:border-[#6E1D1D] text-slate-900 transition-colors"
                 />
               </div>
 
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={selectCls}>
+              <select value={list.filters.status} onChange={(e) => list.setFilter('status', e.target.value)} className={selectCls}>
                 <option value="all">All Statuses</option>
                 <option value="reconciled">Reconciled</option>
                 <option value="pending">Pending Audit</option>
               </select>
 
-              <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={selectCls}>
+              <select value={list.filters.category} onChange={(e) => list.setFilter('category', e.target.value)} className={selectCls}>
                 <option value="all">All Categories</option>
                 {EXPENSE_CATEGORIES.map((c) => (
                   <option key={c.value} value={c.value}>
@@ -220,7 +189,8 @@ export default function ExpensesPage() {
                   </option>
                 ))}
                 {/* Categories typed in by hand on saved expenses */}
-                {Array.from(new Set(expenses.map((e) => e.category).filter((c) => !isPresetCategory(c))))
+                {(list.result?.categories ?? [])
+                  .filter((c) => !isPresetCategory(c))
                   .sort((a, b) => a.localeCompare(b))
                   .map((c) => (
                     <option key={`custom-${c}`} value={c}>
@@ -229,7 +199,7 @@ export default function ExpensesPage() {
                   ))}
               </select>
 
-              <select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)} className={selectCls}>
+              <select value={list.filters.method} onChange={(e) => list.setFilter('method', e.target.value)} className={selectCls}>
                 <option value="all">All Methods</option>
                 <option value="bank_transfer">Bank Transfer</option>
                 <option value="upi">UPI</option>
@@ -256,17 +226,19 @@ export default function ExpensesPage() {
                   <th className="px-4 sm:px-5 py-3 text-center">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {!loaded ? (
+              <tbody className={`divide-y divide-slate-100 transition-opacity ${list.stale ? 'opacity-50' : ''}`}>
+                {!loaded && !list.error ? (
                   <TableSkeletonRows cols={10} />
-                ) : filtered.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="px-5 py-8 text-center text-slate-400">
-                      No expense records found
-                    </td>
-                  </tr>
+                ) : list.error || expenses.length === 0 ? (
+                  <TableMessageRow
+                    cols={10}
+                    emptyText="No expense records found"
+                    error={list.error}
+                    onRetry={list.refresh}
+                    onClear={list.narrowed ? list.clear : undefined}
+                  />
                 ) : (
-                  filtered.map((exp) => (
+                  expenses.map((exp) => (
                     <tr key={exp.id} className="hover:bg-slate-50/80 transition-colors cursor-pointer group" onClick={() => setSelected(exp)}>
                       <td className="px-4 sm:px-5 py-3.5 whitespace-nowrap font-medium text-slate-900">{formatDate(exp.paidAt)}</td>
                       <td className="px-4 sm:px-5 py-3.5">
@@ -340,6 +312,14 @@ export default function ExpensesPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            page={list.page}
+            pageSize={list.pageSize}
+            total={list.result?.total ?? 0}
+            onPageChange={list.setPage}
+            onPageSizeChange={list.setPageSize}
+            disabled={list.loading}
+          />
         </div>
 
         <ExpenseModal
@@ -349,7 +329,7 @@ export default function ExpensesPage() {
             setShowModal(false);
             setEditing(null);
           }}
-          onSuccess={fetchExpenses}
+          onSuccess={list.refresh}
         />
         <ExpenseDetailModal expense={selected} onClose={() => setSelected(null)} />
       </PaymentsShell>

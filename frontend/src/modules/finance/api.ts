@@ -28,6 +28,7 @@ export const financeApi = {
     reconciled?: boolean;
     search?: string;
     page?: number;
+    /** Rows per page, at most 100. */
     limit?: number;
   } = {}): Promise<PaginatedList<PaymentIn>> {
     const searchParams = new URLSearchParams();
@@ -38,7 +39,7 @@ export const financeApi = {
     if (params.reconciled !== undefined) searchParams.set('reconciled', String(params.reconciled));
     if (params.search) searchParams.set('search', params.search);
     if (params.page) searchParams.set('page', String(params.page));
-    if (params.limit) searchParams.set('limit', String(params.limit));
+    if (params.limit) searchParams.set('pageSize', String(params.limit));
 
     const qs = searchParams.toString();
     return api.get<PaginatedList<PaymentIn>>(`/api/finance/payments-in${qs ? `?${qs}` : ''}`);
@@ -93,6 +94,7 @@ export const financeApi = {
     reconciled?: boolean;
     search?: string;
     page?: number;
+    /** Rows per page, at most 100. */
     limit?: number;
   } = {}): Promise<PaginatedList<PaymentOut>> {
     const searchParams = new URLSearchParams();
@@ -105,7 +107,7 @@ export const financeApi = {
     if (params.reconciled !== undefined) searchParams.set('reconciled', String(params.reconciled));
     if (params.search) searchParams.set('search', params.search);
     if (params.page) searchParams.set('page', String(params.page));
-    if (params.limit) searchParams.set('limit', String(params.limit));
+    if (params.limit) searchParams.set('pageSize', String(params.limit));
 
     const qs = searchParams.toString();
     return api.get<PaginatedList<PaymentOut>>(`/api/finance/payments-out${qs ? `?${qs}` : ''}`);

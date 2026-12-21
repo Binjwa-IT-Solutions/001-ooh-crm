@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import { financeApi } from '@/modules/finance/api';
 import type { PaymentIn } from '@/modules/finance/types';
 import { RecentPaymentsTable } from '@/modules/finance/components/RecentPaymentsTable';
@@ -8,17 +8,26 @@ import { PaymentInModal } from '@/modules/finance/components/PaymentInModal';
 import { CampaignDetailModal } from '@/modules/finance/components/CampaignDetailModal';
 import { PaymentInDetailModal } from '@/modules/finance/components/PaymentInDetailModal';
 import { formatPaise } from '@/modules/finance/utils/formatters';
+import { usePagedList, type PagedQuery } from '@/modules/finance/hooks/use-paged-list';
+import { Pagination } from '@/shared/ui/pagination';
 import { RequireAuth } from '@/shared/auth/require-auth';
 import { useAuth } from '@/shared/auth/auth-context';
 import {
   PaymentsShell,
   PaymentStatCard,
-  readPaymentsCache,
-  writePaymentsCache,
 } from '@/modules/finance/components/PaymentsShell';
 import { RefreshCw, Plus, CheckCircle, Clock, FileText } from 'lucide-react';
 
-type InCache = { payments: PaymentIn[]; totalAmount: number };
+// Constants, so the list is only loaded again when the search, filters or page change.
+const DEFAULT_FILTERS = { method: 'all', status: 'all' };
+const loadPayments = ({ page, pageSize, search, filters }: PagedQuery<typeof DEFAULT_FILTERS>) =>
+  financeApi.getPaymentsIn({
+    page,
+    limit: pageSize,
+    search: search || undefined,
+    method: filters.method === 'all' ? undefined : filters.method,
+    reconciled: filters.status === 'all' ? undefined : filters.status === 'reconciled',
+  });
 
 export default function PaymentsInPage() {
   const { user, hasPermission } = useAuth();
@@ -26,41 +35,18 @@ export default function PaymentsInPage() {
   const isTopAdmin = ['admin', 'manager'].includes(user?.role || '');
   const canEdit = (p: PaymentIn) => hasPermission('finance.update_payment') && (!p.reconciled || isTopAdmin);
   const canDelete = (p: PaymentIn) => hasPermission('finance.delete_payment') && (!p.reconciled || isTopAdmin);
-  // Start from the last loaded data (if any) so switching tabs doesn't flash zeros.
-  const [cached] = useState(() => readPaymentsCache<InCache>('in'));
-  const [payments, setPayments] = useState<PaymentIn[]>(cached?.payments ?? []);
-  const [totalAmount, setTotalAmount] = useState(cached?.totalAmount ?? 0);
-  const [loaded, setLoaded] = useState(!!cached);
-  const [loading, setLoading] = useState(true);
+  const list = usePagedList('in', loadPayments, DEFAULT_FILTERS);
+  const payments = list.result?.payments ?? [];
+  const loaded = !!list.result;
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<PaymentIn | null>(null);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [selectedPayment, setSelectedPayment] = useState<PaymentIn | null>(null);
 
-  const fetchPayments = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await financeApi.getPaymentsIn({ limit: 100 });
-      const next = { payments: res.payments || [], totalAmount: res.totalAmount || 0 };
-      writePaymentsCache('in', next);
-      setPayments(next.payments);
-      setTotalAmount(next.totalAmount);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-      setLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchPayments();
-  }, [fetchPayments]);
-
   const handleReconcile = async (id: string) => {
     try {
       await financeApi.reconcilePaymentIn(id);
-      fetchPayments();
+      list.refresh();
     } catch (err: any) {
       alert(err?.message || 'Failed to reconcile payment');
     }
@@ -76,29 +62,33 @@ export default function PaymentsInPage() {
       return;
     try {
       await financeApi.deletePaymentIn(p.id || p._id!);
-      fetchPayments();
+      list.refresh();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to delete payment');
     }
   };
 
-  const reconciledCount = payments.filter((p) => p.reconciled).length;
-  const pendingCount = payments.length - reconciledCount;
+  // For everything that matches the search and filters, not only this page.
+  const total = list.result?.total ?? 0;
+  const totalAmount = list.result?.totalAmount ?? 0;
+  const reconciledCount = list.result?.reconciledCount ?? 0;
+  const pendingCount = total - reconciledCount;
+  const countText = `across ${loaded ? total : '…'} ${list.narrowed ? 'matching ' : ''}client payments`;
 
   return (
     <RequireAuth permission="finance.view_payments">
       <PaymentsShell
         active="in"
-        refreshKey={totalAmount}
+        refreshKey={list.version}
         actions={
           <>
             <button
-              onClick={fetchPayments}
-              disabled={loading}
+              onClick={list.refresh}
+              disabled={list.loading}
               className="p-2 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg shadow-2xs transition-colors"
               title="Refresh"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${list.loading ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={() => setShowModal(true)}
@@ -115,7 +105,7 @@ export default function PaymentsInPage() {
         <PaymentStatCard
           label="Total Received"
           value={formatPaise(totalAmount)}
-          hint={loaded ? `across ${payments.length} client payments` : 'across … client payments'}
+          hint={countText}
           icon={<FileText className="h-4 w-4" />}
           loading={!loaded}
         />
@@ -139,8 +129,19 @@ export default function PaymentsInPage() {
 
       {/* Ledger Table */}
       <RecentPaymentsTable
-        loading={!loaded}
+        loading={!loaded && !list.error}
         payments={payments}
+        controls={list}
+        footer={
+          <Pagination
+            page={list.page}
+            pageSize={list.pageSize}
+            total={list.result?.total ?? 0}
+            onPageChange={list.setPage}
+            onPageSizeChange={list.setPageSize}
+            disabled={list.loading}
+          />
+        }
         onNewPayment={() => setShowModal(true)}
         onViewDetails={(p) => setSelectedPayment(p)}
         onReconcile={handleReconcile}
@@ -158,7 +159,7 @@ export default function PaymentsInPage() {
           setShowModal(false);
           setEditing(null);
         }}
-        onSuccess={fetchPayments}
+        onSuccess={list.refresh}
       />
 
       <PaymentInDetailModal

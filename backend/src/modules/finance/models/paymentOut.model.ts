@@ -165,6 +165,8 @@ paymentOutSchema.index({ vendorId: 1, paidAt: -1 });
 paymentOutSchema.index({ category: 1, paidAt: -1 });
 paymentOutSchema.index({ 'allocations.poId': 1 });
 paymentOutSchema.index({ 'allocations.campaignId': 1 });
+// The Payments list: newest first, page by page.
+paymentOutSchema.index({ deletedAt: 1, paidAt: -1, createdAt: -1, _id: -1 });
 
 export const PaymentOut =
   (mongoose.models.PaymentOut as mongoose.Model<IPaymentOut>) ??

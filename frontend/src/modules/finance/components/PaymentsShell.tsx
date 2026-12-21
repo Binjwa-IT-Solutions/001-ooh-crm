@@ -151,6 +151,39 @@ export function PaymentStatCard({
   );
 }
 
+/** The row shown in place of the entries: load failed, nothing matches, or nothing yet. */
+export function TableMessageRow({
+  cols,
+  emptyText,
+  error,
+  onRetry,
+  onClear,
+}: {
+  cols: number;
+  /** Text when the list itself is empty. */
+  emptyText: string;
+  error?: string | null;
+  onRetry?: () => void;
+  /** Given when a search or filter is on: offers to clear it. */
+  onClear?: () => void;
+}) {
+  const action = error ? onRetry : onClear;
+  return (
+    <tr>
+      <td colSpan={cols} className="px-5 py-8 text-center text-slate-500">
+        <p className={error ? 'text-red-700' : undefined}>
+          {error || (onClear ? 'Nothing in the full list matches this search and filters.' : emptyText)}
+        </p>
+        {action && (
+          <button type="button" onClick={action} className="mt-2 font-semibold text-[#6E1D1D] hover:underline">
+            {error ? 'Try again' : 'Clear search and filters'}
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+
 /** Placeholder rows shown while a tab loads for the first time, so the table doesn't jump. */
 export function TableSkeletonRows({ cols, rows = 6 }: { cols: number; rows?: number }) {
   return (

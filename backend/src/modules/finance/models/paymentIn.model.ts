@@ -151,6 +151,8 @@ paymentInSchema.index({ campaignId: 1, recordedAt: -1 });
 paymentInSchema.index({ campaignId: 1, receivedAt: -1 });
 paymentInSchema.index({ 'allocations.invoiceId': 1 });
 paymentInSchema.index({ 'allocations.campaignId': 1 });
+// The Payments list: newest first, page by page.
+paymentInSchema.index({ deletedAt: 1, receivedAt: -1, createdAt: -1, _id: -1 });
 
 export const PaymentIn =
   (mongoose.models.PaymentIn as mongoose.Model<IPaymentIn>) ??
