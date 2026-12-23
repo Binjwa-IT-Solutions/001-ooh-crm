@@ -208,6 +208,18 @@ export interface ExpenseItem {
   total: number;
 }
 
+export interface ExpenseBillFile {
+  key: string;
+  name: string;
+  size: number;
+  contentType: string;
+  url: string;
+}
+
+/** What the server accepts as a bill. */
+export const BILL_ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp';
+export const MAX_BILL_FILES = 5;
+
 export interface Expense {
   id: string;
   title: string;
@@ -230,6 +242,8 @@ export interface Expense {
   transactionId: string;
   notes: string;
   recordedByName: string;
+  /** Optional scans / photos of the bill. */
+  billFiles: ExpenseBillFile[];
   recordedAt: string;
   reconciled: boolean;
   reconciledAt: string | null;
@@ -335,5 +349,14 @@ export const expensesApi = {
   },
   remove(id: string) {
     return api.delete<{ success: boolean; message: string }>(`/api/finance/expenses/${id}`);
+  },
+  /** Attach the bill photo / PDF (optional). */
+  uploadBill(id: string, files: File[]) {
+    const form = new FormData();
+    for (const f of files) form.append('files', f);
+    return api.post<{ message: string; expense: Expense }>(`/api/finance/expenses/${id}/bill`, form);
+  },
+  removeBill(id: string, key: string) {
+    return api.delete<{ message: string; expense: Expense }>(`/api/finance/expenses/${id}/bill?key=${encodeURIComponent(key)}`);
   },
 };

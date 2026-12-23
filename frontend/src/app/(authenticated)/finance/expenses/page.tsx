@@ -16,6 +16,7 @@ import {
 import { formatPaise, formatDate } from '@/modules/finance/utils/formatters';
 import { usePagedList, type PagedQuery } from '@/modules/finance/hooks/use-paged-list';
 import { Pagination } from '@/shared/ui/pagination';
+import { openProtectedFile } from '@/shared/api/open-file';
 import { RequireAuth } from '@/shared/auth/require-auth';
 import { useAuth } from '@/shared/auth/auth-context';
 
@@ -268,6 +269,18 @@ export default function ExpensesPage() {
                       <td className="px-4 sm:px-5 py-3.5 whitespace-nowrap">{getMethodBadge(exp.method)}</td>
                       <td className="px-4 sm:px-5 py-3.5 max-w-[220px]">
                         <div className="font-mono text-[11px] text-slate-500">{exp.transactionId || '—'}</div>
+                        {exp.billFiles?.map((f) => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            onClick={() => f.url && openProtectedFile(f.url)}
+                            className="mt-0.5 flex max-w-full items-center gap-1 text-[11px] font-medium text-[#6E1D1D] hover:underline"
+                            title={`Open bill: ${f.name}`}
+                          >
+                            <FileText className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{f.name}</span>
+                          </button>
+                        ))}
                         {exp.notes && (
                           <div className="text-[11px] text-slate-500 line-clamp-2" title={exp.notes}>
                             {exp.notes}
