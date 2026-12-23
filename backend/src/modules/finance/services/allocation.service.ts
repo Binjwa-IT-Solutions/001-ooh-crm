@@ -188,7 +188,7 @@ export async function sumPaidByBill(
 }
 
 /** Bill filter for a client party key (the ledger's clientKey). */
-function invoiceFilterForKey(key: string): Record<string, unknown> | null {
+export function invoiceFilterForKey(key: string): Record<string, unknown> | null {
   if (key.startsWith('c:name:')) {
     const name = key.slice('c:name:'.length);
     if (!name) return null;
@@ -267,7 +267,7 @@ export async function reallocateClient(
       ...(allIds.length ? [{ partyKey: { $in: [null, ''] }, invoiceId: { $in: allIds } }] : []),
     ],
   })
-    .select('amount receivedAt createdAt allocations invoiceId campaignId partyKey partyName')
+    .select('amount tdsAmount receivedAt createdAt allocations invoiceId campaignId partyKey partyName')
     .lean();
 
   const result = allocateFifo(
@@ -278,7 +278,13 @@ export async function reallocateClient(
       total: Number(i.totalAmount) || 0,
       campaignId: i.campaignId ? String(i.campaignId) : null,
     })),
-    payments.map((p) => ({ id: String(p._id), date: p.receivedAt, createdAt: p.createdAt, amount: Number(p.amount) || 0 })),
+    // The bills are settled by what reached the bank plus the TDS the client held back.
+    payments.map((p) => ({
+      id: String(p._id),
+      date: p.receivedAt,
+      createdAt: p.createdAt,
+      amount: (Number(p.amount) || 0) + (Number(p.tdsAmount) || 0),
+    })),
   );
 
   const touchedCampaigns = new Set<string>();
@@ -360,7 +366,7 @@ export async function clientOutstanding(key: string): Promise<PartyOutstanding> 
     Invoice.find({ ...filter, type: 'sales_invoice', isDeleted: false, status: { $ne: 'Cancelled' } })
       .select('invoiceNumber invoiceDate dueDate totalAmount amountReceived balanceAmount campaignId partyName')
       .lean(),
-    PaymentIn.find({ deletedAt: null, partyKey: key }).select('amount allocations').lean(),
+    PaymentIn.find({ deletedAt: null, partyKey: key }).select('amount tdsAmount allocations').lean(),
   ]);
   const bills = sortBills(
     invoices.map((i) => ({
@@ -377,7 +383,8 @@ export async function clientOutstanding(key: string): Promise<PartyOutstanding> 
     .filter((b) => b.balance > 0)
     .map((b) => ({ ...b, date: isoOrNull(b.date as Date) }));
   const advance = payments.reduce(
-    (s, p) => s + Math.max(0, (p.amount || 0) - ((p.allocations as any[]) || []).reduce((t, a) => t + (a.amount || 0), 0)),
+    (s, p) =>
+      s + Math.max(0, (p.amount || 0) + (p.tdsAmount || 0) - ((p.allocations as any[]) || []).reduce((t, a) => t + (a.amount || 0), 0)),
     0,
   );
   return {

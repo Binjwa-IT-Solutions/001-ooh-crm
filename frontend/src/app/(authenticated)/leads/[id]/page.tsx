@@ -441,7 +441,7 @@ export default function LeadDetailPage() {
   // A Sales Manager opening a lead held by someone on their team: view only.
   const holderId = String(lead.assignedTo?._id || lead.assignedTo?.id || lead.assignedTo || '');
   const isTeamMemberLead =
-    user?.role?.toLowerCase() === 'sales_manager' && Boolean(holderId) && holderId !== String(user?.id);
+    ['sales_manager', 'sales_team_lead'].includes(user?.role?.toLowerCase() ?? '') && Boolean(holderId) && holderId !== String(user?.id);
 
   const availableNextStatuses: LeadStatus[] = isManagerOrAdmin
     ? ALL_STATUSES.filter((s) => s !== lead.status)
@@ -2437,12 +2437,16 @@ export default function LeadDetailPage() {
                     { value: '', label: '-- Unassigned (Move to Unclaimed Pool) --' },
                     ...agentsList
                       .filter((agent) =>
-                        ['sales_agent', 'sales_manager', 'manager', 'admin'].includes(agent.role.toLowerCase()),
+                        ['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager', 'manager', 'admin'].includes(agent.role.toLowerCase()),
                       )
                       .map((agent) => {
                         const roleLabel =
                           agent.role.toLowerCase() === 'sales_agent'
                             ? 'Sales Executive'
+                            : agent.role.toLowerCase() === 'senior_sales_executive'
+                            ? 'Senior Sales Executive'
+                            : agent.role.toLowerCase() === 'sales_team_lead'
+                            ? 'Team Lead'
                             : agent.role.toLowerCase() === 'sales_manager'
                             ? 'Sales Manager'
                             : agent.role.toLowerCase() === 'manager'

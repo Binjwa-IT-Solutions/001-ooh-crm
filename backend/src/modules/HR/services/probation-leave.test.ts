@@ -14,7 +14,7 @@ test('leave starting during probation is outside the allocated pool; after it en
 
 /** No leave balance during probation: credit starts when probation ends. */
 
-const monthly = { quotaPeriod: 'Monthly' as const, quotaDays: 1, carryForward: false, maxCarryForward: 0, carryForwardExpiryMonths: null };
+const monthly = { quotaPeriod: 'Monthly' as const, quotaDays: 1, carryForward: false, maxCarryForward: 0, carryForwardExpiryMonths: null, maxBalance: 0 };
 const asOf = new Date(2026, 11, 3); // 3 Dec 2026
 
 test('not on probation: leave counts from the joining date (unchanged)', () => {

@@ -17,6 +17,7 @@ import { getCompanyProfile } from '../../settings/company-profile.js';
  * purchase orders / invoices for (or paid). From our side of the books:
  *   Sales Invoice     → Debit  (the client owes us)
  *   Receipt           → Credit (the client paid us)
+ *   TDS               → Credit (tax the client held back and paid to the government for us)
  *   Purchase Invoice  → Credit (we owe the vendor)
  *   Payment           → Debit  (we paid the vendor)
  * Proforma Invoices and Purchase Orders are listed for reference but are not bills:
@@ -25,7 +26,7 @@ import { getCompanyProfile } from '../../settings/company-profile.js';
  * Amounts are rupees with 2 decimals. Cancelled documents are left out.
  */
 
-export type VchType = 'Sales Invoice' | 'Proforma Invoice' | 'Purchase Order' | 'Purchase Invoice' | 'Receipt' | 'Payment';
+export type VchType = 'Sales Invoice' | 'Proforma Invoice' | 'Purchase Order' | 'Purchase Invoice' | 'Receipt' | 'TDS' | 'Payment';
 export type PartyKind = 'client' | 'vendor';
 
 export interface LedgerEntry {
@@ -187,6 +188,19 @@ export function buildLedger(src: LedgerSource): Map<string, PartyAcc> {
       credit: rupees(Number(pay.amount) || 0),
       counted: true,
     });
+    // TDS the client deducted: also credited (it settles the bills), as its own line.
+    if (Number(pay.tdsAmount) > 0) {
+      p.entries.push({
+        id: `${pay._id}-tds`,
+        date: istDay(pay.receivedAt),
+        particulars: `TDS deducted by party${pay.tdsRate ? ` @ ${pay.tdsRate}%` : ''} (TDS Receivable)`,
+        vchType: 'TDS',
+        vchNo: `TDS-${String(pay._id).slice(-6).toUpperCase()}`,
+        debit: 0,
+        credit: rupees(Number(pay.tdsAmount) || 0),
+        counted: true,
+      });
+    }
   }
 
   // Vendors: purchase orders + purchase invoices (rupees).
@@ -296,7 +310,7 @@ async function loadSource(): Promise<LedgerSource> {
     PaymentOut.find({ deletedAt: null }).select('vendorId amount paidAt method transactionId vendorInvoice partyKey allocations').lean(),
   ]);
   const paymentsIn = await PaymentIn.find({ deletedAt: null })
-    .select('invoiceId clientId amount receivedAt method transactionId partyKey partyName allocations')
+    .select('invoiceId clientId amount tdsAmount tdsRate receivedAt method transactionId partyKey partyName allocations')
     .lean();
 
   const vendorIds = [...new Set([...purchases.map((p) => String(p.vendorId)), ...paymentsOut.map((p) => String(p.vendorId))])]

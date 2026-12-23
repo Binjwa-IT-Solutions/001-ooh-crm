@@ -392,7 +392,7 @@ export class MarketingService {
   static async getTeamMembers(ctx: RequestContext): Promise<any[]> {
     // People tasks can be assigned to: the Marketing roles, plus admin / General
     // Manager and legacy "employee" marketing staff. Never Sales, Ops, Finance or HR.
-    const excludedRoles = ['sales_agent', 'sales_manager', 'ops', 'ops_manager', 'finance', 'hr'];
+    const excludedRoles = ['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager', 'ops', 'ops_manager', 'finance', 'hr'];
     // A Marketing Manager assigns within their own team; an executive only to self.
     const visible = await marketingVisibleUserIds(ctx);
 

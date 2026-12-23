@@ -1006,7 +1006,7 @@ test('Team Leads: a Sales Manager sees only leads held by their direct reports',
   const origFind = Lead.find;
   const origCount = Lead.countDocuments;
   const origScoped = employeeService.getScopedUserIds;
-  const origReports = employeeService.getDirectReportUserIds;
+  const origReports = employeeService.getSalesTeamUserIds;
   const queries: any[] = [];
   const REPORT_A = '64b7f9a1c2d3e4f5a6b7c802';
   const REPORT_B = '64b7f9a1c2d3e4f5a6b7c803';
@@ -1019,7 +1019,7 @@ test('Team Leads: a Sales Manager sees only leads held by their direct reports',
   };
   (Lead as any).countDocuments = () => ({ exec: async () => 0 });
   (employeeService as any).getScopedUserIds = async () => [];
-  (employeeService as any).getDirectReportUserIds = async () => [REPORT_A, REPORT_B];
+  (employeeService as any).getSalesTeamUserIds = async () => [REPORT_A, REPORT_B];
   const salesManager = { user: { id: '64b7f9a1c2d3e4f5a6b7c801', role: 'sales_manager' } } as any;
 
   try {
@@ -1039,7 +1039,7 @@ test('Team Leads: a Sales Manager sees only leads held by their direct reports',
     Lead.find = origFind;
     Lead.countDocuments = origCount;
     (employeeService as any).getScopedUserIds = origScoped;
-    (employeeService as any).getDirectReportUserIds = origReports;
+    (employeeService as any).getSalesTeamUserIds = origReports;
   }
 });
 

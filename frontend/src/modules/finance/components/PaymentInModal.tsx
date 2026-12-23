@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { financeApi, invoicesApi } from '../api';
-import type { PartyOutstanding, PaymentIn, PaymentMethod } from '../types';
+import type { PartyOutstanding, PaymentIn, PaymentMethod, TdsPreview } from '../types';
 import { formatPaiseAmount, toDateInput } from '../utils/formatters';
 import { AllocationPreview, EditAllocationNote, OutstandingCard, PartyPicker, clientPartyKey } from './PartyPaymentParts';
 
@@ -25,6 +25,8 @@ interface PaymentInModalProps {
   };
 }
 
+const TDS_RATES = [1, 2, 5, 10];
+
 const today = () => new Date().toISOString().slice(0, 10);
 
 /**
@@ -42,6 +44,13 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
   const [method, setMethod] = useState<PaymentMethod>('bank_transfer');
   const [transactionId, setTransactionId] = useState('');
   const [notes, setNotes] = useState('');
+  // TDS the client deducted before paying
+  const [tdsOn, setTdsOn] = useState(false);
+  const [tdsRateSel, setTdsRateSel] = useState('2'); // '1'|'2'|'5'|'10'|'custom'
+  const [tdsCustom, setTdsCustom] = useState('');
+  const [tdsEdited, setTdsEdited] = useState(false);
+  const [tdsRupees, setTdsRupees] = useState('');
+  const [tdsPreview, setTdsPreview] = useState<TdsPreview | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,6 +65,14 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
     setMethod(payment?.method ?? 'bank_transfer');
     setTransactionId(payment?.transactionId ?? '');
     setNotes(payment?.notes ?? '');
+    const hasTds = !!payment && (payment.tdsAmount ?? 0) > 0;
+    const r = payment?.tdsRate ?? 0;
+    setTdsOn(hasTds);
+    setTdsRateSel(hasTds ? (TDS_RATES.includes(r) ? String(r) : 'custom') : '2');
+    setTdsCustom(hasTds && !TDS_RATES.includes(r) ? String(r) : '');
+    setTdsEdited(false);
+    setTdsRupees(hasTds ? String((payment!.tdsAmount ?? 0) / 100) : '');
+    setTdsPreview(null);
     setError(null);
   }, [isOpen, invoiceId, payment]);
 
@@ -78,12 +95,53 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
     const key = party.key;
     financeApi
       .getClientOutstanding(party.key)
-      .then((res) => !cancelled && setFetched({ ...res, key }))
+      .then((res) => {
+        if (cancelled) return;
+        setFetched({ ...res, key });
+        // Pre-select the % this client's type usually deducts (still changeable).
+        const r = res.suggestedTdsRate;
+        if (r == null) return;
+        setTdsRateSel(TDS_RATES.includes(r) ? String(r) : 'custom');
+        setTdsCustom(TDS_RATES.includes(r) ? '' : String(r));
+      })
       .catch(() => !cancelled && setFailedKey(key));
     return () => {
       cancelled = true;
     };
   }, [isOpen, party, payment]);
+
+  const tdsRatePct = tdsRateSel === 'custom' ? parseFloat(tdsCustom) || 0 : Number(tdsRateSel);
+  const bankPaise = Math.round((parseFloat(amountRupees) || 0) * 100);
+  const manualTdsPaise = tdsEdited ? Math.round((parseFloat(tdsRupees) || 0) * 100) : undefined;
+  const previewKey = party?.key;
+  const paymentId = payment ? payment.id || payment._id : undefined;
+
+  // Server works out the TDS on each bill's taxable share (debounced).
+  useEffect(() => {
+    if (!isOpen || !tdsOn || !previewKey || !(bankPaise > 0)) return;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      financeApi
+        .previewTds({
+          partyKey: previewKey,
+          amount: bankPaise,
+          receivedAt: receivedAt ? new Date(receivedAt).toISOString() : undefined,
+          tdsRate: tdsRatePct,
+          ...(manualTdsPaise != null && { tdsAmount: manualTdsPaise }),
+          paymentId,
+        })
+        .then((p) => {
+          if (cancelled) return;
+          setTdsPreview(p);
+          if (!tdsEdited) setTdsRupees(String(p.tdsAmount / 100));
+        })
+        .catch(() => !cancelled && setTdsPreview(null));
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [isOpen, tdsOn, previewKey, bankPaise, receivedAt, tdsRatePct, manualTdsPaise, tdsEdited, paymentId]);
 
   const loadParties = useCallback(
     (search?: string) => financeApi.getClientParties(search).then((r) => r.parties || []),
@@ -98,6 +156,12 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
 
   const rupees = parseFloat(amountRupees);
   const amountPaise = Number.isFinite(rupees) ? Math.round(rupees * 100) : 0;
+  const livePreview = tdsOn && amountPaise > 0 ? tdsPreview : null;
+  const tdsPaise = tdsOn ? (livePreview?.tdsAmount ?? manualTdsPaise ?? 0) : 0;
+  const settledPaise = amountPaise + tdsPaise;
+  const tdsFields = tdsOn
+    ? { tdsRate: tdsRatePct, ...(tdsEdited && { tdsAmount: manualTdsPaise ?? 0 }) }
+    : { tdsRate: 0, tdsAmount: 0 };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,6 +190,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
           method,
           transactionId: method === 'cash' ? '' : transactionId.trim(),
           notes: notes.trim(),
+          ...tdsFields,
         });
         onSuccess();
         onClose();
@@ -138,6 +203,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
         method,
         transactionId: method === 'cash' ? undefined : transactionId.trim() || undefined,
         notes: notes.trim() || undefined,
+        ...(tdsOn && tdsFields),
       });
       onSuccess();
       onClose();
@@ -231,7 +297,96 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
                 className="w-full pl-9 pr-3 py-2 text-sm font-semibold font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#6E1D1D] focus:border-[#6E1D1D] text-slate-900 transition-colors disabled:bg-slate-50"
               />
             </div>
-            {outstanding && <AllocationPreview bills={outstanding.bills} amount={amountPaise} />}
+            {!tdsOn && outstanding && <AllocationPreview bills={outstanding.bills} amount={amountPaise} />}
+          </div>
+
+          {/* TDS deducted by the party */}
+          <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+              <input type="checkbox" checked={tdsOn} onChange={(e) => setTdsOn(e.target.checked)} disabled={!party} />
+              TDS deducted by party
+              <span className="font-normal text-slate-500">(kept as TDS Receivable for 26AS / AIS)</span>
+            </label>
+            {tdsOn && (
+              <div className="mt-3 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">TDS %</label>
+                    <select
+                      value={tdsRateSel}
+                      onChange={(e) => {
+                        setTdsRateSel(e.target.value);
+                        setTdsEdited(false);
+                      }}
+                      className={field}
+                    >
+                      {TDS_RATES.map((r) => (
+                        <option key={r} value={r}>
+                          {r}%
+                        </option>
+                      ))}
+                      <option value="custom">Custom…</option>
+                    </select>
+                    {tdsRateSel === 'custom' && (
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="any"
+                        placeholder="%"
+                        value={tdsCustom}
+                        onChange={(e) => {
+                          setTdsCustom(e.target.value);
+                          setTdsEdited(false);
+                        }}
+                        className={`${field} mt-1.5`}
+                      />
+                    )}
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      TDS amount (₹) <span className="font-normal text-slate-400">auto, editable</span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={tdsRupees}
+                      onChange={(e) => {
+                        setTdsEdited(true);
+                        setTdsRupees(e.target.value);
+                      }}
+                      className={`${field} font-mono`}
+                    />
+                    {tdsEdited && (
+                      <button
+                        type="button"
+                        onClick={() => setTdsEdited(false)}
+                        className="mt-1 text-[11px] font-semibold text-[#6E1D1D] hover:underline"
+                      >
+                        Recalculate from %
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <dl className="grid grid-cols-3 gap-2 text-[11px]">
+                  <div className="rounded-md bg-white border border-slate-200 p-2">
+                    <dt className="text-slate-500">Net bank received</dt>
+                    <dd className="font-semibold font-mono text-slate-900">{formatPaiseAmount(amountPaise)}</dd>
+                  </div>
+                  <div className="rounded-md bg-white border border-slate-200 p-2">
+                    <dt className="text-slate-500">TDS{livePreview ? ` on ${formatPaiseAmount(livePreview.base)}` : ''}</dt>
+                    <dd className="font-semibold font-mono text-amber-700">{formatPaiseAmount(tdsPaise)}</dd>
+                  </div>
+                  <div className="rounded-md bg-white border border-slate-200 p-2">
+                    <dt className="text-slate-500">Bills settled</dt>
+                    <dd className="font-semibold font-mono text-emerald-700">{formatPaiseAmount(settledPaise)}</dd>
+                  </div>
+                </dl>
+                <p className="text-[11px] text-slate-500">TDS is on the amount without GST. Balance reduces by bank received + TDS.</p>
+                {outstanding && <AllocationPreview bills={outstanding.bills} amount={settledPaise} />}
+              </div>
+            )}
           </div>
 
           {/* Date & Method */}

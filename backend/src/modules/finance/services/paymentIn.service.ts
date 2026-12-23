@@ -10,6 +10,7 @@ import type { RequestContext } from '../../../core/context.js';
 import { amountFromSearch, containsRegex, listTotals, reconciledFilter } from './listQuery.js';
 import { Invoice } from '../models/invoice.model.js';
 import { clientOutstanding, reallocateClient, resyncClientPayment } from './allocation.service.js';
+import { previewTds } from './tds.service.js';
 import type {
   CreatePaymentInInput,
   CreatePartyPaymentInInput,
@@ -38,7 +39,16 @@ export interface PaymentInDto {
     id: string;
     name: string;
   } | null;
+  /** What reached the bank (paise). */
   amount: number;
+  /** TDS the client deducted (paise), % and the taxable value it was worked on. */
+  tdsAmount: number;
+  tdsRate: number;
+  tdsBase: number;
+  /** Bills settled by this payment: amount + tdsAmount. */
+  settled: number;
+  tdsMatched: boolean;
+  tdsMatchedAt?: string | null;
   receivedAt: string;
   method: string;
   transactionId?: string;
@@ -131,7 +141,7 @@ function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
     invoiceNumber: invoiceDoc?.invoiceNumber || allocations[0]?.invoiceNumber || '',
     partyKey: doc.partyKey || null,
     allocations,
-    advance: doc.partyKey ? Math.max(0, (doc.amount || 0) - allocatedTotal) : 0,
+    advance: doc.partyKey ? Math.max(0, (doc.amount || 0) + (doc.tdsAmount || 0) - allocatedTotal) : 0,
     campaignId: campaignIdStr,
     campaignCode: campaign?.campaignCode || '',
     campaignName: campaign?.name || '',
@@ -139,6 +149,12 @@ function toPaymentInDto(doc: IPaymentIn): PaymentInDto {
     clientName,
     client: clientIdStr ? { id: clientIdStr, name: clientName } : null,
     amount: doc.amount,
+    tdsAmount: doc.tdsAmount || 0,
+    tdsRate: doc.tdsRate || 0,
+    tdsBase: doc.tdsBase || 0,
+    settled: (doc.amount || 0) + (doc.tdsAmount || 0),
+    tdsMatched: Boolean(doc.tdsMatched),
+    tdsMatchedAt: iso(doc.tdsMatchedAt),
     receivedAt: (iso(doc.receivedAt) || new Date().toISOString()) as string,
     method: doc.method,
     transactionId: doc.transactionId || '',
@@ -205,6 +221,20 @@ export const paymentInService = {
     }
     const partyId = input.partyKey.startsWith('c:') && !input.partyKey.startsWith('c:name:') ? input.partyKey.slice(2) : '';
     const isCash = input.method === 'cash';
+
+    // TDS the client deducted: worked out from the % (on the taxable value, GST left out)
+    // unless it was typed by hand.
+    const wantsTds = (input.tdsRate ?? 0) > 0 || (input.tdsAmount ?? 0) > 0;
+    const tds = wantsTds
+      ? await previewTds({
+          partyKey: input.partyKey,
+          amount: input.amount,
+          receivedAt: input.receivedAt,
+          tdsRate: input.tdsRate ?? 0,
+          tdsAmount: input.tdsAmount ?? null,
+        })
+      : null;
+
     const created = await PaymentIn.create({
       campaignId: null,
       clientId: partyId && Types.ObjectId.isValid(partyId) ? toObjectId(partyId) : null,
@@ -213,6 +243,9 @@ export const paymentInService = {
       partyName: party.name,
       allocations: [],
       amount: input.amount,
+      tdsAmount: tds?.tdsAmount ?? 0,
+      tdsRate: tds ? input.tdsRate ?? 0 : 0,
+      tdsBase: tds?.base ?? 0,
       receivedAt: input.receivedAt,
       method: input.method,
       transactionId: isCash ? '' : input.transactionId || '',
@@ -434,6 +467,37 @@ export const paymentInService = {
 
     if (input.amount !== undefined) payment.amount = input.amount;
     if (input.receivedAt !== undefined) payment.receivedAt = new Date(input.receivedAt);
+
+    // TDS: worked out again from the % (or taken as typed) for the new amount / date.
+    if (input.tdsRate !== undefined || input.tdsAmount !== undefined) {
+      if (!payment.partyKey) throw new ValidationError('TDS can only be set on a payment recorded for a client');
+      const rate = input.tdsRate ?? payment.tdsRate ?? 0;
+      if (rate > 0 || (input.tdsAmount ?? 0) > 0) {
+        const tds = await previewTds({
+          partyKey: payment.partyKey,
+          amount: payment.amount,
+          receivedAt: payment.receivedAt,
+          tdsRate: rate,
+          tdsAmount: input.tdsAmount ?? null,
+          paymentId: String(payment._id),
+        });
+        if (tds.tdsAmount !== (payment.tdsAmount || 0)) {
+          payment.tdsMatched = false;
+          payment.tdsMatchedAt = null;
+          payment.tdsMatchedBy = null;
+        }
+        payment.tdsAmount = tds.tdsAmount;
+        payment.tdsRate = rate;
+        payment.tdsBase = tds.base;
+      } else {
+        payment.tdsAmount = 0;
+        payment.tdsRate = 0;
+        payment.tdsBase = 0;
+        payment.tdsMatched = false;
+        payment.tdsMatchedAt = null;
+        payment.tdsMatchedBy = null;
+      }
+    }
     if (input.method !== undefined) {
       payment.method = input.method;
       if (input.method === 'cash') {
@@ -477,6 +541,21 @@ export const paymentInService = {
     await resyncClientPayment(payment, ctx.user.id);
 
     return { success: true, message: 'Payment record deleted' };
+  },
+
+  /** Finance ticks (or unticks) that this payment's TDS shows in Form 26AS / AIS. */
+  async setTdsMatched(id: string, matched: boolean, ctx: RequestContext): Promise<PaymentInDto> {
+    if (!Types.ObjectId.isValid(id)) throw new NotFoundError('Payment not found');
+    const payment = await PaymentIn.findOne({ _id: toObjectId(id), deletedAt: null });
+    if (!payment) throw new NotFoundError('Payment not found');
+    if (!(payment.tdsAmount && payment.tdsAmount > 0)) throw new ValidationError('This payment has no TDS');
+
+    const emp = await Employee.findOne({ userId: toObjectId(ctx.user.id), deletedAt: null });
+    payment.tdsMatched = matched;
+    payment.tdsMatchedAt = matched ? new Date() : null;
+    payment.tdsMatchedBy = matched ? ((emp?._id ?? toObjectId(ctx.user.id)) as Types.ObjectId) : null;
+    await payment.save();
+    return loadPaymentInDto(payment._id);
   },
 
   /** Reconcile payment */

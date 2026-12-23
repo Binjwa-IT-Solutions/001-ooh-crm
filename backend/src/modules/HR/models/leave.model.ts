@@ -29,6 +29,11 @@ export interface ILeaveType extends BaseDocument {
    * (3 → by 31 March). null = they last the whole year.
    */
   carryForwardExpiryMonths: number | null;
+  /**
+   * Highest balance a person can hold (Monthly quotas). Credits that would push the running
+   * balance past it are lost; unused days roll into the next year on their own. 0 = no cap.
+   */
+  maxBalance: number;
   encashable: boolean;
   requiresDocument: boolean;
   status: 'Active' | 'Inactive';
@@ -44,6 +49,7 @@ const leaveTypeSchema = new Schema<ILeaveType>({
   carryForward: { type: Boolean, default: false },
   maxCarryForward: { type: Number, default: 0, min: 0 },
   carryForwardExpiryMonths: { type: Number, default: null, min: 1, max: 12 },
+  maxBalance: { type: Number, default: 0, min: 0 },
   encashable: { type: Boolean, default: false },
   requiresDocument: { type: Boolean, default: false },
   status: { type: String, enum: ['Active', 'Inactive'], default: 'Active' },
@@ -60,6 +66,7 @@ leaveTypeSchema.pre('validate', function syncAnnualQuota() {
   if (this.quotaPeriod === 'Unlimited') this.annualQuota = null;
   else if (this.quotaPeriod === 'Monthly') this.annualQuota = Math.round(this.quotaDays * 12 * 2) / 2;
   else this.annualQuota = this.quotaDays;
+  if (this.quotaPeriod !== 'Monthly') this.maxBalance = 0;
   if (!this.carryForward) {
     this.maxCarryForward = 0;
     this.carryForwardExpiryMonths = null;

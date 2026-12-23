@@ -207,7 +207,7 @@ export function TeamAttendanceView() {
   const { data: teamMembers } = useTeamMembers();
   const allEmployees: any[] = useMemo(() => teamMembers || [], [teamMembers]);
   // A department manager only ever has one department, so the filter would be noise.
-  const isDepartmentManager = ['sales_manager', 'ops_manager', 'marketing_manager'].includes(user?.role ?? '');
+  const isDepartmentManager = ['sales_manager', 'sales_team_lead', 'ops_manager', 'marketing_manager'].includes(user?.role ?? '');
 
   const attendanceQuery = useMemo(
     () => (isSingle ? { date: singleDate } : { fromDate, toDate }),

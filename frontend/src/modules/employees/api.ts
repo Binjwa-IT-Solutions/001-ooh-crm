@@ -6,6 +6,7 @@ import type {
   EmployeeListQuery,
   EmployeeListResponse,
   ManagerOption,
+  TeamLeadOptions,
   MemberCrmSummaryResponse,
   TeamHierarchyResponse,
 } from './types';
@@ -115,6 +116,11 @@ function toPayload(values: EmployeeFormValues): Record<string, unknown> {
     if (value && value.trim() !== '') payload[key] = value.trim();
   }
 
+  // Team Lead: the executives on their team (an empty list clears the team).
+  if (values.loginRole === 'sales_team_lead' && values.teamMemberIds) {
+    payload.teamMemberIds = values.teamMemberIds;
+  }
+
   // The user types rupees; the API's validator converts to integer paise.
   if (values.annualCtcRupees && values.annualCtcRupees.trim() !== '') {
     payload.annualCtc = Number(values.annualCtcRupees);
@@ -215,6 +221,11 @@ export const employeesApi = {
 
   managerOptions: () =>
     api.get<{ options: ManagerOption[] }>('/api/employees/manager-options').then((r) => r.options),
+
+  teamLeadOptions: (teamLeadId?: string) =>
+    api.get<TeamLeadOptions>(
+      `/api/employees/team-lead-options${teamLeadId ? `?teamLeadId=${encodeURIComponent(teamLeadId)}` : ''}`,
+    ),
 
   teams: (managerId?: string) => {
     const q = managerId ? `?managerId=${encodeURIComponent(managerId)}` : '';

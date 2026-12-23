@@ -188,6 +188,13 @@ router.get(
 );
 
 router.post(
+  '/payments-in/tds-preview',
+  requireAuth,
+  requirePermission('finance.create_payment_in'),
+  FinanceController.previewTds
+);
+
+router.post(
   '/payments-in',
   requireAuth,
   requirePermission('finance.create_payment_in'),
@@ -220,6 +227,13 @@ router.delete(
   requireAuth,
   requirePermission('finance.delete_payment'),
   FinanceController.deletePaymentIn
+);
+
+router.patch(
+  '/payments-in/:id/tds-match',
+  requireAuth,
+  requirePermission('finance.reconcile_payment'),
+  FinanceController.setTdsMatched
 );
 
 router.patch(
@@ -375,6 +389,14 @@ router.get(
   requireAuth,
   requirePermission('finance.view_reports'),
   FinanceController.getGstPurchaseReport
+);
+
+// Reports → TDS: TDS deducted by clients: ?from=YYYY-MM-DD&to=YYYY-MM-DD
+router.get(
+  '/reports/tds',
+  requireAuth,
+  requirePermission('finance.view_reports'),
+  FinanceController.getTdsReport
 );
 
 // Reports → Ledger: ?from=&to= optional (all time when left out)

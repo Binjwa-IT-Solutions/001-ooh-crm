@@ -297,6 +297,14 @@ export function isDepartmentManager(ctx: RequestContext): boolean {
 async function departmentTeam(ctx: RequestContext) {
   const department = departmentForRole(ctx.user.role);
   if (!department) return [];
+  if (ctx.user.role === 'sales_team_lead') {
+    // A Team Lead sees only their own team (their direct reports) and themselves.
+    const teamUserIds = [ctx.user.id, ...(await employeeService.getDirectReportUserIds(ctx.user.id))];
+    return Employee.find({ deletedAt: null, userId: { $in: teamUserIds } })
+      .select('fullName employeeCode department designation workEmail avatar status userId')
+      .sort({ fullName: 1 })
+      .lean();
+  }
   return Employee.find({
     deletedAt: null,
     $or: [{ department }, { userId: ctx.user.id }],

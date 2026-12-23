@@ -14,6 +14,7 @@ import { renderPdf, lineItemsTable, formatPaise, renderQuotationBillBookPdf, typ
 import { fileService } from '../../core/files/index.js';
 import { notify, sendEmail } from '../../core/notifications/index.js';
 import { config } from '../../config/index.js';
+import { SALES_LEAD_ROLES, type Role } from '../../core/rbac/permissions.js';
 import { employeeService } from '../employees/employees.service.js';
 import { getDocumentSignature } from '../settings/document-signature.js';
 import { getCompanyBrand, getCompanyProfile, getDocumentBank } from '../settings/company-profile.js';
@@ -122,8 +123,8 @@ function generate32CharToken(): string {
  * Null for every other role (no "Team Quotations" view).
  */
 async function salesTeamUserIds(ctx: RequestContext): Promise<string[] | null> {
-  if (ctx.user.role !== 'sales_manager') return null;
-  return employeeService.getDirectReportUserIds(ctx.user.id);
+  if (!SALES_LEAD_ROLES.includes(ctx.user.role as Role)) return null;
+  return employeeService.getSalesTeamUserIds(ctx.user.id, ctx.user.role);
 }
 
 export class QuotationsService {

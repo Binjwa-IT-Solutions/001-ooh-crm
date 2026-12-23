@@ -22,7 +22,7 @@ import {
   type ILeaveRequest,
   type ILeaveType,
 } from '../models/leave.model.js';
-import { computeBalance, policyOf, type ComputedBalance } from './leave-balance.js';
+import { computeBalance, policyOf, type ComputedBalance, type UsedByMonth } from './leave-balance.js';
 import type {
   AllocateBalanceInput,
   CreateLeaveRequestInput,
@@ -77,6 +77,8 @@ export interface LeaveTypeDto {
   carryForward: boolean;
   maxCarryForward: number;
   carryForwardExpiryMonths: number | null;
+  /** Highest balance a person can hold (0 = no cap). */
+  maxBalance: number;
   encashable: boolean;
   requiresDocument: boolean;
   status: string;
@@ -157,6 +159,7 @@ function toTypeDto(doc: HydratedDocument<ILeaveType>): LeaveTypeDto {
     carryForward: doc.carryForward,
     maxCarryForward: doc.maxCarryForward,
     carryForwardExpiryMonths: policy.carryForwardExpiryMonths,
+    maxBalance: policy.maxBalance,
     encashable: doc.encashable,
     requiresDocument: doc.requiresDocument,
     status: doc.status,
@@ -224,6 +227,36 @@ async function usedBeforeCarryExpiry(
   return rows.reduce((sum, r) => sum + r.days, 0);
 }
 
+/**
+ * Approved leave days per month (last year + this year) for types with a max balance —
+ * the capped running balance needs to know in which month each day was taken.
+ * undefined when the type has no cap.
+ */
+async function usedByMonthFor(
+  employeeId: string,
+  type: ILeaveType,
+  year: number,
+  session?: ClientSession
+): Promise<UsedByMonth | undefined> {
+  if (policyOf(type).maxBalance <= 0) return undefined;
+  const rows = await LeaveRequest.find({
+    employeeId,
+    leaveTypeId: type._id,
+    status: 'Approved',
+    outsideQuota: { $ne: true },
+    fromDate: { $gte: new Date(Date.UTC(year - 1, 0, 1)), $lt: new Date(Date.UTC(year + 1, 0, 1)) },
+    deletedAt: null,
+  })
+    .select('fromDate days')
+    .session(session ?? null);
+  const out: UsedByMonth = { prev: Array(12).fill(0), cur: Array(12).fill(0) };
+  for (const r of rows) {
+    const y = r.fromDate.getUTCFullYear();
+    out[y === year ? 'cur' : 'prev'][r.fromDate.getUTCMonth()] += r.days;
+  }
+  return out;
+}
+
 /** Employee fields the leave rules need. */
 const LEAVE_ELIGIBILITY_FIELDS =
   'fullName dateOfJoining onProbation probationEndDate probationEndedAt onInternship internshipEndDate internshipEndedAt';
@@ -284,11 +317,12 @@ async function computeFor(
   asOf?: Date,
   session?: ClientSession
 ): Promise<{ computed: ComputedBalance; rowId?: unknown }> {
-  const [employee, thisYear, lastYear, beforeExpiry] = await Promise.all([
+  const [employee, thisYear, lastYear, beforeExpiry, usedByMonth] = await Promise.all([
     Employee.findById(employeeId).select(LEAVE_ELIGIBILITY_FIELDS).session(session ?? null),
     LeaveBalance.findOne({ employeeId, leaveTypeId: type._id, year }).session(session ?? null),
     LeaveBalance.findOne({ employeeId, leaveTypeId: type._id, year: year - 1 }).session(session ?? null),
     usedBeforeCarryExpiry(employeeId, type, year, session),
+    usedByMonthFor(employeeId, type, year, session),
   ]);
   const computed = computeBalance({
     policy: policyOf(type),
@@ -298,6 +332,7 @@ async function computeFor(
     usedThisYear: thisYear?.used ?? 0,
     usedLastYear: lastYear?.used ?? 0,
     usedBeforeCarryExpiry: beforeExpiry,
+    usedByMonth,
   });
   return { computed, rowId: thisYear?._id };
 }
@@ -810,6 +845,7 @@ export async function getBalanceForEmployee(
         usedThisYear: row?.used ?? 0,
         usedLastYear: lastYear.get(String(lt._id))?.used ?? 0,
         usedBeforeCarryExpiry: await usedBeforeCarryExpiry(employeeId, lt, year),
+        usedByMonth: await usedByMonthFor(employeeId, lt, year),
       });
       return balanceDto(employeeId, lt, year, computed, row?._id);
     })

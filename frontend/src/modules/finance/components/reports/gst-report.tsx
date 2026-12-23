@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import type { B2csRow, GstRow, GstTotals, PurchaseGstReport, SalesGstReport } from '../../api';
 import type { XlsxCell, XlsxSheet } from '@/shared/xlsx';
 
@@ -33,6 +34,8 @@ export interface GstColumn<T> {
   num?: boolean;
   /** Column width in the Excel sheet (characters). */
   width?: number;
+  /** On-screen only: custom cell (e.g. a checkbox). Excel still uses `value`. */
+  render?: (row: T) => ReactNode;
 }
 
 /** Extra-rate rows of one invoice leave the invoice's own details blank (as in the samples). */
@@ -203,7 +206,7 @@ export function GstTable<T>({
               <tr key={rowKey(r, i)} className="hover:bg-gray-50/60">
                 {columns.map((c) => (
                   <td key={c.label} className={`whitespace-nowrap px-3 py-2 text-gray-800 ${align(c)} ${c.money ? 'font-mono' : ''}`}>
-                    {cell(c, c.value(r))}
+                    {c.render ? c.render(r) : cell(c, c.value(r))}
                   </td>
                 ))}
               </tr>
@@ -231,13 +234,13 @@ export const gstr2Totals = (t: GstTotals) => totalsRow(GSTR2_COLUMNS, t);
 
 /* ----------------------------------------------------------------- Excel */
 
-function toCells<T>(cols: GstColumn<T>[], values: Value[], bold = false): XlsxCell[] {
+export function toCells<T>(cols: GstColumn<T>[], values: Value[], bold = false): XlsxCell[] {
   return values.map((v, i) =>
     cols[i].money && typeof v === 'number' ? { v, s: bold ? 'moneyBold' : 'money' } : bold && v !== null ? { v, s: 'bold' } : v,
   );
 }
 
-function tableRows<T>(cols: GstColumn<T>[], rows: T[]): XlsxCell[][] {
+export function tableRows<T>(cols: GstColumn<T>[], rows: T[]): XlsxCell[][] {
   const out: XlsxCell[][] = [];
   if (cols.some((c) => c.group)) out.push(groupRow(cols).map((v) => (v ? { v, s: 'header' as const } : null)));
   out.push(cols.map((c) => ({ v: c.label, s: 'header' as const })));

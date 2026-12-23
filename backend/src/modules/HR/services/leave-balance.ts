@@ -9,6 +9,10 @@ import type { ILeaveType, QuotaPeriod } from '../models/leave.model.js';
  *             the months left (rounded to half days).
  *  Unlimited— no balance (always allowed).
  *
+ *  Max balance (Monthly only) — the running balance can never go above it: each month's
+ *             credit is added, then clipped to the cap, then that month's leave is taken off.
+ *             Unused days flow into the next year by themselves, so carry forward is not used.
+ *
  *  Carry forward — unused days of last year (its full-year entitlement minus what
  *  was used), capped at maxCarryForward (0 = no cap). If carryForwardExpiryMonths
  *  is set, carried days can only be used until the end of that month of the new
@@ -22,6 +26,14 @@ export interface LeavePolicy {
   carryForward: boolean;
   maxCarryForward: number;
   carryForwardExpiryMonths: number | null;
+  /** Highest balance allowed (Monthly). 0 = no cap. */
+  maxBalance: number;
+}
+
+/** Approved leave days per month (index 0 = January) for last year and this year. */
+export interface UsedByMonth {
+  prev: number[];
+  cur: number[];
 }
 
 export interface ComputedBalance {
@@ -51,6 +63,7 @@ export function policyOf(type: Pick<ILeaveType, 'annualQuota' | 'carryForward' |
     carryForward: Boolean(type.carryForward),
     maxCarryForward: type.maxCarryForward ?? 0,
     carryForwardExpiryMonths: type.carryForwardExpiryMonths ?? null,
+    maxBalance: quotaPeriod === 'Monthly' ? (type.maxBalance ?? 0) : 0,
   };
 }
 
@@ -90,6 +103,8 @@ export function computeBalance(params: {
   usedLastYear: number;
   /** Days taken this year on or before the carry-forward expiry date. Defaults to usedThisYear. */
   usedBeforeCarryExpiry?: number;
+  /** Needed (and used) only when the policy has a max balance. */
+  usedByMonth?: UsedByMonth;
 }): ComputedBalance {
   const { policy, year, joinedOn, usedThisYear, usedLastYear } = params;
   const usedBeforeExpiry = Math.min(params.usedBeforeCarryExpiry ?? usedThisYear, usedThisYear);
@@ -98,6 +113,38 @@ export function computeBalance(params: {
   const throughMonth = asOf.getFullYear() > year ? 11 : asOf.getFullYear() < year ? -1 : asOf.getMonth();
   const accrued = throughMonth < 0 ? (policy.quotaPeriod === 'Unlimited' ? null : 0) : entitlement(policy, year, joinedOn, throughMonth);
   const yearEntitlement = entitlement(policy, year, joinedOn, 11);
+
+  // Capped running balance (e.g. 1.5 days a month, never more than 9 in hand)
+  if (policy.maxBalance > 0 && policy.quotaPeriod === 'Monthly' && accrued != null && params.usedByMonth) {
+    const firstYear = joinedOn ? joinedOn.getFullYear() : 0;
+    const firstMonth = joinedOn ? joinedOn.getMonth() : 0;
+    const used = params.usedByMonth;
+    let bal = 0;
+    const run = (y: number, last: number, perMonth: number[]) => {
+      for (let m = 0; m <= last; m++) {
+        if (y < firstYear || (y === firstYear && m < firstMonth)) continue;
+        bal = Math.min(policy.maxBalance, bal + policy.quotaDays) - (perMonth[m] ?? 0);
+      }
+    };
+    run(year - 1, 11, used.prev);
+    const carriedIn = Math.max(0, bal);
+    run(year, throughMonth, used.cur);
+    // Leave already approved for later months still comes off the balance
+    for (let m = throughMonth + 1; m <= 11; m++) bal -= used.cur[m] ?? 0;
+    const balance = halfDay(bal);
+    return {
+      quotaPeriod: policy.quotaPeriod,
+      quotaDays: policy.quotaDays,
+      accrued,
+      yearEntitlement,
+      carriedForward: halfDay(carriedIn),
+      carriedExpiresOn: null,
+      carriedExpired: false,
+      allocated: halfDay(balance + usedThisYear),
+      used: usedThisYear,
+      balance,
+    };
+  }
 
   // Carry forward from last year
   let carried = 0;

@@ -443,6 +443,10 @@ export class AuthService {
       throw new ConflictError('A user with this email already exists');
     }
 
+    if (userData.role === 'sales_team_lead') {
+      await employeeService.assertTeamLeadManager(userData.reportingManagerId ?? null);
+    }
+
     const passwordHash = await bcrypt.hash(userData.passwordPlain, 10);
 
     const newUser = await AuthUser.create({
@@ -1535,6 +1539,13 @@ export class AuthService {
     const user = await AuthUser.findOne({ _id: userId, deletedAt: null });
     if (!user) {
       throw new NotFoundError('User not found');
+    }
+
+    if (user.role === 'sales_team_lead' && updates.role && updates.role !== 'sales_team_lead') {
+      await employeeService.assertNoTeamBeforeRoleChange(userId);
+    }
+    if ((updates.role ?? user.role) === 'sales_team_lead') {
+      await employeeService.assertTeamLeadManager(updates.reportingManagerId, userId);
     }
 
     if (updates.name !== undefined) {

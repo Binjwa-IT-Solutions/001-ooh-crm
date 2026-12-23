@@ -14,6 +14,8 @@ import type {
   CreatePartyPaymentOutPayload,
   PartyOption,
   PartyOutstanding,
+  TdsPreview,
+  TdsReport,
 } from './types';
 
 export const financeApi = {
@@ -69,7 +71,23 @@ export const financeApi = {
     return api.get<PartyOutstanding>(`/api/finance/payments-in/outstanding?key=${encodeURIComponent(key)}`);
   },
 
-  async updatePaymentIn(id: string, data: Partial<CreatePaymentInPayload>): Promise<{ message: string; payment: PaymentIn }> {
+  /** TDS / base / bills settled for a bank amount, as the server will save it. */
+  async previewTds(data: { partyKey: string; amount: number; receivedAt?: string; tdsRate: number; tdsAmount?: number; paymentId?: string }): Promise<TdsPreview> {
+    return api.post<TdsPreview>('/api/finance/payments-in/tds-preview', data);
+  },
+
+  async getTdsReport(from?: string, to?: string): Promise<TdsReport> {
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return api.get<TdsReport>(`/api/finance/reports/tds${qs.toString() ? `?${qs}` : ''}`);
+  },
+
+  async setTdsMatched(id: string, matched: boolean): Promise<{ message: string }> {
+    return api.patch<{ message: string }>(`/api/finance/payments-in/${id}/tds-match`, { matched });
+  },
+
+  async updatePaymentIn(id: string, data: Partial<CreatePaymentInPayload> & { tdsRate?: number; tdsAmount?: number }): Promise<{ message: string; payment: PaymentIn }> {
     return api.patch<{ message: string; payment: PaymentIn }>(`/api/finance/payments-in/${id}`, data);
   },
 
@@ -514,6 +532,7 @@ export type LedgerVchType =
   | 'Purchase Order'
   | 'Purchase Invoice'
   | 'Receipt'
+  | 'TDS'
   | 'Payment';
 
 /** One voucher in a party's account. Rupees. */

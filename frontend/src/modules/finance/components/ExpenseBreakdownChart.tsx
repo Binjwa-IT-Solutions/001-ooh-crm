@@ -14,6 +14,7 @@ export function ExpenseBreakdownChart({ breakdown }: ExpenseBreakdownChartProps)
     { key: 'production', label: 'Production / Printing', amount: breakdown?.production || 0, percent: breakdown?.percentages?.production || 0, color: '#F77F00' },
     { key: 'logistics', label: 'Logistics & Mounting', amount: breakdown?.logistics || 0, percent: breakdown?.percentages?.logistics || 0, color: '#4361EE' },
     { key: 'other', label: 'Other Expenses', amount: breakdown?.other || 0, percent: breakdown?.percentages?.other || 0, color: '#6B7280' },
+    { key: 'advance', label: 'Vendor advance (bill baaki)', amount: breakdown?.advance || 0, percent: breakdown?.percentages?.advance || 0, color: '#14B8A6' },
   ];
 
   const total = breakdown?.total || categories.reduce((sum, c) => sum + c.amount, 0);
@@ -31,7 +32,7 @@ export function ExpenseBreakdownChart({ breakdown }: ExpenseBreakdownChartProps)
       <div className="flex items-center justify-between mb-4">
         <div>
           <h3 className="text-base font-semibold text-gray-900">Expense Category Breakdown</h3>
-          <p className="text-xs text-gray-500">Distribution of vendor payments by cost center</p>
+          <p className="text-xs text-gray-500">Distribution of vendor payments by cost center. Vendor advance is paid, but not in Net Profit until its bill is raised</p>
         </div>
         <span className="text-xs font-bold text-gray-900 bg-gray-50 px-2.5 py-1 rounded-lg border border-gray-200">
           Total: {formatPaise(total)}

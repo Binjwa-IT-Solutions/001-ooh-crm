@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toErrorMessage } from '@/shared/api/errors';
 
 import { employeesApi } from '../api';
-import type { EmployeeListQuery, EmployeeListResponse, ManagerOption } from '../types';
+import type { EmployeeListQuery, EmployeeListResponse, ManagerOption, TeamLeadOptions } from '../types';
 
 /**
  * REFERENCE MODULE — data hooks.
@@ -52,6 +52,27 @@ export function useEmployeeList(query: EmployeeListQuery) {
   }, [queryKey, reloadToken]);
 
   return { data, isLoading, error, reload };
+}
+
+/** Sales Managers + available executives for the Team Lead form (only fetched when `enabled`). */
+export function useTeamLeadOptions(enabled: boolean, teamLeadId?: string) {
+  const [options, setOptions] = useState<TeamLeadOptions | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    employeesApi
+      .teamLeadOptions(teamLeadId)
+      .then((result) => {
+        if (!cancelled) setOptions(result);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, teamLeadId]);
+
+  return options;
 }
 
 /** Options for the "reports to" dropdown. */

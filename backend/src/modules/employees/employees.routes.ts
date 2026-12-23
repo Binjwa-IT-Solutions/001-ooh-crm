@@ -28,6 +28,12 @@ router.get(
 );
 
 router.get(
+  '/team-lead-options',
+  requirePermission('employees.view'),
+  asyncHandler(EmployeesController.teamLeadOptions),
+);
+
+router.get(
   '/teams',
   requirePermission('employees.view'),
   asyncHandler(EmployeesController.teams),

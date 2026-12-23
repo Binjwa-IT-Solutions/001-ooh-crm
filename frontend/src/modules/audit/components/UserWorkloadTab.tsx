@@ -138,7 +138,7 @@ export function UserWorkloadTab() {
         roleFilter === 'ALL' ||
         u.role.toLowerCase() === roleFilter.toLowerCase() ||
         (roleFilter === 'ops' && ['ops', 'ops_manager', 'operations'].includes(u.role.toLowerCase())) ||
-        (roleFilter === 'sales_agent' && u.role.toLowerCase() === 'sales_manager') ||
+        (roleFilter === 'sales_agent' && ['sales_manager', 'sales_team_lead', 'senior_sales_executive'].includes(u.role.toLowerCase())) ||
         (roleFilter === 'marketing' && (
           u.role.toLowerCase() === 'marketing' ||
           u.role.toLowerCase() === 'media_manager' ||
@@ -180,6 +180,8 @@ export function UserWorkloadTab() {
   const isSales =
     currentRole === 'sales_agent' ||
     currentRole === 'sales_manager' ||
+    currentRole === 'sales_team_lead' ||
+    currentRole === 'senior_sales_executive' ||
     currentRole === 'sales' ||
     currentRole === 'sales_executive' ||
     (!isFinance && !isHr && !isOps && !isMarketing && !isManager && !isAdmin);

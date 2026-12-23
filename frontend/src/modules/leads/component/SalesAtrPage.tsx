@@ -507,7 +507,7 @@ export default function SalesAtrPage() {
   const { user } = useAuth();
   const role = user?.role ?? '';
   const isTopLevel = role === 'admin' || role === 'manager';
-  const isDeptManager = role === 'sales_manager' || role === 'ops_manager';
+  const isDeptManager = role === 'sales_manager' || role === 'sales_team_lead' || role === 'ops_manager';
 
   const tabs: { id: Tab; label: string }[] = isTopLevel
     ? [

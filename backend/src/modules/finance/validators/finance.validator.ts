@@ -57,7 +57,12 @@ const clientPartyKeySchema = z
 /** A payment from a client, spread over its sales invoices oldest first. */
 export const createPartyPaymentInSchema = z.object({
   partyKey: clientPartyKeySchema,
+  /** What reached the bank (paise). Bills are settled by this + the TDS. */
   amount: z.coerce.number().int().positive({ message: 'Amount must be a positive number' }),
+  /** TDS % the client deducted (0 = none). */
+  tdsRate: z.coerce.number().min(0, 'TDS % cannot be negative').max(100, 'TDS % cannot be more than 100').optional(),
+  /** TDS typed by hand (paise); when left out it is worked out from the %. */
+  tdsAmount: z.coerce.number().int().min(0).optional(),
   receivedAt: dateCoerceSchema,
   method: z.enum(PAYMENT_IN_METHODS, {
     errorMap: () => ({ message: 'Invalid payment method' }),
@@ -71,6 +76,8 @@ export type CreatePartyPaymentInInput = z.infer<typeof createPartyPaymentInSchem
 
 export const updatePaymentInSchema = z.object({
   amount: z.coerce.number().int().positive().optional(),
+  tdsRate: z.coerce.number().min(0).max(100).optional(),
+  tdsAmount: z.coerce.number().int().min(0).optional(),
   receivedAt: dateCoerceSchema.optional(),
   method: z.enum(PAYMENT_IN_METHODS).optional(),
   transactionId: z.string().trim().optional(),
@@ -79,6 +86,17 @@ export const updatePaymentInSchema = z.object({
 });
 
 export type UpdatePaymentInInput = z.input<typeof updatePaymentInSchema>;
+
+/** Form preview: what TDS / settled amount a bank amount and TDS % come to. */
+export const tdsPreviewSchema = z.object({
+  partyKey: clientPartyKeySchema,
+  amount: z.coerce.number().int().min(0),
+  receivedAt: dateCoerceSchema.optional(),
+  tdsRate: z.coerce.number().min(0).max(100).default(0),
+  tdsAmount: z.coerce.number().int().min(0).optional(),
+  /** The payment being edited. */
+  paymentId: z.string().trim().optional(),
+});
 
 export const listPaymentsInQuerySchema = z.object({
   campaignId: z.string().trim().optional(),

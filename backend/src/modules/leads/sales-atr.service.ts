@@ -1,7 +1,7 @@
 import { Types, type PipelineStage } from 'mongoose';
 
 import type { RequestContext } from '../../core/context.js';
-import { DEPARTMENT_MANAGER_ROLES, type Role } from '../../core/rbac/permissions.js';
+import { DEPARTMENT_MANAGER_ROLES, SALES_LEAD_ROLES, SALES_ROLES, type Role } from '../../core/rbac/permissions.js';
 import { AuthUser } from '../../core/auth/auth-model.js';
 import { employeeService } from '../employees/employees.service.js';
 import { Lead } from './leads.model.js';
@@ -50,7 +50,10 @@ async function visibleUserIds(ctx: RequestContext): Promise<string[] | null> {
   const { id, role } = ctx.user;
   if (SEE_ALL_ROLES.includes(role)) return null;
   if (DEPARTMENT_MANAGER_ROLES.includes(role as Role)) {
-    return [id, ...(await employeeService.getDirectReportUserIds(id))];
+    const team = SALES_LEAD_ROLES.includes(role as Role)
+      ? await employeeService.getSalesTeamUserIds(id, role)
+      : await employeeService.getDirectReportUserIds(id);
+    return [id, ...team];
   }
   return [id];
 }
@@ -233,7 +236,8 @@ export async function getSalesAtrTeam(query: { from?: string; to?: string; teamO
 
   let ids: string[] | null = await visibleUserIds(ctx);
   if (query.teamOf && Types.ObjectId.isValid(query.teamOf)) {
-    const team = [query.teamOf, ...(await employeeService.getDirectReportUserIds(query.teamOf))];
+    const leadRole = (await AuthUser.findById(query.teamOf).select('role').lean())?.role ?? '';
+    const team = [query.teamOf, ...(await employeeService.getSalesTeamUserIds(query.teamOf, leadRole))];
     ids = ids ? team.filter((id) => ids!.includes(id)) : team;
   }
 
@@ -276,7 +280,7 @@ export async function getSalesAtrTeam(query: { from?: string; to?: string; teamO
   if (ids) {
     people = ids;
   } else {
-    const sales = await AuthUser.find({ role: { $in: ['sales_agent', 'sales_manager'] }, status: 'Active', deletedAt: null })
+    const sales = await AuthUser.find({ role: { $in: [...SALES_ROLES] }, status: 'Active', deletedAt: null })
       .select('_id')
       .lean();
     const loggedInRange = grouped.filter((g) => g._id && g.atrs > 0).map((g) => String(g._id));
@@ -312,7 +316,7 @@ export async function getSalesAtrTeam(query: { from?: string; to?: string; teamO
   // Team filter choices (Admin / GM): every Sales Manager
   const managers = seeAll
     ? (
-        await AuthUser.find({ role: 'sales_manager', status: 'Active', deletedAt: null }).select('name').lean()
+        await AuthUser.find({ role: { $in: [...SALES_LEAD_ROLES] }, status: 'Active', deletedAt: null }).select('name').lean()
       ).map((m) => ({ userId: String(m._id), name: m.name }))
     : [];
   if (managers.length) {

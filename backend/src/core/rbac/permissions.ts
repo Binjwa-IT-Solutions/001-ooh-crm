@@ -21,9 +21,11 @@ export const ROLES = [
   'admin',
   'manager',
   'sales_manager',
+  'sales_team_lead',
   'ops_manager',
   'marketing_manager',
   'sales_agent',
+  'senior_sales_executive',
   'ops',
   'marketing_executive',
   'finance',
@@ -38,9 +40,11 @@ export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Administrator',
   manager: 'General Manager',
   sales_manager: 'Sales Manager',
+  sales_team_lead: 'Team Lead',
   ops_manager: 'Operations Manager',
   marketing_manager: 'Marketing Manager',
   sales_agent: 'Sales Executive',
+  senior_sales_executive: 'Senior Sales Executive',
   ops: 'Operations Executive',
   marketing_executive: 'Marketing Executive',
   finance: 'Finance',
@@ -49,7 +53,13 @@ export const ROLE_LABELS: Record<Role, string> = {
 };
 
 /** Sales side (Sales Executive / Sales Manager) — their ATRs go in the "Sales ATRs" tab. */
-export const SALES_ROLES: readonly Role[] = ['sales_agent', 'sales_manager'];
+export const SALES_ROLES: readonly Role[] = ['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager'];
+/**
+ * Sales roles that lead people: Sales Manager and Team Lead. A Team Lead is a mini Sales
+ * Manager who reports to the Sales Manager and sees only their own team; the Sales Manager
+ * sees their direct reports plus each Team Lead's team.
+ */
+export const SALES_LEAD_ROLES: readonly Role[] = ['sales_manager', 'sales_team_lead'];
 /** Operations side — their ATRs go in the "Operations ATRs" tab. */
 export const OPS_ROLES: readonly Role[] = ['ops', 'ops_manager'];
 /** Marketing side: Marketing Executive / Marketing Manager (Marketing Hub). */
@@ -62,7 +72,9 @@ export const ROLE_DEPARTMENTS: Partial<Record<Role, 'Sales' | 'Operations' | 'Ma
   admin: 'Management',
   manager: 'Management',
   sales_manager: 'Sales',
+  sales_team_lead: 'Sales',
   sales_agent: 'Sales',
+  senior_sales_executive: 'Sales',
   ops_manager: 'Operations',
   ops: 'Operations',
   marketing_manager: 'Marketing',
@@ -85,7 +97,7 @@ export function isAdminLike(role: string | null | undefined): boolean {
 }
 
 /** Department managers: see their own + direct reports' work. */
-export const DEPARTMENT_MANAGER_ROLES: readonly Role[] = ['sales_manager', 'ops_manager', 'marketing_manager'];
+export const DEPARTMENT_MANAGER_ROLES: readonly Role[] = ['sales_manager', 'sales_team_lead', 'ops_manager', 'marketing_manager'];
 
 /**
  * Every permission the system knows about. Grouped by module so it stays
@@ -245,10 +257,16 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   // Sales Executive
   sales_agent: SALES_EXECUTIVE,
 
+  // Senior Sales Executive: identical to a Sales Executive, only the title differs.
+  senior_sales_executive: SALES_EXECUTIVE,
+
   // Sales Manager: a Sales Executive who also sees their direct reports' Sales ATRs
   // (scoped in leads/sales-atr.service.ts by role, no extra permission needed)
   // and their department's attendance (times / breaks only — no salary or reports).
   sales_manager: [...SALES_EXECUTIVE, 'attendance.view_team'],
+
+  // Team Lead: a mini Sales Manager — same powers, but only for the executives in their own team.
+  sales_team_lead: [...SALES_EXECUTIVE, 'attendance.view_team'],
 
   // Operations Executive
   ops: OPS_EXECUTIVE,

@@ -1,5 +1,5 @@
 import { fileService } from '../../core/files/index.js';
-import { departmentForRole, isAdminLike } from '../../core/rbac/permissions.js';
+import { departmentForRole, isAdminLike, type Role } from '../../core/rbac/permissions.js';
 import { Types } from 'mongoose';
 
 import type { RequestContext } from '../../core/context.js';
@@ -466,6 +466,80 @@ async function assertNoManagerCycle(
   }
 }
 
+const SALES_EXECUTIVE_ROLES: Role[] = ['sales_agent', 'senior_sales_executive'];
+
+/** Find an employee by employee id, or by login id (the manager pickers can send either). */
+async function findEmployeeByAnyId(rawId: string) {
+  if (!Types.ObjectId.isValid(rawId)) return null;
+  const objId = toObjectId(rawId);
+  return (
+    (await Employee.findOne({ _id: objId, deletedAt: null })) ??
+    (await Employee.findOne({ userId: objId, deletedAt: null }))
+  );
+}
+
+/** A Team Lead must report to an active Sales Manager. */
+async function assertReportsToSalesManager(managerEmployeeId: Types.ObjectId | string | null | undefined) {
+  const message = 'A Team Lead must report to a Sales Manager. Pick one in "Reports to".';
+  if (!managerEmployeeId) throw new ValidationError(message);
+  const manager = await Employee.findOne({ _id: managerEmployeeId, deletedAt: null }).select('userId');
+  const user = manager?.userId
+    ? await AuthUser.findOne({ _id: manager.userId, deletedAt: null, status: 'Active' }).select('role')
+    : null;
+  if (user?.role !== 'sales_manager') throw new ValidationError(message);
+}
+
+/**
+ * Checks the executives chosen for a Team Lead's team: each must be an active Sales /
+ * Senior Sales Executive and not already report to someone else (a person already on
+ * THIS lead's team stays as they are).
+ */
+async function loadTeamMembers(memberIds: string[], teamLeadId: Types.ObjectId | null) {
+  const unique = [...new Set(memberIds.map((id) => String(id).trim()).filter(Boolean))];
+  const members = [];
+  for (const id of unique) {
+    const member = Types.ObjectId.isValid(id)
+      ? await Employee.findOne({ _id: toObjectId(id), deletedAt: null })
+      : null;
+    if (!member) throw new ValidationError('One of the selected team members does not exist');
+    const user = member.userId
+      ? await AuthUser.findOne({ _id: member.userId, deletedAt: null }).select('role')
+      : null;
+    if (!user || !SALES_EXECUTIVE_ROLES.includes(user.role)) {
+      throw new ValidationError(`${member.fullName} is not a Sales Executive, so they cannot join a Team Lead's team`);
+    }
+    const alreadyHere = teamLeadId && String(member.reportingManagerId ?? '') === String(teamLeadId);
+    if (member.reportingManagerId && !alreadyHere) {
+      throw new ValidationError(`${member.fullName} already reports to someone else. Move them from their own profile first.`);
+    }
+    members.push(member);
+  }
+  return members;
+}
+
+/** Makes `members` exactly the Team Lead's direct reports: adds the new ones, frees the removed ones. */
+async function applyTeamMembers(
+  teamLead: { _id: unknown },
+  members: Awaited<ReturnType<typeof loadTeamMembers>>,
+  ctx: RequestContext,
+) {
+  const leadId = teamLead._id as Types.ObjectId;
+  const keep = new Set(members.map((m) => String(m._id)));
+  const current = await Employee.find({ reportingManagerId: leadId, deletedAt: null }).select('_id');
+  for (const old of current) {
+    if (keep.has(String(old._id))) continue;
+    await Employee.updateOne({ _id: old._id }, { $set: { reportingManagerId: null, updatedBy: toObjectId(ctx.user.id) } });
+  }
+  for (const member of members) {
+    if (String(member.reportingManagerId ?? '') === String(leadId)) continue;
+    await assertNoManagerCycle(member._id as Types.ObjectId, leadId);
+    member.reportingManagerId = leadId;
+    member.updatedBy = toObjectId(ctx.user.id);
+    await member.save();
+    await Team.updateMany({ members: member._id }, { $pull: { members: member._id } });
+  }
+}
+
 /**
  * How long a deleted employee stays in the trash (restorable) before the purge
  * job removes them permanently. Business rule: 7–14 days; change it here.
@@ -668,8 +742,16 @@ export const employeeService = {
   },
 
   async create(input: CreateEmployeeInput, ctx: RequestContext): Promise<EmployeeDto> {
-    const { login, onProbation, probationMonths, onInternship, internshipMonths, ...rest } = input;
+    const { login, onProbation, probationMonths, onInternship, internshipMonths, teamMemberIds, ...rest } = input;
     const payload = dropBlanks(stripSensitiveInput({ ...rest }, ctx));
+
+    // Team Lead: must report to a Sales Manager; may start with a team of executives.
+    const isTeamLead = login?.role === 'sales_team_lead';
+    if (teamMemberIds?.length && !isTeamLead) {
+      throw new ValidationError('Team members can only be set for a Team Lead');
+    }
+    if (isTeamLead) await assertReportsToSalesManager(payload.reportingManagerId as string | undefined);
+    const teamMembers = isTeamLead && teamMemberIds?.length ? await loadTeamMembers(teamMemberIds, null) : [];
 
     const existing = await Employee.findOne({ workEmail: payload.workEmail });
     if (existing) {
@@ -732,6 +814,7 @@ export const employeeService = {
         await Employee.deleteOne({ _id: created._id });
         throw err;
       }
+      if (teamMembers.length) await applyTeamMembers(created, teamMembers, ctx);
       const linked = await Employee.findById(created._id);
       if (linked) {
         await linked.populate('reportingManagerId', 'fullName designation');
@@ -816,7 +899,7 @@ export const employeeService = {
     const employee = await Employee.findOne(scopeFilter({ _id: id }, ctx));
     if (!employee) throw new NotFoundError('Employee not found');
 
-    const { onProbation, probationMonths, onInternship, internshipMonths, loginRole, ...rest } = input;
+    const { onProbation, probationMonths, onInternship, internshipMonths, loginRole, teamMemberIds, ...rest } = input;
     const payload = dropBlanks(stripSensitiveInput({ ...rest }, ctx));
 
     // The linked login account — this one form edits both.
@@ -842,17 +925,6 @@ export const employeeService = {
       }
       if (String(linkedUser._id) === ctx.user.id) {
         throw new ForbiddenError('You cannot change your own role.');
-      }
-    }
-
-    // Role-based restrictions on teamName and reportingManagerId
-    if (ctx.user.role === 'hr') {
-      if (input.reportingManagerId !== undefined) {
-        const currentReportingMgr = employee.reportingManagerId ? String(employee.reportingManagerId) : '';
-        const targetReportingMgr = input.reportingManagerId ? String(input.reportingManagerId) : '';
-        if (currentReportingMgr !== targetReportingMgr) {
-          throw new ForbiddenError('HR cannot reassign reporting managers. Contact an administrator.');
-        }
       }
     }
 
@@ -887,6 +959,24 @@ export const employeeService = {
       delete payload.reportingManagerId;
     }
 
+    // Team Lead rules: reports to a Sales Manager; team = their direct reports.
+    const finalRole = linkedUser ? (loginRole ?? linkedUser.role) : null;
+    const wasTeamLead = linkedUser?.role === 'sales_team_lead';
+    const isTeamLead = finalRole === 'sales_team_lead';
+    if (teamMemberIds !== undefined && !isTeamLead) {
+      throw new ValidationError('Team members can only be set for a Team Lead');
+    }
+    if (wasTeamLead && !isTeamLead) {
+      await assertNoDirectReports(employee._id as Types.ObjectId);
+    }
+    let teamMembers: Awaited<ReturnType<typeof loadTeamMembers>> | null = null;
+    if (isTeamLead) {
+      await assertReportsToSalesManager(employee.reportingManagerId);
+      if (teamMemberIds !== undefined) {
+        teamMembers = await loadTeamMembers(teamMemberIds, employee._id as Types.ObjectId);
+      }
+    }
+
     // The department comes only from the (possibly new) CRM role, never by hand;
     // without one the stored department is left as it is.
     const roleDepartment = linkedUser ? departmentForRole(loginRole ?? linkedUser.role) : null;
@@ -916,6 +1006,7 @@ export const employeeService = {
 
     employee.isProfileComplete = hasHrFields(employee);
     await employee.save();
+    if (teamMembers) await applyTeamMembers(employee, teamMembers, ctx);
 
     // Keep the login account in step: name, work email, active/inactive and role.
     if (linkedUser) {
@@ -1250,6 +1341,86 @@ export const employeeService = {
   },
 
   /**
+   * Team Lead rule for the Users screens: the manager (employee id or login id) must be an
+   * active Sales Manager. When `rawManagerId` is undefined the person's current manager is
+   * checked instead (editing a Team Lead without touching "Reports to").
+   */
+  async assertNoTeamBeforeRoleChange(userId: string): Promise<void> {
+    const own = Types.ObjectId.isValid(userId)
+      ? await Employee.findOne({ userId: toObjectId(userId), deletedAt: null }).select('_id')
+      : null;
+    if (own) await assertNoDirectReports(own._id as Types.ObjectId);
+  },
+
+  async assertTeamLeadManager(rawManagerId: string | null | undefined, userId?: string): Promise<void> {
+    let managerEmployeeId: Types.ObjectId | string | null | undefined = null;
+    if (rawManagerId) {
+      managerEmployeeId = (await findEmployeeByAnyId(String(rawManagerId).trim()))?._id as Types.ObjectId | undefined;
+    } else if (rawManagerId === undefined && userId && Types.ObjectId.isValid(userId)) {
+      const own = await Employee.findOne({ userId: toObjectId(userId), deletedAt: null }).select('reportingManagerId');
+      managerEmployeeId = own?.reportingManagerId;
+    }
+    await assertReportsToSalesManager(managerEmployeeId);
+  },
+
+  /**
+   * Pickers for the Team Lead form: active Sales Managers (who a Team Lead reports to) and
+   * the Sales / Senior Sales Executives who can join the team — those with no Reporting
+   * Manager, plus (when editing) the Team Lead's current team, flagged `isMember`.
+   */
+  async listTeamLeadOptions(
+    ctx: RequestContext,
+    teamLeadId?: string,
+  ): Promise<{
+    salesManagers: Array<{ id: string; fullName: string; designation: string; employeeCode: string }>;
+    executives: Array<{ id: string; fullName: string; designation: string; employeeCode: string; role: string; isMember: boolean }>;
+  }> {
+    const [managerUsers, execUsers] = await Promise.all([
+      AuthUser.find({ role: 'sales_manager', status: 'Active', deletedAt: null }).select('_id').lean(),
+      AuthUser.find({ role: { $in: SALES_EXECUTIVE_ROLES }, status: 'Active', deletedAt: null }).select('_id role').lean(),
+    ]);
+    const leadObjId = teamLeadId && Types.ObjectId.isValid(teamLeadId) ? toObjectId(teamLeadId) : null;
+
+    const managers = await scopedFind(
+      Employee,
+      { status: 'Active', userId: { $in: managerUsers.map((u) => u._id) } },
+      ctx,
+    )
+      .sort({ fullName: 1 })
+      .select('fullName designation employeeCode');
+
+    const execs = await scopedFind(
+      Employee,
+      {
+        status: 'Active',
+        userId: { $in: execUsers.map((u) => u._id) },
+        $or: [{ reportingManagerId: null }, ...(leadObjId ? [{ reportingManagerId: leadObjId }] : [])],
+      },
+      ctx,
+    )
+      .sort({ fullName: 1 })
+      .select('fullName designation employeeCode userId reportingManagerId');
+    const roleByUser = new Map(execUsers.map((u) => [String(u._id), u.role as string]));
+
+    return {
+      salesManagers: managers.map((m) => ({
+        id: String(m._id),
+        fullName: m.fullName,
+        designation: m.designation || 'Sales Manager',
+        employeeCode: m.employeeCode,
+      })),
+      executives: execs.map((e) => ({
+        id: String(e._id),
+        fullName: e.fullName,
+        designation: e.designation || '',
+        employeeCode: e.employeeCode,
+        role: roleByUser.get(String(e.userId)) ?? 'sales_agent',
+        isMember: !!leadObjId && String(e.reportingManagerId ?? '') === String(leadObjId),
+      })),
+    };
+  },
+
+  /**
    * Active employees in the Sales department — names only, for the ATR form's
    * "Sales Person Name" dropdown. Not scoped by the caller: Operations fills ATRs
    * for any sales person, and gets nothing beyond name / code / designation.
@@ -1279,6 +1450,20 @@ export const employeeService = {
     if (!me) return [];
     const reports = await Employee.find({ reportingManagerId: me._id, deletedAt: null }).select('userId');
     return reports.filter((r) => r.userId).map((r) => String(r.userId));
+  },
+
+  /**
+   * A Sales lead's whole team (login ids). Team Lead: their direct reports. Sales Manager:
+   * direct reports plus the people reporting to each of their Team Leads.
+   */
+  async getSalesTeamUserIds(userId: string, role: string): Promise<string[]> {
+    const direct = await this.getDirectReportUserIds(userId);
+    if (role !== 'sales_manager' || !direct.length) return direct;
+    const leads = await AuthUser.find({ _id: { $in: direct.map((id) => toObjectId(id)) }, role: 'sales_team_lead', deletedAt: null })
+      .select('_id')
+      .lean();
+    const nested = await Promise.all(leads.map((l) => this.getDirectReportUserIds(String(l._id))));
+    return [...new Set([...direct, ...nested.flat()])];
   },
 
   /**
@@ -1423,7 +1608,7 @@ export const employeeService = {
    * - Manager can assign unassigned staff to own team, or remove member from own team.
    * - Manager CANNOT steal another manager's employee (403 Forbidden).
    * - Manager CANNOT assign employee to another manager (403 Forbidden).
-   * - HR CANNOT reassign reporting managers (403 Forbidden).
+   * - HR can reassign reporting managers too (decided 2026-12-23).
    * - Admin can reassign globally.
    */
   async assignTeamMember(
@@ -1434,10 +1619,6 @@ export const employeeService = {
     const employee = await Employee.findOne({ _id: toObjectId(employeeId), deletedAt: null });
     if (!employee) {
       throw new NotFoundError('Employee not found');
-    }
-
-    if (ctx.user.role === 'hr') {
-      throw new ForbiddenError('HR cannot reassign reporting managers. Contact an administrator.');
     }
 
     let resolvedManagerObjId: Types.ObjectId | null = null;

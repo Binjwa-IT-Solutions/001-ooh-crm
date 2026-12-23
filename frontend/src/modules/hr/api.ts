@@ -82,6 +82,7 @@ export const leaveApi = {
       carryForward: data.carryForward ?? false,
       maxCarryForward: data.maxCarryForward ?? 0,
       carryForwardExpiryMonths: data.carryForwardExpiryMonths ?? null,
+      maxBalance: data.maxBalance ?? 0,
       encashable: data.encashable ?? false,
       requiresDocument: data.requiresDocument ?? false,
     });

@@ -306,6 +306,9 @@ export const expensesApi = {
       category?: string;
       method?: string;
       reconciled?: boolean;
+      /** Payment date range (ISO date-times, both ends included). */
+      fromDate?: string;
+      toDate?: string;
     } = {},
   ) {
     const qs = new URLSearchParams();
@@ -315,6 +318,8 @@ export const expensesApi = {
     if (params.category) qs.set('category', params.category);
     if (params.method) qs.set('method', params.method);
     if (params.reconciled !== undefined) qs.set('reconciled', String(params.reconciled));
+    if (params.fromDate) qs.set('fromDate', params.fromDate);
+    if (params.toDate) qs.set('toDate', params.toDate);
     const q = qs.toString();
     return api.get<ExpenseList>(`/api/finance/expenses${q ? `?${q}` : ''}`);
   },

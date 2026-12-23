@@ -12,6 +12,7 @@ import {
   listPaymentsInQuerySchema,
   createPaymentOutSchema,
   createPartyPaymentInSchema,
+  tdsPreviewSchema,
   createPartyPaymentOutSchema,
   updatePaymentOutSchema,
   listPaymentsOutQuerySchema,
@@ -24,6 +25,7 @@ import {
 import { UnauthorizedError, ValidationError } from '../../../core/errors/index.js';
 import { gstReportsService, type GstRange } from '../services/gstReports.service.js';
 import { ledgerService, type LedgerRange } from '../services/ledger.service.js';
+import { partyTaxInfo, previewTds, tdsReport } from '../services/tds.service.js';
 import {
   clientOutstanding,
   listClientParties,
@@ -91,7 +93,38 @@ export class FinanceController {
     if (!req.ctx) throw new UnauthorizedError();
     const key = String(req.query.key ?? '');
     if (!key) throw new ValidationError('Select the client');
-    res.status(200).json(await clientOutstanding(key));
+    // Client type / PAN and the TDS % it suggests ride along for the Record Payment form.
+    const [outstanding, tax] = await Promise.all([clientOutstanding(key), partyTaxInfo(key)]);
+    res.status(200).json({ ...outstanding, ...tax });
+  }
+
+  /** Record Payment → TDS: TDS, taxable base and settled amount for a bank amount and TDS %. */
+  static async previewTds(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const input = tdsPreviewSchema.parse(req.body);
+    const r = await previewTds({
+      partyKey: input.partyKey,
+      amount: input.amount,
+      receivedAt: input.receivedAt ?? new Date(),
+      tdsRate: input.tdsRate,
+      tdsAmount: input.tdsAmount ?? null,
+      paymentId: input.paymentId,
+    });
+    res.status(200).json({ tdsAmount: r.tdsAmount, base: r.base, settled: r.settled, advance: r.advance, parts: r.parts });
+  }
+
+  /** Reports → TDS: TDS deducted by clients, with the 26AS match state. */
+  static async getTdsReport(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json(await tdsReport(gstRange(req.query)));
+  }
+
+  /** Tick / untick "seen in 26AS" on a payment's TDS. */
+  static async setTdsMatched(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const matched = req.body?.matched === true;
+    const payment = await paymentInService.setTdsMatched(String(req.params.id), matched, req.ctx);
+    res.status(200).json({ message: matched ? 'Marked as matched with 26AS' : 'Match removed', payment });
   }
 
   static async listPaymentsIn(req: Request, res: Response) {

@@ -32,8 +32,21 @@ export interface IPaymentIn extends BaseDocument {
   partyName?: string;
   /** Invoices this payment pays, oldest first. amount − Σ allocations = advance. */
   allocations?: IPaymentInAllocation[];
-  /** Amount in integer paise (e.g. ₹50,000.00 = 5000000) */
+  /** Amount that reached the bank, in integer paise (e.g. ₹50,000.00 = 5000000). */
   amount: number;
+  /**
+   * TDS the client deducted before paying (paise). The bills are settled by
+   * `amount + tdsAmount`; the TDS is a receivable to match with Form 26AS / AIS.
+   */
+  tdsAmount?: number;
+  /** The TDS % chosen (informational, 0 = no TDS). */
+  tdsRate?: number;
+  /** Taxable value (GST left out) the TDS was worked on, paise. */
+  tdsBase?: number;
+  /** Finance ticked this TDS as seen in Form 26AS / AIS. */
+  tdsMatched?: boolean;
+  tdsMatchedAt?: Date | null;
+  tdsMatchedBy?: Types.ObjectId | null;
   receivedAt: Date;
   method: PaymentInMethod;
   transactionId?: string;
@@ -93,6 +106,12 @@ const paymentInSchema = new Schema<IPaymentIn>(
       required: true,
       min: 1,
     },
+    tdsAmount: { type: Number, default: 0, min: 0 },
+    tdsRate: { type: Number, default: 0, min: 0, max: 100 },
+    tdsBase: { type: Number, default: 0, min: 0 },
+    tdsMatched: { type: Boolean, default: false },
+    tdsMatchedAt: { type: Date, default: null },
+    tdsMatchedBy: { type: Schema.Types.ObjectId, ref: 'Employee', default: null },
     receivedAt: {
       type: Date,
       required: true,

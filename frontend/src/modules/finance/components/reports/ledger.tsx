@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import type { LedgerEntry, LedgerParty, LedgerRange, LedgerStatement } from '../../api';
 import { currentFyStart, fyLongName, fyOfRange, fyRange, recentFys } from '../../financial-year';
@@ -55,6 +55,7 @@ const VCH_STYLE: Record<string, string> = {
   'Purchase Order': 'bg-gray-100 text-gray-500',
   'Purchase Invoice': 'bg-amber-50 text-amber-800',
   Receipt: 'bg-emerald-50 text-emerald-700',
+  TDS: 'bg-amber-50 text-amber-700',
   Payment: 'bg-sky-50 text-sky-700',
 };
 
@@ -85,9 +86,12 @@ export const iconBtn =
 export function LedgerPeriod({
   range,
   onChange,
+  trailing,
 }: {
   range: LedgerRange;
   onChange: (r: LedgerRange) => void;
+  /** Extra controls (e.g. refresh / export). When given, the bar is two lines: the period, then quick picks + these. */
+  trailing?: ReactNode;
 }) {
   const rangeFy = fyOfRange(range.from, range.to);
   const [mode, setMode] = useState<PeriodMode>(() =>
@@ -103,53 +107,77 @@ export function LedgerPeriod({
     if (next === 'custom' && !range.from && !range.to) onChange(fyRange(fy));
   };
 
+  const modeButtons = (
+    <div className={segWrap}>
+      {(
+        [
+          ['all', 'All time'],
+          ['fy', 'Financial Year'],
+          ['custom', 'Custom'],
+        ] as const
+      ).map(([m, label]) => (
+        <button key={m} type="button" onClick={() => changeMode(m)} className={segBtn(mode === m)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const fySelect = mode === 'fy' && (
+    <select
+      value={fy}
+      onChange={(e) => onChange(fyRange(Number(e.target.value)))}
+      className={selectCls}
+      title="Financial year: 1 April to 31 March"
+    >
+      {recentFys().map((y) => (
+        <option key={y} value={y}>
+          {fyLongName(y)}
+        </option>
+      ))}
+    </select>
+  );
+  const quickPicks =
+    mode === 'fy' &&
+    [
+      { label: 'This FY', value: currentFyStart() },
+      { label: 'Last FY', value: currentFyStart() - 1 },
+    ].map((q) => (
+      <button key={q.label} type="button" onClick={() => onChange(fyRange(q.value))} className={quickBtn(rangeFy === q.value)}>
+        {q.label}
+      </button>
+    ));
+  const customDates = mode === 'custom' && (
+    <>
+      <label className="text-xs text-gray-500">From</label>
+      <input type="date" value={range.from ?? ''} onChange={(e) => onChange({ ...range, from: e.target.value || undefined })} className={fieldCls} />
+      <label className="text-xs text-gray-500">To</label>
+      <input type="date" value={range.to ?? ''} onChange={(e) => onChange({ ...range, to: e.target.value || undefined })} className={fieldCls} />
+    </>
+  );
+
+  // With trailing controls: line 1 = the period, line 2 = quick picks + the trailing controls.
+  if (trailing) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {modeButtons}
+          {fySelect}
+          {customDates}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {quickPicks}
+          {trailing}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className={segWrap}>
-        {(
-          [
-            ['all', 'All time'],
-            ['fy', 'Financial Year'],
-            ['custom', 'Custom'],
-          ] as const
-        ).map(([m, label]) => (
-          <button key={m} type="button" onClick={() => changeMode(m)} className={segBtn(mode === m)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {mode === 'fy' && (
-        <>
-          <select
-            value={fy}
-            onChange={(e) => onChange(fyRange(Number(e.target.value)))}
-            className={selectCls}
-            title="Financial year: 1 April to 31 March"
-          >
-            {recentFys().map((y) => (
-              <option key={y} value={y}>
-                {fyLongName(y)}
-              </option>
-            ))}
-          </select>
-          {[
-            { label: 'This FY', value: currentFyStart() },
-            { label: 'Last FY', value: currentFyStart() - 1 },
-          ].map((q) => (
-            <button key={q.label} type="button" onClick={() => onChange(fyRange(q.value))} className={quickBtn(rangeFy === q.value)}>
-              {q.label}
-            </button>
-          ))}
-        </>
-      )}
-      {mode === 'custom' && (
-        <>
-          <label className="text-xs text-gray-500">From</label>
-          <input type="date" value={range.from ?? ''} onChange={(e) => onChange({ ...range, from: e.target.value || undefined })} className={fieldCls} />
-          <label className="text-xs text-gray-500">To</label>
-          <input type="date" value={range.to ?? ''} onChange={(e) => onChange({ ...range, to: e.target.value || undefined })} className={fieldCls} />
-        </>
-      )}
+      {modeButtons}
+      {fySelect}
+      {quickPicks}
+      {customDates}
     </div>
   );
 }
