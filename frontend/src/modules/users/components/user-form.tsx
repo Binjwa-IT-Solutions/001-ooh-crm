@@ -362,6 +362,8 @@ export function UserForm({
             {values.role === 'admin' && 'Full administrative access across all CRM modules, user management, financials, and configurations.'}
             {values.role === 'manager' && 'Sees all data across departments, grouped by department manager and their team: sales pipeline, quotations, approvals, campaigns, ATRs and reports.'}
             {values.role === 'sales_manager' && 'Everything a Sales Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
+            {values.role === 'sales_team_lead' && 'A mini Sales Manager: the same powers, but only for their own team of Sales Executives. Reports to the Sales Manager.'}
+            {values.role === 'senior_sales_executive' && 'Exactly the same access as a Sales Executive; only the title differs.'}
             {values.role === 'ops_manager' && 'Everything an Operations Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
             {values.role === 'marketing_manager' && 'Runs the Marketing Hub: daily logs and tasks of the executives who report directly to them, plus the marketing overview, budget, spend and marketing leads.'}
             {values.role === 'marketing_executive' && 'Access to the Marketing Hub: their own daily work logs and the marketing tasks / content assigned to them.'}

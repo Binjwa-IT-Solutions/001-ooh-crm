@@ -2,14 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { FileText, Landmark } from 'lucide-react';
+import { Briefcase, FileText, Landmark, Calculator } from 'lucide-react';
 
 const TABS = [
   { href: '/finance/reports/tax', label: 'Tax', icon: FileText },
   { href: '/finance/reports/ledger', label: 'Ledger', icon: Landmark },
+  { href: '/finance/reports/assets', label: 'Assets', icon: Briefcase },
+  { href: '/finance/reports/tds', label: 'TDS', icon: Calculator },
 ];
 
-/** Reports → Tax | Ledger, shown on top of both report pages. */
+/** Reports → Tax | Ledger | Assets, shown on top of every report page. */
 export function ReportsTabs() {
   const pathname = usePathname();
   return (

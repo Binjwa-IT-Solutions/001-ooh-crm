@@ -6,9 +6,11 @@ export const ROLES = [
   'admin',
   'manager',
   'sales_manager',
+  'sales_team_lead',
   'ops_manager',
   'marketing_manager',
   'sales_agent',
+  'senior_sales_executive',
   'ops',
   'marketing_executive',
   'finance',
@@ -20,9 +22,11 @@ export const USER_ASSIGNABLE_ROLES = [
   'admin',
   'manager',
   'sales_manager',
+  'sales_team_lead',
   'ops_manager',
   'marketing_manager',
   'sales_agent',
+  'senior_sales_executive',
   'ops',
   'marketing_executive',
   'finance',
@@ -37,9 +41,11 @@ export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Administrator',
   manager: 'General Manager',
   sales_manager: 'Sales Manager',
+  sales_team_lead: 'Team Lead',
   ops_manager: 'Operations Manager',
   marketing_manager: 'Marketing Manager',
   sales_agent: 'Sales Executive',
+  senior_sales_executive: 'Senior Sales Executive',
   ops: 'Operations Executive',
   marketing_executive: 'Marketing Executive',
   finance: 'Finance',
@@ -48,7 +54,9 @@ export const ROLE_LABELS: Record<Role, string> = {
 };
 
 /** Sales side: Sales Executive + Sales Manager. */
-export const SALES_ROLES: readonly string[] = ['sales_agent', 'sales_manager'];
+export const SALES_ROLES: readonly string[] = ['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager'];
+/** Sales roles that lead people (Sales Manager + Team Lead). */
+export const SALES_LEAD_ROLES: readonly string[] = ['sales_team_lead', 'sales_manager'];
 /** Operations side: Operations Executive + Operations Manager. */
 export const OPS_ROLES: readonly string[] = ['ops', 'ops_manager'];
 /** Marketing side: Marketing Executive + Marketing Manager. */
@@ -62,7 +70,9 @@ export const ROLE_DEPARTMENTS: Partial<Record<Role, 'Sales' | 'Operations' | 'Ma
   admin: 'Management',
   manager: 'Management',
   sales_manager: 'Sales',
+  sales_team_lead: 'Sales',
   sales_agent: 'Sales',
+  senior_sales_executive: 'Sales',
   ops_manager: 'Operations',
   ops: 'Operations',
   marketing_manager: 'Marketing',

@@ -63,6 +63,12 @@ export class EmployeesController {
     res.status(200).json({ options });
   }
 
+  /** GET /api/employees/team-lead-options?teamLeadId= — Sales Managers + executives for the Team Lead form */
+  static async teamLeadOptions(req: Request, res: Response) {
+    const teamLeadId = typeof req.query.teamLeadId === 'string' ? req.query.teamLeadId : undefined;
+    res.status(200).json(await employeeService.listTeamLeadOptions(context(req), teamLeadId));
+  }
+
   /** GET /api/employees/teams — manager-wise team groups */
   static async teams(req: Request, res: Response) {
     const managerId = typeof req.query.managerId === 'string' ? req.query.managerId : undefined;

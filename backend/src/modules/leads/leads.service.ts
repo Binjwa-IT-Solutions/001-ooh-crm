@@ -2,6 +2,7 @@ import mongoose, { Types } from 'mongoose';
 import { RequestContext } from '../../core/context.js';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../core/errors/index.js';
 import { scopedFind, scopedFindOne, scopedCount } from '../../core/scoping/index.js';
+import { SALES_LEAD_ROLES, type Role } from '../../core/rbac/permissions.js';
 import { employeeService } from '../employees/employees.service.js';
 import {
   Lead,
@@ -405,8 +406,8 @@ export class LeadsService {
    * Null for every other role — they have no "Team Leads" view.
    */
   static async salesTeamUserIds(ctx: RequestContext): Promise<string[] | null> {
-    if (ctx.user.role !== 'sales_manager') return null;
-    return employeeService.getDirectReportUserIds(ctx.user.id);
+    if (!SALES_LEAD_ROLES.includes(ctx.user.role as Role)) return null;
+    return employeeService.getSalesTeamUserIds(ctx.user.id, ctx.user.role);
   }
 
   /** The people in a Sales Manager's "Team Leads" filter. */
@@ -949,7 +950,7 @@ export class LeadsService {
     if (status === 'New' && mongoose.connection.readyState === 1) {
       try {
         const recipients = await AuthUser.find({
-          role: { $in: ['admin', 'manager', 'sales_manager', 'sales_agent'] },
+          role: { $in: ['admin', 'manager', 'sales_manager', 'sales_team_lead', 'sales_agent', 'senior_sales_executive'] },
           deletedAt: null,
         }).select('_id');
 
@@ -1497,7 +1498,7 @@ export class LeadsService {
     return AuthUser.find(
       {
         status: 'Active',
-        role: { $in: ['sales_agent', 'sales_manager', 'manager', 'admin'] },
+        role: { $in: ['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager', 'manager', 'admin'] },
       },
       '_id name email role',
     )

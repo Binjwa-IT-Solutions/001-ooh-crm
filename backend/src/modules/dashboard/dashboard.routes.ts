@@ -49,7 +49,7 @@ router.get(
 router.get(
   '/sales',
   requireAuth,
-  requireRole(['sales_agent', 'sales_manager', 'admin', 'manager']),
+  requireRole(['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager', 'admin', 'manager']),
   asyncHandler(async (req, res) => {
     res.json({ success: true, data: await getSalesDashboard(req.ctx!) });
   }),

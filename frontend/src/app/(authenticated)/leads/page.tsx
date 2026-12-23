@@ -324,7 +324,7 @@ function LeadsContent() {
   const { user } = useAuth();
   const isManagerOrAdmin = ['admin', 'manager'].includes(user?.role?.toLowerCase() || '');
   // Sales Manager: a "Team Leads" tab with the leads of the people who report to them.
-  const isSalesManager = user?.role?.toLowerCase() === 'sales_manager';
+  const isSalesManager = ['sales_manager', 'sales_team_lead'].includes(user?.role?.toLowerCase() ?? '');
 
   const urlStatus = searchParams?.get('status') as LeadStatus | null;
   const urlTab = searchParams?.get('tab') as LeadsTab | null;

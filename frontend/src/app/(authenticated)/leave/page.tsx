@@ -873,6 +873,7 @@ type PolicyForm = {
   carryForward: boolean;
   maxCarryForward: string;
   carryForwardExpiryMonths: number | null;
+  maxBalance: string;
   encashable: boolean;
   requiresDocument: boolean;
 };
@@ -884,6 +885,7 @@ const EMPTY_POLICY: PolicyForm = {
   carryForward: false,
   maxCarryForward: '',
   carryForwardExpiryMonths: null,
+  maxBalance: '',
   encashable: false,
   requiresDocument: false,
 };
@@ -899,12 +901,16 @@ function describePolicy(p: {
   carryForward: boolean;
   maxCarryForward: number;
   carryForwardExpiryMonths: number | null;
+  maxBalance?: number;
 }): { quota: string; carry: string | null } {
   let quota: string;
   if (p.quotaPeriod === 'Unlimited') quota = 'No limit — taken as needed';
   else if (p.quotaPeriod === 'Monthly') quota = `${daysLabel(p.quotaDays)} every month (${Math.round(p.quotaDays * 12 * 2) / 2} a year)`;
   else quota = `${daysLabel(p.quotaDays)} per year`;
 
+  if (p.quotaPeriod === 'Monthly' && (p.maxBalance ?? 0) > 0) {
+    return { quota, carry: `Unused days roll into next year, but the balance never goes above ${daysLabel(p.maxBalance!)}` };
+  }
   if (!p.carryForward || p.quotaPeriod === 'Unlimited') return { quota, carry: null };
   const amount = p.maxCarryForward > 0 ? `Up to ${daysLabel(p.maxCarryForward)}` : 'All unused days';
   const until = p.carryForwardExpiryMonths ? `must be used by ${MONTH_END[p.carryForwardExpiryMonths - 1]}` : 'can be used all next year';
@@ -932,6 +938,7 @@ function LeaveTypesTab() {
     carryForward: form.carryForward,
     maxCarryForward: Number(form.maxCarryForward) || 0,
     carryForwardExpiryMonths: form.carryForwardExpiryMonths,
+    maxBalance: Number(form.maxBalance) || 0,
   });
 
   const handleEdit = (type: LeaveType) => {
@@ -943,6 +950,7 @@ function LeaveTypesTab() {
       carryForward: type.carryForward,
       maxCarryForward: type.maxCarryForward ? String(type.maxCarryForward) : '',
       carryForwardExpiryMonths: type.carryForwardExpiryMonths ?? null,
+      maxBalance: type.maxBalance ? String(type.maxBalance) : '',
       encashable: type.encashable,
       requiresDocument: type.requiresDocument,
     });
@@ -962,6 +970,7 @@ function LeaveTypesTab() {
     if (form.name.trim().length < 2) return setError('Give the leave a name, e.g. "Casual Leave".');
     if (form.quotaPeriod !== 'Unlimited' && quotaDays <= 0) return setError('Enter how many days this leave gives.');
     if (form.quotaPeriod !== 'Unlimited' && !Number.isInteger(quotaDays * 2)) return setError('Days must be whole or half days (e.g. 1 or 1.5).');
+    if (!Number.isInteger((Number(form.maxBalance) || 0) * 2)) return setError('Max balance must be whole or half days.');
 
     setSubmitting(true);
     setError(null);
@@ -972,6 +981,7 @@ function LeaveTypesTab() {
       carryForward: form.quotaPeriod !== 'Unlimited' && form.carryForward,
       maxCarryForward: form.carryForward ? Math.max(0, Math.floor(Number(form.maxCarryForward) || 0)) : 0,
       carryForwardExpiryMonths: form.carryForward ? form.carryForwardExpiryMonths : null,
+      maxBalance: form.quotaPeriod === 'Monthly' ? Math.max(0, Number(form.maxBalance) || 0) : 0,
       encashable: form.encashable,
       requiresDocument: form.requiresDocument,
     };
@@ -1078,6 +1088,20 @@ function LeaveTypesTab() {
                   }
                 />
               </div>
+            )}
+
+            {/* Max balance — Monthly only */}
+            {form.quotaPeriod === 'Monthly' && (
+              <Field
+                type="number"
+                label="Highest balance allowed (optional)"
+                placeholder="No limit"
+                value={form.maxBalance}
+                onChange={(e) => set('maxBalance', e.target.value)}
+                min={0}
+                step={0.5}
+                hint="Credits stop once this many days are in hand; unused days still roll into next year. Leave empty for no cap."
+              />
             )}
 
             {/* Carry forward */}
@@ -1193,6 +1217,7 @@ function LeaveTypesTab() {
                     carryForward: type.carryForward,
                     maxCarryForward: type.maxCarryForward,
                     carryForwardExpiryMonths: type.carryForwardExpiryMonths ?? null,
+                    maxBalance: type.maxBalance,
                   });
                   return (
                     <tr key={type.id} className="hover:bg-slate-50 transition-colors align-top">

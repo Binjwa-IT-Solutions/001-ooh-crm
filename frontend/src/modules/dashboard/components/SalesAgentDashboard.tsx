@@ -287,7 +287,7 @@ export function SalesAgentDashboard() {
                     <tr key={t.userId}>
                       <td className="py-2.5 pr-3">
                         <p className="font-semibold text-slate-900">{t.name}</p>
-                        <p className="text-[11px] text-slate-500">{t.role === 'sales_manager' ? 'Sales Manager' : 'Sales Executive'}</p>
+                        <p className="text-[11px] text-slate-500">{t.role === 'sales_manager' ? 'Sales Manager' : t.role === 'sales_team_lead' ? 'Team Lead' : t.role === 'senior_sales_executive' ? 'Senior Sales Executive' : 'Sales Executive'}</p>
                       </td>
                       <td className="py-2.5 text-right font-bold text-slate-900">{t.activeLeads}</td>
                       <td className={`py-2.5 text-right ${t.overdue ? 'font-bold text-rose-600' : 'text-slate-500'}`}>{t.overdue}</td>

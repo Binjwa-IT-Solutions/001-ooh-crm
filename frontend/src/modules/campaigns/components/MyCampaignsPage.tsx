@@ -131,7 +131,7 @@ export default function MyCampaignsPage() {
   const { user, hasPermission } = useAuth();
   const canManage = hasPermission('campaigns.manage');
   const isManagerOrAdmin = ['admin', 'manager'].includes(user?.role?.toLowerCase() || '');
-  const isSalesAgent = ['sales_agent', 'sales_manager'].includes(user?.role?.toLowerCase() || '');
+  const isSalesAgent = ['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager'].includes(user?.role?.toLowerCase() || '');
   // The operations team creates campaigns from the Operations "Campaigns" page, not here.
   const isOps = ['ops', 'ops_manager'].includes(user?.role?.toLowerCase() || '');
   const canCreate = canManage && !isOps;

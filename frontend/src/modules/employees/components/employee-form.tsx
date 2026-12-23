@@ -10,7 +10,7 @@ import { useAuth } from '@/shared/auth/auth-context';
 import { Alert, Button, Card, Field, SelectField, TextAreaField, DatePicker } from '@/shared/ui';
 
 import { employeesApi } from '../api';
-import { useManagerOptions } from '../hooks/use-employees';
+import { useManagerOptions, useTeamLeadOptions } from '../hooks/use-employees';
 import { USER_ASSIGNABLE_ROLES, ROLE_LABELS, departmentForRole } from '@/modules/users/types';
 
 import {
@@ -230,6 +230,17 @@ export function EmployeeForm({
 
   const { options: managers } = useManagerOptions();
 
+  // Team Lead: reports to a Sales Manager and owns a team of executives.
+  const isTeamLead = effectiveRole === 'sales_team_lead';
+  const teamLeadOptions = useTeamLeadOptions(isTeamLead, employee?.id);
+  useEffect(() => {
+    // Start the picker from the Team Lead's current team (none for a brand-new one).
+    if (isTeamLead && teamLeadOptions && values.teamMemberIds === undefined) {
+      const current = teamLeadOptions.executives.filter((e) => e.isMember).map((e) => e.id);
+      setValues((v) => ({ ...v, teamMemberIds: current }));
+    }
+  }, [isTeamLead, teamLeadOptions, values.teamMemberIds]);
+
   const [documents, setDocuments] = useState<EmployeeDocument[]>(employee?.documents ?? []);
   const [docTitle, setDocTitle] = useState('');
   const [docFile, setDocFile] = useState<File | null>(null);
@@ -343,6 +354,9 @@ export function EmployeeForm({
         errors.internshipMonths = `Internship cannot be longer than ${MAX_INTERNSHIP_MONTHS} months`;
       }
       if (values.onProbation) errors.internshipMonths = 'Choose either intern or probation, not both';
+    }
+    if (isTeamLead && !values.reportingManagerId) {
+      errors.reportingManagerId = 'A Team Lead must report to a Sales Manager';
     }
     if (canCreateLogin && values.createLogin) {
       if (!values.loginRole) errors['login.role'] = 'Pick a role';
@@ -637,13 +651,71 @@ export function EmployeeForm({
           onChange={(val) => set('dateOfExit', val)}
         />
         <SelectField
-          label="Reports to"
-          placeholder="No reporting manager"
-          options={managerOptions}
+          label={isTeamLead ? 'Reports to (Sales Manager)' : 'Reports to'}
+          placeholder={isTeamLead ? 'Select a Sales Manager' : 'No reporting manager'}
+          options={
+            isTeamLead
+              ? (teamLeadOptions?.salesManagers ?? []).map((m) => ({
+                  value: m.id,
+                  label: `${m.fullName} · ${m.designation}`,
+                }))
+              : managerOptions
+          }
           value={values.reportingManagerId}
           error={fieldErrors.reportingManagerId}
           onChange={(e) => set('reportingManagerId', e.target.value)}
+          required={isTeamLead}
         />
+        {isTeamLead && (
+          <div className="sm:col-span-2 space-y-1.5">
+            <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+              Team members
+            </span>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Sales Executives who will report to this Team Lead. Only executives with no
+              reporting manager are listed; you can also add them later.
+            </p>
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100 dark:border-slate-800 dark:divide-slate-800">
+              {!teamLeadOptions ? (
+                <p className="p-3 text-sm text-slate-500">Loading…</p>
+              ) : teamLeadOptions.executives.length === 0 ? (
+                <p className="p-3 text-sm text-slate-500">No unassigned Sales Executives right now.</p>
+              ) : (
+                teamLeadOptions.executives.map((exec) => {
+                  const checked = values.teamMemberIds?.includes(exec.id) ?? false;
+                  return (
+                    <label
+                      key={exec.id}
+                      className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-900"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setValues((v) => {
+                            const current = v.teamMemberIds ?? [];
+                            return {
+                              ...v,
+                              teamMemberIds: e.target.checked
+                                ? [...current, exec.id]
+                                : current.filter((id) => id !== exec.id),
+                            };
+                          })
+                        }
+                        className="h-4 w-4 rounded border-slate-300 accent-[#6E1D1D]"
+                      />
+                      <span className="font-medium text-slate-800 dark:text-slate-200">{exec.fullName}</span>
+                      <span className="text-xs text-slate-500">
+                        {ROLE_LABELS[exec.role as keyof typeof ROLE_LABELS] ?? exec.role}
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+            <p className="text-xs text-slate-500">{values.teamMemberIds?.length ?? 0} selected</p>
+          </div>
+        )}
       </Section>
 
       {canManageProbation && (

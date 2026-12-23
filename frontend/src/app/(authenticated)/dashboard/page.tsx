@@ -66,7 +66,9 @@ export default function DashboardPage() {
 
         {user.role === 'employee' && <MyDayPanel />}
 
-        {(user.role === 'sales_agent' || user.role === 'sales_manager') && (
+        {(
+          ['sales_agent', 'senior_sales_executive', 'sales_team_lead', 'sales_manager'].includes(user.role)
+        ) && (
           <>
             <MyDayPanel compact />
             <SalesAgentDashboard />

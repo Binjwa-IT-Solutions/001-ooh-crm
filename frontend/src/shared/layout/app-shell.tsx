@@ -62,7 +62,7 @@ interface NavGroup {
  * screens need (media sites in quotations, campaigns in My Campaigns), but the
  * Operations pages themselves are not theirs.
  */
-const SALES_ONLY = ['sales_manager', 'sales_agent'];
+const SALES_ONLY = ['sales_manager', 'sales_team_lead', 'sales_agent', 'senior_sales_executive'];
 
 /**
  * Finance likewise keeps sites.view for the quotation site picker, but the
@@ -138,13 +138,13 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       { href: '/finance/profit-dashboard', label: 'Profit Dashboard', icon: TrendingUp, permission: 'finance.view_leadership_reports' },
       {
-        // Tax (GSTR-1 / B2B / B2CS / GSTR-2) and Ledger are tabs; the item is active on both.
+        // Tax (GSTR-1 / B2B / B2CS / GSTR-2), Ledger and Assets are tabs; the item is active on all.
         href: '/finance/reports/tax',
         label: 'Reports',
         icon: FileBarChart,
         permission: 'finance.view_reports',
         roles: ['admin', 'superadmin', 'manager', 'finance'],
-        activeFor: ['/finance/reports/ledger'],
+        activeFor: ['/finance/reports/ledger', '/finance/reports/assets', '/finance/reports/tds'],
       },
       {
         href: '/finance/invoices',

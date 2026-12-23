@@ -141,6 +141,9 @@ const notBothInternAndProbation = (data: { onInternship?: boolean; onProbation?:
 const probationNeedsMonths = (data: { onProbation?: boolean; probationMonths?: number | null }) =>
   !data.onProbation || (data.probationMonths != null && data.probationMonths >= MIN_PROBATION_MONTHS);
 
+/** Team Lead only: employee ids of the executives on their team (their Reporting Manager becomes the Team Lead). */
+const teamMemberIdsShape = z.array(z.string().trim().min(1)).max(100).optional();
+
 /** Optional login account created together with the employee (needs users.create). */
 const loginShape = z.object({
   role: z.enum(ROLES),
@@ -152,7 +155,7 @@ const loginShape = z.object({
  * client sends under that name is ignored rather than trusted.
  */
 export const createEmployeeSchema = z
-  .object({ ...baseEmployeeShape, login: loginShape.optional() })
+  .object({ ...baseEmployeeShape, login: loginShape.optional(), teamMemberIds: teamMemberIdsShape })
   .refine((data) => !data.dateOfExit || data.dateOfExit >= data.dateOfJoining, {
     message: 'Exit date cannot be before the joining date',
     path: ['dateOfExit'],
@@ -176,7 +179,7 @@ export const createEmployeeSchema = z
  * to the login account automatically.
  */
 export const updateEmployeeSchema = z
-  .object({ ...baseEmployeeShape, loginRole: z.enum(ROLES).optional() })
+  .object({ ...baseEmployeeShape, loginRole: z.enum(ROLES).optional(), teamMemberIds: teamMemberIdsShape })
   .partial()
   .refine((data) => Object.keys(data).length > 0, { message: 'Nothing to update' })
   .refine(notBothInternAndProbation, {

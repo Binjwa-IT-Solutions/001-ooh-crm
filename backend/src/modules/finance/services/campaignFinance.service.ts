@@ -81,12 +81,16 @@ export interface ExpenseBreakdownDto {
   production: number;
   logistics: number;
   other: number;
+  /** Paid to vendors but not on any purchase invoice yet (bill baaki). Not in Net Profit. */
+  advance: number;
+  /** Everything paid to vendors: the categories + advance. */
   total: number;
   percentages: {
     media: number;
     production: number;
     logistics: number;
     other: number;
+    advance: number;
   };
 }
 
@@ -607,9 +611,19 @@ export const campaignFinanceService = {
     let production = 0;
     let logistics = 0;
     let other = 0;
+    let advance = 0;
 
     for (const e of expenses) {
-      const amt = e.amount || 0;
+      // Part of the payment not applied to any purchase invoice is a vendor advance.
+      const hasAllocations = (e.allocations?.length ?? 0) > 0;
+      const applied = hasAllocations
+        ? e.allocations!.reduce((s, a) => s + (a.amount || 0), 0)
+        : e.partyKey
+          ? 0
+          : e.amount || 0;
+      const adv = Math.min(e.amount || 0, Math.max(0, (e.amount || 0) - applied));
+      advance += adv;
+      const amt = (e.amount || 0) - adv;
       switch (e.category) {
         case 'media_cost':
           media += amt;
@@ -626,19 +640,21 @@ export const campaignFinanceService = {
       }
     }
 
-    const total = media + production + logistics + other;
+    const total = media + production + logistics + other + advance;
 
     return {
       media,
       production,
       logistics,
       other,
+      advance,
       total,
       percentages: {
         media: total > 0 ? Math.round((media / total) * 1000) / 10 : 0,
         production: total > 0 ? Math.round((production / total) * 1000) / 10 : 0,
         logistics: total > 0 ? Math.round((logistics / total) * 1000) / 10 : 0,
         other: total > 0 ? Math.round((other / total) * 1000) / 10 : 0,
+        advance: total > 0 ? Math.round((advance / total) * 1000) / 10 : 0,
       },
     };
   },

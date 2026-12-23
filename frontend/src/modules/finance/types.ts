@@ -48,6 +48,14 @@ export interface PaymentIn {
   allocations?: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
   /** Paise not used on any invoice yet (client advance). */
   advance?: number;
+  /** TDS the client deducted (paise); `amount` is what reached the bank. */
+  tdsAmount?: number;
+  tdsRate?: number;
+  tdsBase?: number;
+  /** Bank + TDS: what was settled on the bills. */
+  settled?: number;
+  tdsMatched?: boolean;
+  tdsMatchedAt?: string | null;
   transactionId?: string;
   notes?: string;
   recordedBy: RecordedBy | null;
@@ -154,12 +162,15 @@ export interface ExpenseBreakdown {
   production: number;
   logistics: number;
   other: number;
+  /** Paid to vendors, bill not raised yet (not in Net Profit). */
+  advance?: number;
   total: number;
   percentages: {
     media: number;
     production: number;
     logistics: number;
     other: number;
+    advance?: number;
   };
 }
 
@@ -466,6 +477,11 @@ export interface PartyOutstanding {
   bills: OutstandingBill[];
   totalOutstanding: number;
   advance: number;
+  /** Clients only. */
+  clientType?: string | null;
+  panNumber?: string;
+  gstin?: string;
+  suggestedTdsRate?: number;
 }
 
 export interface CreatePartyPaymentInPayload {
@@ -475,6 +491,39 @@ export interface CreatePartyPaymentInPayload {
   method: PaymentMethod;
   transactionId?: string;
   notes?: string;
+  /** TDS the client deducted: % and/or the amount (paise). */
+  tdsRate?: number;
+  tdsAmount?: number;
+}
+
+export interface TdsPreview {
+  tdsAmount: number;
+  base: number;
+  settled: number;
+  advance: number;
+}
+
+export interface TdsReportRow {
+  paymentId: string;
+  date: string;
+  partyName: string;
+  pan: string;
+  gstin: string;
+  invoices: string[];
+  base: number;
+  rate: number;
+  tdsAmount: number;
+  bank: number;
+  method: string;
+  transactionId: string;
+  matched: boolean;
+  matchedAt: string | null;
+}
+
+export interface TdsReport {
+  range: { from: string; to: string };
+  rows: TdsReportRow[];
+  totals: { base: number; tdsAmount: number; bank: number; matched: number; pending: number };
 }
 
 export interface CreatePartyPaymentOutPayload {

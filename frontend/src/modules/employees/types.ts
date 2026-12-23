@@ -124,6 +124,14 @@ export interface ManagerOption {
   employeeCode: string;
 }
 
+/** Pickers for the Team Lead form. */
+export interface TeamLeadOptions {
+  /** Active Sales Managers — who a Team Lead reports to. */
+  salesManagers: ManagerOption[];
+  /** Sales / Senior Sales Executives with no manager (+ this Team Lead's current team, `isMember`). */
+  executives: Array<ManagerOption & { role: string; isMember: boolean }>;
+}
+
 export interface TeamMember extends Employee {
   leadsCount?: { total: number; open: number; qualified: number; won: number };
   tasksCount?: { total: number; pending: number; completed: number; overdue: number };
@@ -251,6 +259,8 @@ export interface EmployeeFormValues {
   dateOfJoining: string;
   dateOfExit: string;
   reportingManagerId: string;
+  /** Team Lead only: employee ids of the executives on their team. Undefined until loaded. */
+  teamMemberIds?: string[];
   workLocation: string;
   status: EmployeeStatus;
   panNumber: string;

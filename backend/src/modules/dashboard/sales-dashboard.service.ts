@@ -3,6 +3,7 @@ import mongoose, { type Types } from 'mongoose';
 import type { RequestContext } from '../../core/context.js';
 import { AuthUser } from '../../core/auth/auth-model.js';
 import { Campaign, CampaignStatus } from '../campaigns/campaign.model.js';
+import { SALES_LEAD_ROLES, type Role } from '../../core/rbac/permissions.js';
 import { employeeService } from '../employees/employees.service.js';
 import { Invoice } from '../finance/models/invoice.model.js';
 import { Lead } from '../leads/leads.model.js';
@@ -43,8 +44,8 @@ function addDays(d: Date, n: number) {
 /** Null = everyone. */
 async function scopeUserIds(ctx: RequestContext): Promise<string[] | null> {
   if (['admin', 'manager'].includes(ctx.user.role)) return null;
-  if (ctx.user.role === 'sales_manager') {
-    return [ctx.user.id, ...(await employeeService.getDirectReportUserIds(ctx.user.id))];
+  if (SALES_LEAD_ROLES.includes(ctx.user.role as Role)) {
+    return [ctx.user.id, ...(await employeeService.getSalesTeamUserIds(ctx.user.id, ctx.user.role))];
   }
   return [ctx.user.id];
 }
@@ -77,7 +78,7 @@ export async function getSalesDashboard(ctx: RequestContext) {
 
   const ids = await scopeUserIds(ctx);
   const idObjects = ids?.filter((id) => mongoose.Types.ObjectId.isValid(id)).map(oid) ?? null;
-  const scope: 'own' | 'team' | 'all' = ids === null ? 'all' : ctx.user.role === 'sales_manager' ? 'team' : 'own';
+  const scope: 'own' | 'team' | 'all' = ids === null ? 'all' : SALES_LEAD_ROLES.includes(ctx.user.role as Role) ? 'team' : 'own';
 
   const leadBase: Record<string, unknown> = { deletedAt: null, ...(idObjects ? ownedBy(idObjects) : {}) };
   const open: Record<string, unknown> = { ...leadBase, status: { $nin: CLOSED } };

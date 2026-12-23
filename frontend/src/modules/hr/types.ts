@@ -89,6 +89,8 @@ export interface LeaveType {
   maxCarryForward: number;
   /** Carried days must be used within N months of the new year (null = whole year) */
   carryForwardExpiryMonths: number | null;
+  /** Monthly leave: the most days a person can hold at once (0 = no cap) */
+  maxBalance: number;
   encashable: boolean;
   requiresDocument: boolean;
   status: 'Active' | 'Inactive';

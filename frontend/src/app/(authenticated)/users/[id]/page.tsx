@@ -29,7 +29,7 @@ import {
   type UserStatus,
 } from '@/modules/users/types';
 import { DeviceSessionsCard } from '@/modules/users/components/device-sessions-card';
-import { useManagerOptions } from '@/modules/employees/hooks/use-employees';
+import { useManagerOptions, useTeamLeadOptions } from '@/modules/employees/hooks/use-employees';
 
 function initials(name: string): string {
   return name
@@ -145,9 +145,19 @@ function UserDetailsContent() {
     label: status,
   }));
 
+  // A Team Lead can only report to a Sales Manager (their team is set on the employee profile).
+  const editingTeamLead = isEditing && editRole === 'sales_team_lead';
+  const teamLeadOptions = useTeamLeadOptions(editingTeamLead);
   const managerOptions = [
-    { value: '', label: managersLoading ? 'Loading managers...' : 'None (No reporting manager)' },
-    ...managerOptionsList.map((m) => ({
+    {
+      value: '',
+      label: editingTeamLead
+        ? 'Select a Sales Manager'
+        : managersLoading
+          ? 'Loading managers...'
+          : 'None (No reporting manager)',
+    },
+    ...(editingTeamLead ? (teamLeadOptions?.salesManagers ?? []) : managerOptionsList).map((m) => ({
       value: m.id,
       label: `${m.fullName} — ${m.designation || 'Manager'} (${m.employeeCode})`,
     })),
@@ -542,7 +552,11 @@ function UserDetailsContent() {
                   options={managerOptions}
                   value={editManagerId}
                   onChange={(e) => setEditManagerId(e.target.value)}
-                  hint="Select the manager who oversees this user"
+                  hint={
+                    editingTeamLead
+                      ? 'A Team Lead reports to a Sales Manager. Add their team from the employee profile.'
+                      : 'Select the manager who oversees this user'
+                  }
                 />
               </div>
 
@@ -688,6 +702,10 @@ function UserDetailsContent() {
               'Sees all data across departments, grouped by department manager and their team: leads, quotations, approvals, campaigns, ATRs and reports.'}
             {(isEditing ? editRole : user.role) === 'sales_manager' &&
               'Everything a Sales Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
+            {(isEditing ? editRole : user.role) === 'sales_team_lead' &&
+              'A mini Sales Manager: the same powers, but only for their own team of Sales Executives. Reports to the Sales Manager.'}
+            {(isEditing ? editRole : user.role) === 'senior_sales_executive' &&
+              'Exactly the same access as a Sales Executive; only the title differs.'}
             {(isEditing ? editRole : user.role) === 'ops_manager' &&
               'Everything an Operations Executive can do, plus the ATRs and daily performance of the executives who report directly to them.'}
             {(isEditing ? editRole : user.role) === 'marketing_manager' &&

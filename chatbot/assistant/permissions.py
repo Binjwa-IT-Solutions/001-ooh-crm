@@ -81,6 +81,8 @@ ROLE_PERMISSIONS = {
 # Sales / Operations Managers have their executives' rights; the team scoping
 # (direct reports) is enforced by the backend.
 ROLE_PERMISSIONS["sales_manager"] = list(ROLE_PERMISSIONS["sales_agent"])
+ROLE_PERMISSIONS["sales_team_lead"] = list(ROLE_PERMISSIONS["sales_agent"])
+ROLE_PERMISSIONS["senior_sales_executive"] = list(ROLE_PERMISSIONS["sales_agent"])
 ROLE_PERMISSIONS["ops_manager"] = list(ROLE_PERMISSIONS["ops"])
 ROLE_PERMISSIONS["marketing_executive"] = ROLE_PERMISSIONS["employee"] + ["marketing.view"]
 ROLE_PERMISSIONS["marketing_manager"] = ROLE_PERMISSIONS["marketing_executive"] + ["marketing.manage"]

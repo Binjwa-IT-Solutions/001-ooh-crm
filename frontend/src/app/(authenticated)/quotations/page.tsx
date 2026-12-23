@@ -42,7 +42,7 @@ function QuotationsContent() {
   const isManagerOrAdmin = ["admin", "manager"].includes(user?.role?.toLowerCase() || "");
   const canCreate = hasPermission("quotations.create");
   // Sales Manager: switch between their own quotations and their team's (view only).
-  const isSalesManager = user?.role?.toLowerCase() === "sales_manager";
+  const isSalesManager = ["sales_manager", "sales_team_lead"].includes(user?.role?.toLowerCase() ?? "");
   const [scope, setScope] = useState<"mine" | "team">(() =>
     searchParams.get("scope") === "team" ? "team" : "mine"
   );

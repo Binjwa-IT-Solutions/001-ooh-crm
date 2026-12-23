@@ -46,6 +46,8 @@ const leaveTypeFields = {
   maxCarryForward: z.number().int().min(0).default(0),
   /** Carried days must be used within N months of the new year (null = whole year). */
   carryForwardExpiryMonths: z.number().int().min(1).max(12).nullable().default(null),
+  /** Monthly quotas: highest balance a person can hold (0 = no cap). */
+  maxBalance: halfDays('Max balance').default(0),
   encashable: z.boolean().default(false),
   requiresDocument: z.boolean().default(false),
   status: z.enum(['Active', 'Inactive']).default('Active'),
@@ -86,6 +88,7 @@ export const updateLeaveTypeSchema = z.preprocess(
       carryForward: z.boolean().optional(),
       maxCarryForward: z.number().int().min(0).optional(),
       carryForwardExpiryMonths: z.number().int().min(1).max(12).nullable().optional(),
+      maxBalance: halfDays('Max balance').optional(),
       encashable: z.boolean().optional(),
       requiresDocument: z.boolean().optional(),
       status: z.enum(['Active', 'Inactive']).optional(),
