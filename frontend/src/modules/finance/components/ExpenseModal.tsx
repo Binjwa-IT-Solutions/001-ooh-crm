@@ -1,10 +1,13 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { FileText, Plus, Trash2, X } from 'lucide-react';
+import { openProtectedFile } from '@/shared/api/open-file';
 
 import {
   ASSET_CATEGORIES,
+  BILL_ACCEPT,
+  MAX_BILL_FILES,
   EXPENSE_CATEGORIES,
   EXPENSE_ITEM_SUGGESTIONS,
   EXPENSE_METHODS,
@@ -15,6 +18,7 @@ import {
   expenseCategoryValue,
   isPresetCategory,
   type Expense,
+  type ExpenseBillFile,
   type ExpenseMethod,
 } from '../expenses';
 import { formatPaise, toDateInput } from '../utils/formatters';
@@ -97,6 +101,9 @@ export function ExpenseModal({
   const [transactionId, setTransactionId] = useState('');
   const [isAsset, setIsAsset] = useState(false);
   const [notes, setNotes] = useState('');
+  // Optional bill: files already saved with this expense, and new ones picked now.
+  const [savedBills, setSavedBills] = useState<ExpenseBillFile[]>([]);
+  const [newBills, setNewBills] = useState<File[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +125,8 @@ export function ExpenseModal({
     setTransactionId('');
     setIsAsset(false);
     setNotes('');
+    setSavedBills(expense?.billFiles ?? []);
+    setNewBills([]);
     setError(null);
     if (!expense) return;
     setCategory(expense.category);
@@ -233,8 +242,20 @@ export function ExpenseModal({
         transactionId: method === 'cash' ? undefined : transactionId.trim() || undefined,
         notes: notes.trim() || undefined,
       };
-      if (expense) await expensesApi.update(expense.id, data);
-      else await expensesApi.create(data);
+      const saved = expense ? await expensesApi.update(expense.id, data) : await expensesApi.create(data);
+      if (newBills.length > 0) {
+        try {
+          await expensesApi.uploadBill(saved.expense.id, newBills);
+        } catch (uploadErr: unknown) {
+          // The expense itself is saved: close, and say the bill still needs attaching.
+          onSuccess();
+          onClose();
+          alert(
+            `Expense saved, but the bill could not be attached${uploadErr instanceof Error ? `: ${uploadErr.message}` : ''}. Open Edit on it to attach the bill again.`,
+          );
+          return;
+        }
+      }
       onSuccess();
       onClose();
     } catch (err: unknown) {
@@ -587,6 +608,77 @@ export function ExpenseModal({
                     maxLength={1000}
                     className={`${field} resize-y`}
                   />
+                </div>
+                {/* Bill upload (optional), saved with this expense */}
+                <div>
+                  <label className={label}>
+                    Upload Bill <span className="font-normal text-slate-400">(optional · PDF / photo · up to {MAX_BILL_FILES})</span>
+                  </label>
+                  {(savedBills.length > 0 || newBills.length > 0) && (
+                    <ul className="mb-2 space-y-1">
+                      {savedBills.map((f) => (
+                        <li key={f.key} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => f.url && openProtectedFile(f.url)}
+                            className="flex min-w-0 items-center gap-1.5 text-left font-medium text-[#6E1D1D] hover:underline"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{f.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            title="Remove this bill"
+                            onClick={async () => {
+                              if (!expense || !confirm(`Remove "${f.name}" from this expense?`)) return;
+                              try {
+                                const res = await expensesApi.removeBill(expense.id, f.key);
+                                setSavedBills(res.expense.billFiles);
+                                onSuccess();
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Could not remove the bill');
+                              }
+                            }}
+                            className="shrink-0 text-slate-400 hover:text-red-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                      {newBills.map((f, i) => (
+                        <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs">
+                          <span className="flex min-w-0 items-center gap-1.5 text-slate-700">
+                            <FileText className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{f.name}</span>
+                            <span className="shrink-0 text-slate-400">will upload on save</span>
+                          </span>
+                          <button
+                            type="button"
+                            title="Don't attach"
+                            onClick={() => setNewBills((b) => b.filter((_, j) => j !== i))}
+                            className="shrink-0 text-slate-400 hover:text-red-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {savedBills.length + newBills.length < MAX_BILL_FILES && (
+                    <input
+                      type="file"
+                      accept={BILL_ACCEPT}
+                      multiple
+                      onChange={(e) => {
+                        const picked = Array.from(e.target.files ?? []);
+                        e.target.value = '';
+                        const room = MAX_BILL_FILES - savedBills.length - newBills.length;
+                        if (picked.length > room) setError(`Only ${MAX_BILL_FILES} bill files fit on one expense.`);
+                        setNewBills((b) => [...b, ...picked.slice(0, room)]);
+                      }}
+                      className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
+                    />
+                  )}
                 </div>
                 <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/60 cursor-pointer select-none">
                   <input

@@ -13,6 +13,7 @@ import { amountFromSearch, containsRegex, listTotals, reconciledFilter } from '.
 import { NotFoundError, ValidationError, ForbiddenError } from '../../../core/errors/index.js';
 import { auditService, diffFields } from '../../../core/audit/index.js';
 import type { RequestContext } from '../../../core/context.js';
+import { fileService } from '../../../core/files/index.js';
 
 /* ------------------------------------------------------------------ Validation */
 
@@ -160,6 +161,8 @@ export interface ExpenseDto {
   transactionId: string;
   notes: string;
   recordedByName: string;
+  /** Optional scans / photos of the bill (url filled in when read). */
+  billFiles: { key: string; name: string; size: number; contentType: string; url: string }[];
   recordedAt: string;
   reconciled: boolean;
   reconciledAt: string | null;
@@ -200,12 +203,38 @@ function toDto(doc: IExpense): ExpenseDto {
     transactionId: doc.transactionId || '',
     notes: doc.notes || '',
     recordedByName: doc.recordedByName || '',
+    billFiles: (doc.billFiles || []).map((f) => ({
+      key: f.key,
+      name: f.name || 'Bill',
+      size: f.size || 0,
+      contentType: f.contentType || '',
+      url: '',
+    })),
     recordedAt: ((doc as unknown as { createdAt?: Date }).createdAt ?? doc.paidAt).toISOString(),
     reconciled: Boolean(doc.reconciled),
     reconciledAt: doc.reconciledAt ? doc.reconciledAt.toISOString() : null,
     reconciledByName: doc.reconciledByName || '',
   };
 }
+
+/** Bill files are stored by key; the link is worked out here (it may expire with object storage). */
+async function withUrls<T extends ExpenseDto>(dtos: T[]): Promise<T[]> {
+  await Promise.all(
+    dtos.flatMap((d) =>
+      d.billFiles.map(async (f) => {
+        try {
+          f.url = await fileService.url(f.key);
+        } catch {
+          f.url = '';
+        }
+      }),
+    ),
+  );
+  return dtos;
+}
+
+/** Most bill files one expense can hold. */
+export const MAX_BILL_FILES = 5;
 
 function findLive(id: string) {
   if (!Types.ObjectId.isValid(id)) throw new NotFoundError('Expense not found');
@@ -253,7 +282,7 @@ export const expenseService = {
       ctx,
       payload: { title: doc.title, category: doc.category, amount: doc.amount, items: doc.items.length, paidAt: doc.paidAt },
     });
-    return toDto(doc);
+    return (await withUrls([toDto(doc)]))[0];
   },
 
   async list(query: ListExpensesQuery) {
@@ -287,7 +316,7 @@ export const expenseService = {
     ]);
 
     return {
-      expenses: docs.map(toDto),
+      expenses: await withUrls(docs.map(toDto)),
       total,
       totalAmount,
       reconciledCount,
@@ -301,7 +330,7 @@ export const expenseService = {
   async getById(id: string): Promise<ExpenseDto> {
     const doc = await findLive(id);
     if (!doc) throw new NotFoundError('Expense not found');
-    return toDto(doc);
+    return (await withUrls([toDto(doc)]))[0];
   },
 
   /** Edit an expense: the form sends the whole bill again. Who recorded it is kept. */
@@ -323,7 +352,59 @@ export const expenseService = {
       ctx,
       changes: diffFields({ ...before }, { ...after }),
     });
-    return after;
+    return (await withUrls([after]))[0];
+  },
+
+  /** Attach the photo / PDF of the bill to this expense (optional, up to MAX_BILL_FILES). */
+  async addBillFiles(id: string, files: Express.Multer.File[], ctx: RequestContext): Promise<ExpenseDto> {
+    const doc = await findLive(id);
+    if (!doc) throw new NotFoundError('Expense not found');
+    if (files.length === 0) throw new ValidationError('Choose a bill to upload');
+    if (doc.reconciled && !['admin', 'superadmin', 'manager'].includes(ctx.user.role)) {
+      throw new ForbiddenError('Reconciled expenses cannot be modified. Contact an administrator.');
+    }
+    const have = doc.billFiles?.length ?? 0;
+    if (have + files.length > MAX_BILL_FILES) {
+      throw new ValidationError(`An expense can hold up to ${MAX_BILL_FILES} bill files (${have} already attached).`);
+    }
+    const added = [];
+    for (const file of files) {
+      const stored = await fileService.save(file, { folder: 'expenses', ctx });
+      added.push({ key: stored.key, name: file.originalname.slice(0, 120), size: stored.size, contentType: stored.contentType, uploadedAt: new Date() });
+    }
+    doc.billFiles = [...(doc.billFiles ?? []), ...added];
+    doc.updatedBy = new Types.ObjectId(ctx.user.id);
+    await doc.save();
+    void auditService.record({
+      action: 'update',
+      entity: 'Expense',
+      entityId: id,
+      ctx,
+      changes: [{ field: 'billFiles', from: have, to: doc.billFiles.length }],
+    });
+    return (await withUrls([toDto(doc)]))[0];
+  },
+
+  async removeBillFile(id: string, key: string, ctx: RequestContext): Promise<ExpenseDto> {
+    const doc = await findLive(id);
+    if (!doc) throw new NotFoundError('Expense not found');
+    if (doc.reconciled && !['admin', 'superadmin', 'manager'].includes(ctx.user.role)) {
+      throw new ForbiddenError('Reconciled expenses cannot be modified. Contact an administrator.');
+    }
+    const have = doc.billFiles ?? [];
+    if (!have.some((f) => f.key === key)) throw new NotFoundError('Bill file not found');
+    doc.billFiles = have.filter((f) => f.key !== key);
+    doc.updatedBy = new Types.ObjectId(ctx.user.id);
+    await doc.save();
+    await fileService.remove(key).catch(() => undefined);
+    void auditService.record({
+      action: 'update',
+      entity: 'Expense',
+      entityId: id,
+      ctx,
+      changes: [{ field: 'billFiles', from: have.length, to: doc.billFiles.length }],
+    });
+    return (await withUrls([toDto(doc)]))[0];
   },
 
   async reconcile(id: string, ctx: RequestContext): Promise<ExpenseDto> {

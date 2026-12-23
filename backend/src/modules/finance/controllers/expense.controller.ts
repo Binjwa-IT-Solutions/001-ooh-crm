@@ -30,6 +30,21 @@ export class ExpenseController {
     res.status(200).json({ message: 'Expense updated', expense });
   }
 
+  /** Attach bill photo(s) / PDF(s); optional, sent after the expense is saved. */
+  static async addBillFiles(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const expense = await expenseService.addBillFiles(String(req.params.id), files, req.ctx);
+    res.status(200).json({ message: 'Bill attached', expense });
+  }
+
+  static async removeBillFile(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const key = String(req.query.key || '');
+    const expense = await expenseService.removeBillFile(String(req.params.id), key, req.ctx);
+    res.status(200).json({ message: 'Bill removed', expense });
+  }
+
   static async reconcile(req: Request, res: Response) {
     if (!req.ctx) throw new UnauthorizedError();
     const expense = await expenseService.reconcile(String(req.params.id), req.ctx);

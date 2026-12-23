@@ -59,6 +59,16 @@ export interface IExpenseItem {
   total: number;
 }
 
+/** A photo / PDF of the bill, kept with the expense it belongs to. */
+export interface IExpenseBillFile {
+  /** Storage key (the URL is worked out when read). */
+  key: string;
+  name: string;
+  size: number;
+  contentType: string;
+  uploadedAt: Date;
+}
+
 export interface IExpense extends BaseDocument {
   /** Short summary, e.g. "10 laptops for new sales team". Derived from the items when left blank. */
   title: string;
@@ -88,6 +98,8 @@ export interface IExpense extends BaseDocument {
   transactionId?: string;
   notes?: string;
   recordedByName?: string;
+  /** Optional scans / photos of the bill. */
+  billFiles?: IExpenseBillFile[];
   reconciled: boolean;
   reconciledAt?: Date | null;
   reconciledBy?: Types.ObjectId | null;
@@ -105,6 +117,17 @@ const itemSchema = new Schema<IExpenseItem>(
     taxableAmount: { type: Number, default: 0 },
     taxAmount: { type: Number, default: 0 },
     total: { type: Number, default: 0 },
+  },
+  { _id: false },
+);
+
+const billFileSchema = new Schema<IExpenseBillFile>(
+  {
+    key: { type: String, required: true },
+    name: { type: String, trim: true, default: 'Bill' },
+    size: { type: Number, default: 0 },
+    contentType: { type: String, default: '' },
+    uploadedAt: { type: Date, default: Date.now },
   },
   { _id: false },
 );
@@ -131,6 +154,7 @@ const expenseSchema = new Schema<IExpense>(
     transactionId: { type: String, trim: true, default: '' },
     notes: { type: String, trim: true, default: '' },
     recordedByName: { type: String, trim: true, default: '' },
+    billFiles: { type: [billFileSchema], default: [] },
     reconciled: { type: Boolean, default: false, index: true },
     reconciledAt: { type: Date, default: null },
     reconciledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },

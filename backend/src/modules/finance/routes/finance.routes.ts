@@ -9,6 +9,9 @@ import { clientController } from '../controllers/client.controller.js';
 import { uploadMany } from '../../../core/files/index.js';
 import { VENDOR_DOCUMENT_MIME_TYPES } from '../../vendors/vendor.routes.js';
 
+/** A bill is a scan / photo / PDF. */
+const EXPENSE_BILL_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+
 const router = Router();
 
 // ============================================================================
@@ -316,6 +319,14 @@ router.patch(
 router.get('/expenses', requireAuth, requirePermission('finance.view_payments'), ExpenseController.list);
 router.get('/expenses/:id', requireAuth, requirePermission('finance.view_payments'), ExpenseController.getById);
 router.post('/expenses', requireAuth, requirePermission('finance.create_payment_out'), ExpenseController.create);
+router.post(
+  '/expenses/:id/bill',
+  requireAuth,
+  requirePermission('finance.create_payment_out'),
+  uploadMany('files', 5, EXPENSE_BILL_MIME_TYPES),
+  ExpenseController.addBillFiles
+);
+router.delete('/expenses/:id/bill', requireAuth, requirePermission('finance.update_payment'), ExpenseController.removeBillFile);
 router.patch(
   '/expenses/:id/reconcile',
   requireAuth,
