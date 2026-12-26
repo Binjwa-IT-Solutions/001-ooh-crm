@@ -14,6 +14,7 @@ import type {
   CreatePartyPaymentOutPayload,
   PartyOption,
   PartyOutstanding,
+  TdsPayableReport,
   TdsPreview,
   TdsReport,
 } from './types';
@@ -155,7 +156,24 @@ export const financeApi = {
     return api.get<PartyOutstanding>(`/api/finance/payments-out/outstanding?vendorId=${encodeURIComponent(vendorId)}`);
   },
 
-  async updatePaymentOut(id: string, data: Partial<CreatePaymentOutPayload>): Promise<{ message: string; payment: PaymentOut }> {
+  /** TDS we deduct / base / bills settled for an amount paid to the vendor. */
+  async previewVendorTds(data: { vendorId: string; amount: number; paidAt?: string; tdsRate: number; tdsAmount?: number; paymentId?: string }): Promise<TdsPreview> {
+    return api.post<TdsPreview>('/api/finance/payments-out/tds-preview', data);
+  },
+
+  /** Reports → TDS Payable (TDS Payable). */
+  async getTdsPayableReport(from?: string, to?: string): Promise<TdsPayableReport> {
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return api.get<TdsPayableReport>(`/api/finance/reports/tds-payable${qs.toString() ? `?${qs}` : ''}`);
+  },
+
+  async setTdsDeposited(id: string, deposited: boolean, challan?: { challanNo: string; depositedAt?: string }): Promise<{ message: string }> {
+    return api.patch<{ message: string }>(`/api/finance/payments-out/${id}/tds-deposit`, { deposited, ...challan });
+  },
+
+  async updatePaymentOut(id: string, data: Partial<CreatePaymentOutPayload> & { tdsRate?: number; tdsAmount?: number; tdsSection?: string }): Promise<{ message: string; payment: PaymentOut }> {
     return api.patch<{ message: string; payment: PaymentOut }>(`/api/finance/payments-out/${id}`, data);
   },
 

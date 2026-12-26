@@ -9,6 +9,7 @@ const TABS = [
   { href: '/finance/reports/ledger', label: 'Ledger', icon: Landmark },
   { href: '/finance/reports/assets', label: 'Assets', icon: Briefcase },
   { href: '/finance/reports/tds', label: 'TDS', icon: Calculator },
+  { href: '/finance/reports/tds-payable', label: 'TDS Payable', icon: Calculator },
 ];
 
 /** Reports → Tax | Ledger | Assets, shown on top of every report page. */

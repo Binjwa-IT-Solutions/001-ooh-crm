@@ -6,6 +6,8 @@ import { scopedFindOne } from '../../core/scoping/index.js';
 import { Quotation, type IQuotation } from './quotations.model.js';
 import { durationLabel, lineBaseAmount } from './quotation-line.js';
 import { Lead } from '../leads/leads.model.js';
+import { Client } from '../finance/models/client.model.js';
+import { ensureLeadForParty } from '../finance/services/client.service.js';
 import { Site } from '../sites/site.model.js';
 import { createFromQuotation } from '../campaigns/campaign.service.js';
 import { toObjectId } from '../../core/db/basePlugin.js';
@@ -288,7 +290,23 @@ export class QuotationsService {
       throw new ValidationError('At least one site is required');
     }
 
-    const lead = await Lead.findOne({ _id: toObjectId(data.leadId), deletedAt: null });
+    // Finance picks a saved party (or a lead) on the invoice-style form: find its lead.
+    let leadId = data.leadId;
+    if (!leadId && data.partyId) {
+      const asLead = await Lead.exists({ _id: toObjectId(data.partyId), deletedAt: null });
+      if (asLead) {
+        leadId = data.partyId;
+      } else {
+        const party = await Client.findOne({ _id: toObjectId(data.partyId), deletedAt: null });
+        if (!party) throw new ValidationError('Selected client does not exist');
+        await ensureLeadForParty(party as never);
+        const partyLead = await Lead.findOne({ partyId: party._id, deletedAt: null }).select('_id');
+        if (!partyLead) throw new ValidationError('Could not find the client record for this party');
+        leadId = String(partyLead._id);
+      }
+    }
+    if (!leadId) throw new ValidationError('Select the client this quotation is for');
+    const lead = await Lead.findOne({ _id: toObjectId(leadId), deletedAt: null });
     if (!lead) {
       throw new ValidationError('Selected lead does not exist');
     }

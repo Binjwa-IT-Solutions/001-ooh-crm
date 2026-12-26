@@ -34,7 +34,7 @@ type PartyDoc = Pick<
  * in the Unclaimed pool (status Won) and sales users don't see it (nobody of theirs
  * owns it). Idempotent: does nothing if the party already has its lead.
  */
-async function ensureLeadForParty(party: PartyDoc): Promise<void> {
+export async function ensureLeadForParty(party: PartyDoc): Promise<void> {
   if (await Lead.exists({ partyId: party._id })) return;
   const at = party.createdAt ?? new Date();
   await Lead.create({

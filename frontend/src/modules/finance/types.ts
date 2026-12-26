@@ -89,7 +89,17 @@ export interface PaymentOut {
   allocations?: Array<{ poId: string; number: string; amount: number }>;
   /** Paise not used on any purchase invoice yet (advance to the vendor). */
   advance?: number;
-  amount: number; // integer paise
+  /** Paid to the vendor (bank), paise. */
+  amount: number;
+  /** TDS we deducted (paise); the bills are settled by amount + tdsAmount. */
+  tdsAmount?: number;
+  tdsRate?: number;
+  tdsSection?: string;
+  tdsBase?: number;
+  settled?: number;
+  tdsDeposited?: boolean;
+  tdsDepositedAt?: string | null;
+  tdsChallanNo?: string;
   paidAt: string;
   method: PaymentMethod;
   category: PaymentOutCategory;
@@ -479,10 +489,23 @@ export interface PartyOutstanding {
   advance: number;
   /** Clients only. */
   clientType?: string | null;
+  /** Vendors only. */
+  vendorType?: string | null;
   panNumber?: string;
   gstin?: string;
   suggestedTdsRate?: number;
+  suggestedTdsSection?: string;
 }
+
+/** Sections TDS is usually cut under on vendor payments (billboard / advertising business). */
+export const TDS_SECTIONS: Array<{ section: string; label: string; rate: number }> = [
+  { section: '194C', label: '194C – Contractor / advertising (Individual / HUF) 1%', rate: 1 },
+  { section: '194C', label: '194C – Contractor / advertising (Company / Firm / LLP) 2%', rate: 2 },
+  { section: '194J', label: '194J – Professional / technical fees 10%', rate: 10 },
+  { section: '194H', label: '194H – Commission / brokerage 5%', rate: 5 },
+  { section: '194I', label: '194I – Rent (land / building / site) 10%', rate: 10 },
+  { section: '194I', label: '194I – Rent (plant / machinery) 2%', rate: 2 },
+];
 
 export interface CreatePartyPaymentInPayload {
   partyKey: string;
@@ -535,4 +558,34 @@ export interface CreatePartyPaymentOutPayload {
   vendorInvoice?: string;
   transactionId?: string;
   notes?: string;
+  /** TDS we deduct: % + section, and/or the amount (paise). */
+  tdsRate?: number;
+  tdsAmount?: number;
+  tdsSection?: string;
+}
+
+export interface TdsPayableRow {
+  paymentId: string;
+  date: string;
+  vendorId: string;
+  vendorName: string;
+  pan: string;
+  gstin: string;
+  section: string;
+  invoices: string[];
+  base: number;
+  rate: number;
+  tdsAmount: number;
+  paid: number;
+  method: string;
+  transactionId: string;
+  deposited: boolean;
+  depositedAt: string | null;
+  challanNo: string;
+}
+
+export interface TdsPayableReport {
+  range: { from: string; to: string };
+  rows: TdsPayableRow[];
+  totals: { base: number; tdsAmount: number; paid: number; deposited: number; pending: number };
 }

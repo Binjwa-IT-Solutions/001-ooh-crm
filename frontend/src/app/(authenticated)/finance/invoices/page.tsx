@@ -154,8 +154,7 @@ function InvoicesManagementContent() {
   useEffect(() => {
     const action = searchParams.get('action');
     if (action === 'create-quotation' && canCreateQuotation) {
-      setEditingQuote(null);
-      setActiveCreationForm('quotation');
+      router.replace('/finance/invoices/new?type=quotation');
     } else if (action === 'create-po' && canManagePO) {
       setEditingPO(null);
       setActiveCreationForm('purchase_order');
@@ -163,7 +162,7 @@ function InvoicesManagementContent() {
       setEditingPO(null);
       setActiveCreationForm('purchase_invoice');
     }
-  }, [searchParams, canCreateQuotation, canManagePO, canManagePI]);
+  }, [searchParams, router, canCreateQuotation, canManagePO, canManagePI]);
 
   // Initial tab badge counts loader
   useEffect(() => {
@@ -692,7 +691,7 @@ function InvoicesManagementContent() {
           const meta: Record<typeof primary, { label: string; hint: string; icon: React.ReactNode }> = {
             sales: { label: 'Create Sales Invoice', hint: 'Tax Invoice for client billing & GST', icon: <FileText className="h-4 w-4 text-[#6E1D1D] flex-shrink-0" /> },
             proforma: { label: 'Create Proforma Invoice', hint: 'Estimate / Quote for approval', icon: <FileText className="h-4 w-4 text-slate-500 flex-shrink-0" /> },
-            quotation: { label: 'Create Quotation', hint: 'Sales proposal with inventory', icon: <Sparkles className="h-4 w-4 text-amber-600 flex-shrink-0" /> },
+            quotation: { label: 'Create Quotation', hint: 'Quote for the client, same screen as Proforma', icon: <Sparkles className="h-4 w-4 text-amber-600 flex-shrink-0" /> },
             purchase_order: { label: 'Create Purchase Order', hint: 'Procurement order for vendors', icon: <Building2 className="h-4 w-4 text-rose-700 flex-shrink-0" /> },
             purchase_invoice: { label: 'Create Purchase Invoice', hint: "Vendor's bill, without a PO first", icon: <FileText className="h-4 w-4 text-rose-700 flex-shrink-0" /> },
           };
@@ -700,10 +699,8 @@ function InvoicesManagementContent() {
             setCreateDropdownOpen(false);
             if (option === 'sales') router.push('/finance/invoices/new');
             else if (option === 'proforma') router.push('/finance/invoices/new?type=proforma');
-            else if (option === 'quotation') {
-              setEditingQuote(null);
-              setActiveCreationForm('quotation');
-            } else {
+            else if (option === 'quotation') router.push('/finance/invoices/new?type=quotation');
+            else {
               setEditingPO(null);
               setActiveCreationForm(option);
             }
@@ -1345,10 +1342,7 @@ function InvoicesManagementContent() {
               {canCreateQuotation && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditingQuote(null);
-                    setActiveCreationForm('quotation');
-                  }}
+                  onClick={() => router.push('/finance/invoices/new?type=quotation')}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#6E1D1D] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#581717]"
                 >
                   <Plus className="h-4 w-4" />

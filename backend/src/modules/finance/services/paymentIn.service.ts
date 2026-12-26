@@ -10,7 +10,7 @@ import type { RequestContext } from '../../../core/context.js';
 import { amountFromSearch, containsRegex, listTotals, reconciledFilter } from './listQuery.js';
 import { Invoice } from '../models/invoice.model.js';
 import { clientOutstanding, reallocateClient, resyncClientPayment } from './allocation.service.js';
-import { previewTds } from './tds.service.js';
+import { TDS_NEEDS_BILL_MSG, previewTds } from './tds.service.js';
 import type {
   CreatePaymentInInput,
   CreatePartyPaymentInInput,
@@ -234,6 +234,7 @@ export const paymentInService = {
           tdsAmount: input.tdsAmount ?? null,
         })
       : null;
+    if (tds && tds.base <= 0) throw new ValidationError(TDS_NEEDS_BILL_MSG);
 
     const created = await PaymentIn.create({
       campaignId: null,
@@ -481,6 +482,7 @@ export const paymentInService = {
           tdsAmount: input.tdsAmount ?? null,
           paymentId: String(payment._id),
         });
+        if (tds.base <= 0) throw new ValidationError(TDS_NEEDS_BILL_MSG);
         if (tds.tdsAmount !== (payment.tdsAmount || 0)) {
           payment.tdsMatched = false;
           payment.tdsMatchedAt = null;

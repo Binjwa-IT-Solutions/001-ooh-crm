@@ -426,10 +426,10 @@ export async function allVendorIds(): Promise<string[]> {
 
 // ---------- vendors ----------
 
-const poDate = (po: any) => po.purchaseInvoiceDate || po.convertedAt || po.poDate || po.createdAt;
+export const poDate = (po: any) => po.purchaseInvoiceDate || po.convertedAt || po.poDate || po.createdAt;
 
 /** Purchase invoices that are bills: issued, not cancelled, not deleted. */
-const vendorBillFilter = (vendorId: Types.ObjectId): Record<string, any> => ({
+export const vendorBillFilter = (vendorId: Types.ObjectId): Record<string, any> => ({
   vendorId,
   deletedAt: null,
   documentType: 'purchase_invoice',
@@ -461,7 +461,7 @@ export async function reallocateVendor(
       ...(allPoIds.length ? [{ partyKey: { $in: [null, ''] }, poId: { $in: allPoIds } }] : []),
     ],
   })
-    .select('amount paidAt createdAt allocations poId campaignId partyKey')
+    .select('amount tdsAmount paidAt createdAt allocations poId campaignId partyKey')
     .lean();
 
   const result = allocateFifo(
@@ -472,7 +472,8 @@ export async function reallocateVendor(
       total: Math.round((Number(b.totalAmount) || 0) * 100),
       campaignId: b.campaignId ? String(b.campaignId) : null,
     })),
-    payments.map((p) => ({ id: String(p._id), date: p.paidAt, createdAt: p.createdAt, amount: Number(p.amount) || 0 })),
+    // What settles bills is the amount paid plus the TDS we deducted.
+    payments.map((p) => ({ id: String(p._id), date: p.paidAt, createdAt: p.createdAt, amount: (Number(p.amount) || 0) + (Number(p.tdsAmount) || 0) })),
   );
 
   // Report: purchase invoices whose paid amount changes.
@@ -558,7 +559,7 @@ export async function vendorOutstanding(vendorIdInput: string): Promise<PartyOut
     PurchaseOrder.find(vendorBillFilter(vendorId))
       .select('poNumber purchaseInvoiceNumber purchaseInvoiceDate convertedAt poDate createdAt totalAmount campaignId vendorName')
       .lean(),
-    PaymentOut.find({ deletedAt: null, vendorId, partyKey: vendorKey(vendorIdInput) }).select('amount allocations').lean(),
+    PaymentOut.find({ deletedAt: null, vendorId, partyKey: vendorKey(vendorIdInput) }).select('amount tdsAmount allocations').lean(),
   ]);
   const paid = await sumPaidByBill('po', bills.map((b) => b._id));
   const rows = sortBills(
@@ -580,7 +581,7 @@ export async function vendorOutstanding(vendorIdInput: string): Promise<PartyOut
     .filter((b) => b.balance > 0)
     .map((b) => ({ ...b, date: isoOrNull(b.date as Date) }));
   const advance = payments.reduce(
-    (s, p) => s + Math.max(0, (p.amount || 0) - ((p.allocations as any[]) || []).reduce((t, a) => t + (a.amount || 0), 0)),
+    (s, p) => s + Math.max(0, (p.amount || 0) + ((p as any).tdsAmount || 0) - ((p.allocations as any[]) || []).reduce((t, a) => t + (a.amount || 0), 0)),
     0,
   );
   return {
@@ -614,7 +615,9 @@ async function advancesByKey(Model: any): Promise<Map<string, number>> {
     {
       $project: {
         partyKey: 1,
-        left: { $subtract: ['$amount', { $sum: { $ifNull: ['$allocations.amount', []] } }] },
+        left: {
+          $subtract: [{ $add: ['$amount', { $ifNull: ['$tdsAmount', 0] }] }, { $sum: { $ifNull: ['$allocations.amount', []] } }],
+        },
       },
     },
     { $group: { _id: '$partyKey', advance: { $sum: { $max: ['$left', 0] } } } },

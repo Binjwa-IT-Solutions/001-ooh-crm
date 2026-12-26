@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { solveTds, suggestedTdsRate, tdsBaseOf, type TdsBill } from './services/tds.service.js';
+import { TDS_SECTIONS, solveTds, suggestedTdsRate, suggestedVendorTds, tdsBaseOf, type TdsBill } from './services/tds.service.js';
 
 const rs = (n: number) => Math.round(n * 100); // rupees → paise
 const bill = (id: string, day: number, taxable: number, gstPct: number): TdsBill => ({
@@ -54,12 +54,22 @@ test('TDS typed by hand is used as it is', () => {
   assert.equal(r.settled, rs(118000));
 });
 
-test('money beyond every bill is an advance, taxed as if it carried 18% GST', () => {
+test('money beyond every bill is an advance and carries no TDS', () => {
   const r = solveTds({ bills: [], others: [], date: when, bank: rs(11800), ratePct: 10 });
   assert.equal(r.advance, r.settled);
-  assert.equal(r.base, Math.round(r.settled / 1.18));
+  assert.equal(r.base, 0);
+  assert.equal(r.tdsAmount, 0);
   assert.equal(r.tdsAmount, Math.round(r.base * 0.1));
   assert.equal(r.settled, rs(11800) + r.tdsAmount);
+});
+
+test('only the part that lands on a bill carries TDS; the extra is advance without TDS', () => {
+  // One bill ₹1,000 + 18% = 1,180. Bank 2,000: TDS 2% of 1,000 = 20, bill clears, the rest is advance.
+  const r = solveTds({ bills: [bill('A', 1, 1000, 18)], others: [], date: when, bank: rs(2000), ratePct: 2 });
+  assert.equal(r.tdsAmount, rs(20));
+  assert.equal(r.base, rs(1000));
+  assert.equal(r.settled, rs(2020));
+  assert.equal(r.advance, rs(2020) - rs(1180));
 });
 
 test('no TDS % means no TDS', () => {
@@ -76,4 +86,12 @@ test('default TDS % follows the client type', () => {
   assert.equal(suggestedTdsRate('Private Limited Company'), 2);
   assert.equal(suggestedTdsRate('Others'), null);
   assert.equal(suggestedTdsRate(undefined), null);
+});
+
+test('vendor TDS: 194C at 1% for individuals / proprietors, 2% for firms and companies', () => {
+  assert.deepEqual(suggestedVendorTds('Individual'), { section: '194C', rate: 1 });
+  assert.deepEqual(suggestedVendorTds('Sole Proprietorship'), { section: '194C', rate: 1 });
+  assert.deepEqual(suggestedVendorTds('Private Limited Company'), { section: '194C', rate: 2 });
+  assert.deepEqual(suggestedVendorTds(null), { section: '194C', rate: 2 });
+  assert.ok(TDS_SECTIONS.some((x) => x.section === '194J' && x.rate === 10));
 });

@@ -145,7 +145,9 @@ export interface CreateQuotationLineInput {
 }
 
 export interface CreateQuotationFormValues {
-  leadId: string;
+  leadId?: string;
+  /** Finance: a saved party or lead picked on the invoice-style form. */
+  partyId?: string;
   clientName?: string;
   clientContactPerson?: string;
   clientEmail?: string;

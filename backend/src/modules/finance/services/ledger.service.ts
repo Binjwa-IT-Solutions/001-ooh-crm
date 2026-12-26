@@ -241,6 +241,19 @@ export function buildLedger(src: LedgerSource): Map<string, PartyAcc> {
       credit: 0,
       counted: true,
     });
+    // TDS we cut: also clears what we owe the vendor, shown as its own line.
+    if (Number(pay.tdsAmount) > 0) {
+      party(vendorKey(pay.vendorId), 'vendor', v?.name ?? '', v?.gstin ?? '').entries.push({
+        id: `${String(pay._id)}-tds`,
+        date: istDay(pay.paidAt),
+        particulars: `TDS deducted by us${pay.tdsSection ? ` u/s ${pay.tdsSection}` : ''}${pay.tdsRate ? ` @ ${pay.tdsRate}%` : ''} (TDS Payable)`,
+        vchType: 'TDS',
+        vchNo: `TDS-${String(pay._id).slice(-6).toUpperCase()}`,
+        debit: rupees(Number(pay.tdsAmount) || 0),
+        credit: 0,
+        counted: true,
+      });
+    }
   }
 
   for (const p of parties.values()) {
@@ -307,7 +320,7 @@ async function loadSource(): Promise<LedgerSource> {
     PurchaseOrder.find({ deletedAt: null, status: { $ne: 'Cancelled' } })
       .select('documentType poNumber purchaseInvoiceNumber purchaseInvoiceDate vendorInvoiceNumber poDate convertedAt createdAt vendorId vendorName vendorGstin totalAmount')
       .lean(),
-    PaymentOut.find({ deletedAt: null }).select('vendorId amount paidAt method transactionId vendorInvoice partyKey allocations').lean(),
+    PaymentOut.find({ deletedAt: null }).select('vendorId amount tdsAmount tdsRate tdsSection paidAt method transactionId vendorInvoice partyKey allocations').lean(),
   ]);
   const paymentsIn = await PaymentIn.find({ deletedAt: null })
     .select('invoiceId clientId amount tdsAmount tdsRate receivedAt method transactionId partyKey partyName allocations')

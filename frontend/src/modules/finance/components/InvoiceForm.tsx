@@ -34,6 +34,7 @@ import { api } from '@/shared/api/client';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { addDaysToDate, paymentTermsDays } from '../payment-terms';
 import { DEFAULT_PLACE_OF_SUPPLY, placeOfSupplyFromGstin } from '@/shared/company';
+import { quotationsApi } from '@/modules/quotations/api';
 
 interface LineItemState {
   name: string;
@@ -58,10 +59,13 @@ interface InvoiceFormProps {
   initialInvoice?: Invoice;
   defaultType?: InvoiceType;
   isEdit?: boolean;
+  /** Same screen as the Proforma Invoice, but it saves a Quotation (Finance → Invoices → Quotations). */
+  quotationMode?: boolean;
 }
 
 
-export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isEdit = false }: InvoiceFormProps) {
+export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isEdit = false, quotationMode = false }: InvoiceFormProps) {
+  const isQuote = quotationMode && !isEdit;
   const router = useRouter();
   const { hasPermission } = useAuth();
   // The Operations Manager (finance.create_proforma) may make Proforma Invoices only.
@@ -70,7 +74,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
 
   // Invoice basic info
   const [type, setType] = useState<InvoiceType>(
-    initialInvoice?.type || (proformaOnly ? 'proforma' : defaultType)
+    initialInvoice?.type || (isQuote || proformaOnly ? 'proforma' : defaultType)
   );
   const [invoicePrefix, setInvoicePrefix] = useState(
     initialInvoice?.invoicePrefix || (proformaOnly || defaultType === 'proforma' ? 'PI-TEST' : 'INV-TEST')
@@ -112,7 +116,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
   );
   /** The selected party's payment terms text (for the hint), and its day count when it has one. */
   const [partyTerms, setPartyTerms] = useState<{ text: string; days: number | null } | null>(null);
-  const defaultDueDays = type === 'proforma' ? 7 : 15;
+  const defaultDueDays = isQuote ? 30 : type === 'proforma' ? 7 : 15;
   const dueDays = partyTerms?.days ?? defaultDueDays;
   const autoDueDate = addDaysToDate(invoiceDate, dueDays);
   const dueDate = dueDateTyped ?? autoDueDate;
@@ -588,10 +592,71 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
       return;
     }
 
+    if (isQuote) {
+      if (!partyId) {
+        setError('Select the client (saved party or lead) this quotation is for.');
+        return;
+      }
+      if (Number(discountRupees) || Number(additionalChargesRupees) || Number(tcsRupees)) {
+        setError('Bill-level discount, additional charges and TCS are not used on a quotation. Use the line discount instead.');
+        return;
+      }
+    }
+
     setSaving(true);
     setError(null);
 
     try {
+      if (isQuote) {
+        await quotationsApi.create({
+          partyId: partyId!,
+          clientName: partyName.trim(),
+          clientContactPerson: contactPerson || undefined,
+          clientEmail: contactEmail || undefined,
+          clientPhone: contactMobile || undefined,
+          clientGstin: gstin || undefined,
+          clientAddress: billingAddress || undefined,
+          clientState: placeOfSupply || undefined,
+          isInterState: items.some((i) => i.taxType === 'IGST'),
+          notes: notes || undefined,
+          terms: termsAndConditions
+            .split('\n')
+            .map((t) => t.trim())
+            .filter(Boolean),
+          bankDetails: { bankName, accountNumber, ifscCode: ifsc, branch, accountName: accountHolderName },
+          validUntil: new Date(dueDate).toISOString(),
+          sites: items.map((i) => {
+            const qty = Number(i.quantity) || 1;
+            const s = i.site;
+            if (s) {
+              const h = s.sizeHeight.trim();
+              const l = s.sizeLength.trim();
+              return {
+                description: s.description.trim(),
+                siteDescription: s.siteDescription?.trim() || undefined,
+                size: h || l ? `${h || '?'} x ${l || '?'} ft` : undefined,
+                rate: Number(s.rate) || 0,
+                days: Number(s.days) || undefined,
+                startDate: s.hasCustomDates && s.startDate ? s.startDate : undefined,
+                endDate: s.hasCustomDates && s.endDate ? s.endDate : undefined,
+                discountPercent: s.discountPercent || 0,
+                taxPercent: s.taxPercent ?? 18,
+              };
+            }
+            const gross = (Number(i.rateRupees) || 0) * qty;
+            const disc = Number(i.discountRupees) || 0;
+            return {
+              description: i.name.trim(),
+              siteDescription: i.description.trim() || undefined,
+              rate: gross,
+              discountPercent: gross > 0 ? Math.min(100, Math.round((disc / gross) * 10000) / 100) : 0,
+              taxPercent: i.taxPercent === '' ? 0 : Math.max(0, Math.min(100, Number(i.taxPercent) || 0)),
+            };
+          }),
+        });
+        router.push('/finance/invoices?tab=quotations');
+        return;
+      }
       const payload = {
         type,
         invoicePrefix,
@@ -655,8 +720,9 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
 
   // View-only users (Operations Executive), and proforma-only users on a Sales Invoice,
   // can't use this form; the API would refuse the save anyway.
-  const formBlocked =
-    !canCreateParty || (proformaOnly && (initialInvoice?.type ?? type) !== 'proforma');
+  const formBlocked = isQuote
+    ? !hasPermission('quotations.create')
+    : !canCreateParty || (proformaOnly && (initialInvoice?.type ?? type) !== 'proforma');
   if (formBlocked) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-900">
@@ -692,17 +758,17 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
           </button>
           <div>
             <h1 className="text-xl font-bold text-slate-900">
-              {isEdit ? `Edit ${type === 'proforma' ? 'Proforma' : 'Sales'} Invoice` : `Create ${type === 'proforma' ? 'Proforma' : 'Sales'} Invoice`}
+              {isQuote ? 'Create Quotation' : isEdit ? `Edit ${type === 'proforma' ? 'Proforma' : 'Sales'} Invoice` : `Create ${type === 'proforma' ? 'Proforma' : 'Sales'} Invoice`}
             </h1>
             <p className="text-xs text-slate-500">
-              {type === 'proforma' ? 'Draft quotation / proforma billing document' : 'Tax-compliant sales invoice & GST billing'}
+              {isQuote ? 'Quotation for the client, with sites, rates and GST' : type === 'proforma' ? 'Draft quotation / proforma billing document' : 'Tax-compliant sales invoice & GST billing'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           {/* Type Toggle (not for proforma-only users) */}
-          {!isEdit && !proformaOnly && (
+          {!isEdit && !proformaOnly && !isQuote && (
             <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
               <button
                 type="button"
@@ -737,7 +803,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
             className="inline-flex items-center gap-2 rounded-lg bg-[#6E1D1D] px-5 py-2 text-xs font-semibold text-white shadow hover:bg-[#581717] focus:ring-2 focus:ring-[#6E1D1D]/50 transition-all disabled:opacity-50"
           >
             <CheckCircle className="h-4 w-4" />
-            {saving ? 'Saving...' : isEdit ? 'Save Changes' : 'Save Invoice'}
+            {saving ? 'Saving...' : isEdit ? 'Save Changes' : isQuote ? 'Save Quotation' : 'Save Invoice'}
           </button>
         </div>
       </div>
@@ -921,14 +987,26 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <FileText className="h-4 w-4 text-[#6E1D1D]" />
-              Invoice Details
+              {isQuote ? 'Quotation Details' : 'Invoice Details'}
             </h2>
             <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-[#F8E6E6] text-[#6E1D1D]">
-              {type === 'proforma' ? 'Proforma' : 'Tax Invoice'}
+              {isQuote ? 'Quotation' : type === 'proforma' ? 'Proforma' : 'Tax Invoice'}
             </span>
           </div>
 
           <div className="space-y-3">
+            {isQuote ? (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Quotation Number</label>
+                <input
+                  type="text"
+                  readOnly
+                  value=""
+                  placeholder="[Auto Generated]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 outline-none bg-slate-50 font-mono"
+                />
+              </div>
+            ) : (
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Prefix</label>
@@ -950,9 +1028,10 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
                 />
               </div>
             </div>
+            )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Invoice Date</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">{isQuote ? 'Quotation Date' : 'Invoice Date'}</label>
               <input
                 type="date"
                 required
@@ -963,7 +1042,7 @@ export function InvoiceForm({ initialInvoice, defaultType = 'sales_invoice', isE
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Due Date</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">{isQuote ? 'Valid Until' : 'Due Date'}</label>
               <input
                 type="date"
                 required

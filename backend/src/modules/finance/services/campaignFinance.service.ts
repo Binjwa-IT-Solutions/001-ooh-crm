@@ -616,14 +616,15 @@ export const campaignFinanceService = {
     for (const e of expenses) {
       // Part of the payment not applied to any purchase invoice is a vendor advance.
       const hasAllocations = (e.allocations?.length ?? 0) > 0;
+      const settled = (e.amount || 0) + (e.tdsAmount || 0);
       const applied = hasAllocations
         ? e.allocations!.reduce((s, a) => s + (a.amount || 0), 0)
         : e.partyKey
           ? 0
-          : e.amount || 0;
-      const adv = Math.min(e.amount || 0, Math.max(0, (e.amount || 0) - applied));
+          : settled;
+      const adv = Math.min(settled, Math.max(0, settled - applied));
       advance += adv;
-      const amt = (e.amount || 0) - adv;
+      const amt = settled - adv;
       switch (e.category) {
         case 'media_cost':
           media += amt;

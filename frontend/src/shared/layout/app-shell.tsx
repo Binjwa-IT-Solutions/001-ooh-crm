@@ -144,7 +144,7 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: FileBarChart,
         permission: 'finance.view_reports',
         roles: ['admin', 'superadmin', 'manager', 'finance'],
-        activeFor: ['/finance/reports/ledger', '/finance/reports/assets', '/finance/reports/tds'],
+        activeFor: ['/finance/reports/ledger', '/finance/reports/assets', '/finance/reports/tds', '/finance/reports/tds-payable'],
       },
       {
         href: '/finance/invoices',
@@ -171,6 +171,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/employees', label: 'Employees', icon: EmployeesNavIcon, permission: 'employees.view' },
       { href: '/candidates', label: 'Interviews', icon: InterviewsNavIcon, permission: 'candidates.view' },
+      { href: '/hr/atr', label: 'ATR', icon: ClipboardCheck, permission: 'hr_atr.self', roles: ['admin', 'superadmin', 'manager', 'hr'] },
       { href: '/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.self' },
       { href: '/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.self' },
       { href: '/hr/salary', label: 'Salary Management', icon: CreditCard, permission: 'salary.view' },
