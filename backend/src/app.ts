@@ -145,6 +145,9 @@ app.use('/api/candidates', candidateRoutes);
 import hrAtrRoutes from './modules/hr-atr/hr-atr.routes.js';
 app.use('/api/hr-atr', hrAtrRoutes);
 
+import financeAtrRoutes from './modules/finance-atr/finance-atr.routes.js';
+app.use('/api/finance-atr', financeAtrRoutes);
+
 import marketingRoutes from './modules/marketing/marketing.routes.js';
 app.use('/api/marketing', marketingRoutes);
 

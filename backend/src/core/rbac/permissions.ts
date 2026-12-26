@@ -180,6 +180,8 @@ export const PERMISSIONS = [
   'candidates.manage',
   // HR ATR: the HR team's own daily work record (Admin / GM see everyone's).
   'hr_atr.self',
+  // Finance ATR: the Finance team's own daily work record (Admin / GM see everyone's).
+  'finance_atr.self',
 
   // Employee Salary & Payroll
   'salary.view',
@@ -325,6 +327,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'payroll.create',
     'payroll.process',
     'payroll.payslip',
+    'finance_atr.self',
   ],
 
   hr: [

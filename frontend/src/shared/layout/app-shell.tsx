@@ -137,6 +137,7 @@ export const NAV_GROUPS: NavGroup[] = [
         roles: ['admin', 'superadmin', 'manager', 'finance'],
       },
       { href: '/finance/profit-dashboard', label: 'Profit Dashboard', icon: TrendingUp, permission: 'finance.view_leadership_reports' },
+      { href: '/finance/atr', label: 'Finance ATR', icon: ClipboardCheck, permission: 'finance_atr.self', roles: ['admin', 'superadmin', 'manager', 'finance'] },
       {
         // Tax (GSTR-1 / B2B / B2CS / GSTR-2), Ledger and Assets are tabs; the item is active on all.
         href: '/finance/reports/tax',
