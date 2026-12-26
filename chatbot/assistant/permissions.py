@@ -57,6 +57,7 @@ ROLE_PERMISSIONS = {
         "vendors.view",
         "campaigns.view",
         "finance.view", "finance.manage", "finance.bank_details",
+        "finance_atr.self",
         "employees.self",
         "attendance.self",
         "leave.self"
