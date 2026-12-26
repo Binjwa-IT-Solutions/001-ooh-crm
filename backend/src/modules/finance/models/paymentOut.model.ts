@@ -36,8 +36,24 @@ export interface IPaymentOut extends BaseDocument {
   partyKey?: string | null;
   /** Purchase invoices this payment pays, oldest first. amount − Σ allocations = advance. */
   allocations?: IPaymentOutAllocation[];
-  /** Amount in integer paise (e.g. ₹30,000.00 = 3000000) */
+  /** Amount paid to the vendor (bank), in integer paise (e.g. ₹30,000.00 = 3000000) */
   amount: number;
+  /**
+   * TDS we deducted before paying the vendor (paise). The bills are settled by
+   * `amount + tdsAmount`; the TDS is a payable we deposit with the government.
+   */
+  tdsAmount?: number;
+  tdsRate?: number;
+  /** Section the TDS was cut under, e.g. "194C". */
+  tdsSection?: string;
+  /** Taxable value (GST left out) the TDS was worked on, paise. */
+  tdsBase?: number;
+  /** Finance ticked this TDS as deposited with the government. */
+  tdsDeposited?: boolean;
+  tdsDepositedAt?: Date | null;
+  /** Challan (CIN / BSR + serial) the TDS was deposited with. */
+  tdsChallanNo?: string;
+  tdsDepositedBy?: Types.ObjectId | null;
   paidAt: Date;
   method: PaymentOutMethod;
   category: PaymentOutCategory;
@@ -95,6 +111,14 @@ const paymentOutSchema = new Schema<IPaymentOut>(
       required: true,
       min: 1,
     },
+    tdsAmount: { type: Number, default: 0, min: 0 },
+    tdsRate: { type: Number, default: 0, min: 0, max: 100 },
+    tdsSection: { type: String, trim: true, default: '', maxlength: 40 },
+    tdsBase: { type: Number, default: 0, min: 0 },
+    tdsDeposited: { type: Boolean, default: false },
+    tdsDepositedAt: { type: Date, default: null },
+    tdsChallanNo: { type: String, trim: true, default: '', maxlength: 60 },
+    tdsDepositedBy: { type: Schema.Types.ObjectId, ref: 'Employee', default: null },
     paidAt: {
       type: Date,
       required: true,

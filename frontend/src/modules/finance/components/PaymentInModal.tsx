@@ -304,7 +304,7 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
           <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3">
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
               <input type="checkbox" checked={tdsOn} onChange={(e) => setTdsOn(e.target.checked)} disabled={!party} />
-              TDS deducted by party
+              TDS deducted by client
               <span className="font-normal text-slate-500">(kept as TDS Receivable for 26AS / AIS)</span>
             </label>
             {tdsOn && (
@@ -383,7 +383,12 @@ export function PaymentInModal({ isOpen, onClose, onSuccess, invoiceId, payment 
                     <dd className="font-semibold font-mono text-emerald-700">{formatPaiseAmount(settledPaise)}</dd>
                   </div>
                 </dl>
-                <p className="text-[11px] text-slate-500">TDS is on the amount without GST. Balance reduces by bank received + TDS.</p>
+                {livePreview && livePreview.base <= 0 && (
+                  <p className="rounded-md border border-amber-300 bg-amber-100/60 p-2 text-[11px] font-semibold text-amber-800">
+                    No open bill to apply TDS on. TDS is only on bills, so untick it or record this as an advance without TDS.
+                  </p>
+                )}
+                <p className="text-[11px] text-slate-500">TDS is on the amount without GST. Only on bills (no TDS on advance). Balance reduces by bank received + TDS.</p>
                 {outstanding && <AllocationPreview bills={outstanding.bills} amount={settledPaise} />}
               </div>
             )}

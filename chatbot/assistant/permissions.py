@@ -67,7 +67,8 @@ ROLE_PERMISSIONS = {
         "attendance.self", "attendance.view_team",
         "leave.self", "leave.manage",
         "reports.view",
-        "candidates.view", "candidates.manage"
+        "candidates.view", "candidates.manage",
+        "hr_atr.self"
     ],
     "employee": [
         "tasks.view",

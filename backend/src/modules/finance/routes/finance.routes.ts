@@ -257,6 +257,20 @@ router.post(
   FinanceController.createPartyPaymentOut
 );
 
+router.post(
+  '/payments-out/tds-preview',
+  requireAuth,
+  requirePermission('finance.create_payment_out'),
+  FinanceController.previewVendorTds
+);
+
+router.patch(
+  '/payments-out/:id/tds-deposit',
+  requireAuth,
+  requirePermission('finance.reconcile_payment'),
+  FinanceController.setTdsDeposited
+);
+
 router.get(
   '/payments-out/parties',
   requireAuth,
@@ -408,6 +422,14 @@ router.get(
   requireAuth,
   requirePermission('finance.view_reports'),
   FinanceController.getTdsReport
+);
+
+// Reports → TDS Payable: TDS we deducted on vendor payments
+router.get(
+  '/reports/tds-payable',
+  requireAuth,
+  requirePermission('finance.view_reports'),
+  FinanceController.getTdsPayableReport
 );
 
 // Reports → Ledger: ?from=&to= optional (all time when left out)

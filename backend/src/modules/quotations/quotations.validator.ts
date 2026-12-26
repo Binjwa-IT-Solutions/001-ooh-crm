@@ -46,7 +46,9 @@ export const quotationLineSchema = z.object({
 });
 
 export const createQuotationSchema = z.object({
-  leadId: objectId,
+  /** The lead the quotation is for. Finance sends `partyId` instead (a saved party or a lead). */
+  leadId: objectId.optional(),
+  partyId: objectId.optional(),
   clientName: z.string().trim().min(1).optional(),
   clientContactPerson: z.string().trim().optional(),
   clientEmail: z.string().trim().email('Invalid email').optional().or(z.literal('')),
@@ -73,9 +75,12 @@ export const createQuotationSchema = z.object({
   hideSignature: z.boolean().optional(),
   validUntil: z.coerce.date().optional(),
   sites: z.array(quotationLineSchema).min(1, 'At least one site is required'),
+}).refine((q) => Boolean(q.leadId || q.partyId), {
+  message: 'Select the client this quotation is for',
+  path: ['leadId'],
 });
 
-export const updateQuotationSchema = createQuotationSchema.partial();
+export const updateQuotationSchema = createQuotationSchema.innerType().partial();
 
 export const listQuotationsSchema = z.object({
   page: z.coerce.number().min(1).default(1),

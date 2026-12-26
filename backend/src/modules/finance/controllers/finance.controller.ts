@@ -13,6 +13,7 @@ import {
   createPaymentOutSchema,
   createPartyPaymentInSchema,
   tdsPreviewSchema,
+  vendorTdsPreviewSchema,
   createPartyPaymentOutSchema,
   updatePaymentOutSchema,
   listPaymentsOutQuerySchema,
@@ -25,7 +26,15 @@ import {
 import { UnauthorizedError, ValidationError } from '../../../core/errors/index.js';
 import { gstReportsService, type GstRange } from '../services/gstReports.service.js';
 import { ledgerService, type LedgerRange } from '../services/ledger.service.js';
-import { partyTaxInfo, previewTds, tdsReport } from '../services/tds.service.js';
+import {
+  TDS_SECTIONS,
+  partyTaxInfo,
+  previewTds,
+  previewVendorTds,
+  tdsPayableReport,
+  tdsReport,
+  vendorTaxInfo,
+} from '../services/tds.service.js';
 import {
   clientOutstanding,
   listClientParties,
@@ -113,6 +122,41 @@ export class FinanceController {
     res.status(200).json({ tdsAmount: r.tdsAmount, base: r.base, settled: r.settled, advance: r.advance, parts: r.parts });
   }
 
+  /** Vendor payment → TDS deducted by us: TDS, taxable base and settled amount. */
+  static async previewVendorTds(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const input = vendorTdsPreviewSchema.parse(req.body);
+    const r = await previewVendorTds({
+      vendorId: input.vendorId,
+      amount: input.amount,
+      paidAt: input.paidAt ?? new Date(),
+      tdsRate: input.tdsRate,
+      tdsAmount: input.tdsAmount ?? null,
+      paymentId: input.paymentId,
+    });
+    res.status(200).json({ tdsAmount: r.tdsAmount, base: r.base, settled: r.settled, advance: r.advance });
+  }
+
+  /** Reports → TDS Payable: TDS we deducted on vendor payments. */
+  static async getTdsPayableReport(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    res.status(200).json(await tdsPayableReport(gstRange(req.query)));
+  }
+
+  /** Tick / untick "deposited with the government" on a vendor payment's TDS. */
+  static async setTdsDeposited(req: Request, res: Response) {
+    if (!req.ctx) throw new UnauthorizedError();
+    const deposited = req.body?.deposited === true;
+    const challanNo = typeof req.body?.challanNo === 'string' ? req.body.challanNo : '';
+    const rawDate = req.body?.depositedAt;
+    const depositedAt = rawDate && !Number.isNaN(Date.parse(String(rawDate))) ? new Date(String(rawDate)) : null;
+    const payment = await paymentOutService.setTdsDeposited(String(req.params.id), deposited, req.ctx, {
+      challanNo,
+      depositedAt,
+    });
+    res.status(200).json({ message: deposited ? 'Marked as deposited' : 'Deposit mark removed', payment });
+  }
+
   /** Reports → TDS: TDS deducted by clients, with the 26AS match state. */
   static async getTdsReport(req: Request, res: Response) {
     if (!req.ctx) throw new UnauthorizedError();
@@ -193,7 +237,7 @@ export class FinanceController {
     if (!req.ctx) throw new UnauthorizedError();
     const vendorId = String(req.query.vendorId ?? '');
     if (!Types.ObjectId.isValid(vendorId)) throw new ValidationError('Select the vendor');
-    res.status(200).json(await vendorOutstanding(vendorId));
+    res.status(200).json({ ...(await vendorOutstanding(vendorId)), ...(await vendorTaxInfo(vendorId)), tdsSections: TDS_SECTIONS });
   }
 
   static async listPaymentsOut(req: Request, res: Response) {

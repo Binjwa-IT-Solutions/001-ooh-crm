@@ -11,6 +11,7 @@ import type { RequestContext } from '../../../core/context.js';
 import { amountFromSearch, containsRegex, listTotals, reconciledFilter } from './listQuery.js';
 import { PurchaseOrder } from '../../purchase-orders/purchase-order.model.js';
 import { reallocateVendor, resyncVendorPayment } from './allocation.service.js';
+import { TDS_NEEDS_BILL_MSG, previewVendorTds } from './tds.service.js';
 import type {
   CreatePaymentOutInput,
   CreatePartyPaymentOutInput,
@@ -39,7 +40,17 @@ export interface PaymentOutDto {
   allocations: Array<{ poId: string; number: string; amount: number }>;
   /** Paise not used on any purchase invoice yet (advance to the vendor). */
   advance: number;
+  /** Paid to the vendor (bank). */
   amount: number;
+  /** TDS we deducted (paise); bills are settled by amount + tdsAmount. */
+  tdsAmount: number;
+  tdsRate: number;
+  tdsSection: string;
+  tdsBase: number;
+  settled: number;
+  tdsDeposited: boolean;
+  tdsDepositedAt?: string | null;
+  tdsChallanNo: string;
   paidAt: string;
   method: string;
   category: string;
@@ -132,8 +143,16 @@ function toPaymentOutDto(doc: IPaymentOut): PaymentOutDto {
     poId: doc.poId ? String((doc.poId as any)?._id || doc.poId) : null,
     partyKey: doc.partyKey || null,
     allocations,
-    advance: doc.partyKey ? Math.max(0, (doc.amount || 0) - allocatedTotal) : 0,
+    advance: doc.partyKey ? Math.max(0, (doc.amount || 0) + (doc.tdsAmount || 0) - allocatedTotal) : 0,
     amount: doc.amount,
+    tdsAmount: doc.tdsAmount || 0,
+    tdsRate: doc.tdsRate || 0,
+    tdsSection: doc.tdsSection || '',
+    tdsBase: doc.tdsBase || 0,
+    settled: (doc.amount || 0) + (doc.tdsAmount || 0),
+    tdsDeposited: Boolean(doc.tdsDeposited),
+    tdsDepositedAt: iso(doc.tdsDepositedAt),
+    tdsChallanNo: doc.tdsChallanNo || '',
     paidAt: (iso(doc.paidAt) || new Date().toISOString()) as string,
     method: doc.method,
     category: doc.category,
@@ -198,6 +217,18 @@ export const paymentOutService = {
     const vendor = await Vendor.findById(vendorId);
     if (!vendor) throw new NotFoundError('Vendor not found');
 
+    const wantsTds = (input.tdsRate ?? 0) > 0 || (input.tdsAmount ?? 0) > 0;
+    const tds = wantsTds
+      ? await previewVendorTds({
+          vendorId: String(vendorId),
+          amount: input.amount,
+          paidAt: input.paidAt,
+          tdsRate: input.tdsRate ?? 0,
+          tdsAmount: input.tdsAmount ?? null,
+        })
+      : null;
+    if (tds && tds.base <= 0) throw new ValidationError(TDS_NEEDS_BILL_MSG);
+
     const isCash = input.method === 'cash';
     const created = await PaymentOut.create({
       campaignId: null,
@@ -206,6 +237,10 @@ export const paymentOutService = {
       partyKey: `v:${String(vendorId)}`,
       allocations: [],
       amount: input.amount,
+      tdsAmount: tds?.tdsAmount ?? 0,
+      tdsRate: tds ? input.tdsRate ?? 0 : 0,
+      tdsSection: tds ? input.tdsSection || '' : '',
+      tdsBase: tds?.base ?? 0,
       paidAt: input.paidAt,
       method: input.method,
       category: input.category || 'media_cost',
@@ -427,6 +462,38 @@ export const paymentOutService = {
 
     if (input.amount !== undefined) payment.amount = input.amount;
     if (input.paidAt !== undefined) payment.paidAt = new Date(input.paidAt);
+    if (payment.partyKey && (input.tdsRate !== undefined || input.tdsAmount !== undefined || input.amount !== undefined)) {
+      const rate = input.tdsRate ?? payment.tdsRate ?? 0;
+      const wantsTds = rate > 0 || (input.tdsAmount ?? 0) > 0;
+      if (wantsTds) {
+        const tds = await previewVendorTds({
+          vendorId: String(payment.vendorId),
+          amount: payment.amount,
+          paidAt: payment.paidAt,
+          tdsRate: rate,
+          tdsAmount: input.tdsAmount ?? null,
+          paymentId: String(payment._id),
+        });
+        if (tds.base <= 0) throw new ValidationError(TDS_NEEDS_BILL_MSG);
+        if (tds.tdsAmount !== (payment.tdsAmount || 0)) {
+          payment.tdsDeposited = false;
+          payment.tdsDepositedAt = null;
+          payment.tdsDepositedBy = null;
+        }
+        payment.tdsAmount = tds.tdsAmount;
+        payment.tdsRate = rate;
+        payment.tdsBase = tds.base;
+        if (input.tdsSection !== undefined) payment.tdsSection = input.tdsSection;
+      } else if (input.tdsRate !== undefined || input.tdsAmount !== undefined) {
+        payment.tdsAmount = 0;
+        payment.tdsRate = 0;
+        payment.tdsSection = '';
+        payment.tdsBase = 0;
+        payment.tdsDeposited = false;
+        payment.tdsDepositedAt = null;
+        payment.tdsDepositedBy = null;
+      }
+    }
     if (input.method !== undefined) {
       payment.method = input.method;
       if (input.method === 'cash') {
@@ -446,6 +513,27 @@ export const paymentOutService = {
     // A party payment: spread it again over the vendor's purchase invoices.
     await resyncVendorPayment(payment);
 
+    return loadPaymentOutDto(payment._id);
+  },
+
+  /** Tick / untick "TDS deposited with the government" on a vendor payment. */
+  async setTdsDeposited(
+    id: string,
+    deposited: boolean,
+    ctx: RequestContext,
+    challan?: { challanNo?: string; depositedAt?: Date | null },
+  ): Promise<PaymentOutDto> {
+    if (!Types.ObjectId.isValid(id)) throw new NotFoundError('Payment not found');
+    const payment = await PaymentOut.findOne({ _id: toObjectId(id), deletedAt: null });
+    if (!payment) throw new NotFoundError('Payment not found');
+    if (!(payment.tdsAmount && payment.tdsAmount > 0)) throw new ValidationError('This payment has no TDS');
+    const challanNo = (challan?.challanNo ?? '').trim();
+    if (deposited && !challanNo) throw new ValidationError('Enter the challan number');
+    payment.tdsDeposited = deposited;
+    payment.tdsDepositedAt = deposited ? challan?.depositedAt ?? new Date() : null;
+    payment.tdsChallanNo = deposited ? challanNo.slice(0, 60) : '';
+    payment.tdsDepositedBy = deposited ? await recorderEmployeeId(ctx) : null;
+    await payment.save();
     return loadPaymentOutDto(payment._id);
   },
 

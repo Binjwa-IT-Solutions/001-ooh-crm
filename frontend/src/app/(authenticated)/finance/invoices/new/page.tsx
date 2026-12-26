@@ -7,9 +7,11 @@ import { InvoiceForm } from '@/modules/finance/components/InvoiceForm';
 function NewInvoiceContent() {
   const searchParams = useSearchParams();
   const typeParam = searchParams.get('type');
-  const defaultType = typeParam === 'proforma' ? 'proforma' : 'sales_invoice';
+  // ?type=quotation: the Proforma screen, saving a Quotation.
+  const quotationMode = typeParam === 'quotation';
+  const defaultType = typeParam === 'proforma' || quotationMode ? 'proforma' : 'sales_invoice';
 
-  return <InvoiceForm defaultType={defaultType} isEdit={false} />;
+  return <InvoiceForm defaultType={defaultType} isEdit={false} quotationMode={quotationMode} />;
 }
 
 export default function NewInvoicePage() {

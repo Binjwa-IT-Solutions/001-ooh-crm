@@ -88,6 +88,16 @@ export const updatePaymentInSchema = z.object({
 export type UpdatePaymentInInput = z.input<typeof updatePaymentInSchema>;
 
 /** Form preview: what TDS / settled amount a bank amount and TDS % come to. */
+export const vendorTdsPreviewSchema = z.object({
+  vendorId: objectIdSchema,
+  amount: z.coerce.number().int().min(0),
+  paidAt: dateCoerceSchema.optional(),
+  tdsRate: z.coerce.number().min(0).max(100).default(0),
+  tdsAmount: z.coerce.number().int().min(0).optional(),
+  /** The payment being edited. */
+  paymentId: z.string().trim().optional(),
+});
+
 export const tdsPreviewSchema = z.object({
   partyKey: clientPartyKeySchema,
   amount: z.coerce.number().int().min(0),
@@ -157,6 +167,10 @@ export const createPartyPaymentOutSchema = z.object({
   transactionId: z.string().trim().optional(),
   notes: z.string().trim().optional(),
   attachments: z.array(z.string().trim()).optional().default([]),
+  /** TDS we deduct: % (and section), or the amount in paise typed by hand. */
+  tdsRate: z.coerce.number().min(0).max(100).optional(),
+  tdsAmount: z.coerce.number().int().min(0).optional(),
+  tdsSection: z.string().trim().max(40).optional(),
 });
 
 export type CreatePartyPaymentOutInput = z.infer<typeof createPartyPaymentOutSchema>;
@@ -170,6 +184,9 @@ export const updatePaymentOutSchema = z.object({
   transactionId: z.string().trim().optional(),
   notes: z.string().trim().optional(),
   attachments: z.array(z.string().trim()).optional(),
+  tdsRate: z.coerce.number().min(0).max(100).optional(),
+  tdsAmount: z.coerce.number().int().min(0).optional(),
+  tdsSection: z.string().trim().max(40).optional(),
 });
 
 export type UpdatePaymentOutInput = z.input<typeof updatePaymentOutSchema>;
