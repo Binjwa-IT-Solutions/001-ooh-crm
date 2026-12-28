@@ -113,6 +113,10 @@ export interface PaginatedInvoices {
   totalAmount: number;
   totalReceived: number;
   totalBalance: number;
+  /** Every live invoice of this type, whatever the filters (for the tab badge). */
+  typeTotal: number;
+  /** Invoices the summary cards add up (search / party / dates, any status). */
+  cardCount: number;
   page: number;
   pageSize: number;
   totalPages: number;
@@ -508,7 +512,11 @@ export const invoiceService = {
       filter.type = query.type;
     }
 
-    if (query.status && query.status !== 'all') {
+    if (query.status === 'outstanding') {
+      // Issued invoices that still have money due (drafts and cancelled ones are not receivable).
+      filter.status = { $nin: ['Draft', 'Cancelled'] };
+      filter.balanceAmount = { $gt: 0 };
+    } else if (query.status && query.status !== 'all') {
       filter.status = query.status;
     }
 
@@ -535,11 +543,16 @@ export const invoiceService = {
       if (query.endDate) filter.invoiceDate.$lte = new Date(query.endDate);
     }
 
+    // The summary cards follow search / party / dates, but not the status filter: picking a
+    // status narrows the list, it must not change the totals above it.
+    const cardFilter: Record<string, any> = { ...filter };
+    delete cardFilter.status;
+    delete cardFilter.balanceAmount;
+
     const page = Math.max(1, query.page || 1);
     const pageSize = Math.min(100, Math.max(1, query.pageSize || 20));
     const skip = (page - 1) * pageSize;
-
-    const [docs, total, aggregates] = await Promise.all([
+    const [docs, total, aggregates, typeTotal, cardCount] = await Promise.all([
       Invoice.find(filter)
         .populate('createdBy', 'fullName name email workEmail')
         .populate('campaignId', 'campaignCode name')
@@ -549,16 +562,21 @@ export const invoiceService = {
         .lean(),
       Invoice.countDocuments(filter),
       Invoice.aggregate([
-        { $match: filter },
+        { $match: cardFilter },
         {
           $group: {
             _id: null,
             totalAmount: { $sum: '$totalAmount' },
             totalReceived: { $sum: '$amountReceived' },
-            totalBalance: { $sum: '$balanceAmount' },
+            // Money still due: drafts and cancelled invoices are not receivable.
+            totalBalance: {
+              $sum: { $cond: [{ $in: ['$status', ['Draft', 'Cancelled']] }, 0, '$balanceAmount'] },
+            },
           },
         },
       ]),
+      Invoice.countDocuments({ isDeleted: false, ...(query.type ? { type: query.type } : {}) }),
+      Invoice.countDocuments(cardFilter),
     ]);
 
     const totals = aggregates[0] || { totalAmount: 0, totalReceived: 0, totalBalance: 0 };
@@ -570,6 +588,8 @@ export const invoiceService = {
       totalAmount: totals.totalAmount,
       totalReceived: totals.totalReceived,
       totalBalance: totals.totalBalance,
+      typeTotal,
+      cardCount,
       page,
       pageSize,
       totalPages: Math.ceil(total / pageSize) || 1,

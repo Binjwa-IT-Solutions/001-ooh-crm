@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { RequireAuth } from '@/shared/auth/require-auth';
+import { downloadXlsx } from '@/shared/xlsx';
 import {
   FileText,
   Plus,
@@ -125,7 +126,8 @@ function InvoicesManagementContent() {
   // Filter & Pagination state
   // ?search= (e.g. from Exceptions → overdue invoice) pre-fills the search box.
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'all');
+  const [exporting, setExporting] = useState(false);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -280,6 +282,73 @@ function InvoicesManagementContent() {
     router.replace(`/finance/invoices?${params.toString()}`);
   };
 
+  /** Excel of the invoices on screen: same tab, status filter and search, every page (not only this one). */
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const type = activeTab === 'proforma' ? 'proforma' : 'sales_invoice';
+      const rows: Invoice[] = [];
+      for (let p = 1; p <= 200; p++) {
+        const res = await invoicesApi.getInvoices({
+          type,
+          status: statusFilter,
+          search: search.trim() || undefined,
+          page: p,
+          pageSize: 100,
+        });
+        rows.push(...((res.invoices || []) as Invoice[]));
+        if (p >= (res.totalPages || 1)) break;
+      }
+      const sales = activeTab === 'sales';
+      const rs = (paise: number) => (paise || 0) / 100;
+      const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-GB') : '');
+      const head = [
+        '#', 'Date', 'Invoice Number', 'Party Name', 'GSTIN', 'Due Date', 'Taxable Value', 'GST', 'Total Amount',
+        ...(sales ? ['Received', 'Balance'] : []), 'Status',
+      ];
+      const money = (v: number) => ({ v, s: 'money' as const });
+      const body = rows.map((inv, i) => [
+        i + 1, day(inv.invoiceDate), inv.invoiceNumber, inv.partyName, inv.gstin || '', day(inv.dueDate),
+        money(rs(inv.taxableAmount)), money(rs(inv.taxAmount)), money(rs(inv.totalAmount)),
+        ...(sales ? [money(rs(inv.amountReceived)), money(rs(inv.balanceAmount))] : []), inv.status,
+      ]);
+      const sum = (f: (i: Invoice) => number) => ({ v: rs(rows.reduce((t, i) => t + (f(i) || 0), 0)), s: 'moneyBold' as const });
+      const total = [
+        { v: 'Total', s: 'bold' as const }, '', '', '', '', '', sum((i) => i.taxableAmount), sum((i) => i.taxAmount), sum((i) => i.totalAmount),
+        ...(sales ? [sum((i) => i.amountReceived), sum((i) => i.balanceAmount)] : []), '',
+      ];
+      const filters = [
+        statusFilter !== 'all' ? `Status: ${statusFilter === 'outstanding' ? 'Outstanding Balance' : statusFilter}` : null,
+        search.trim() ? `Search: ${search.trim()}` : null,
+      ].filter(Boolean);
+      // The file name says which filter it holds, so exports can be told apart.
+      const slug = (t: string) => t.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+      const nameParts = [
+        sales ? 'sales_invoices' : 'proforma_invoices',
+        statusFilter !== 'all' ? slug(statusFilter === 'outstanding' ? 'outstanding-balance' : statusFilter) : 'all',
+        search.trim() ? `search-${slug(search)}` : '',
+        new Date().toISOString().slice(0, 10),
+      ].filter(Boolean);
+      downloadXlsx(nameParts.join('_'), [
+        {
+          name: sales ? 'Sales Invoices' : 'Proforma Invoices',
+          widths: [5, 12, 18, 34, 18, 12, 15, 13, 15, ...(sales ? [15, 15] : []), 14],
+          rows: [
+            [{ v: sales ? 'Sales Invoices' : 'Proforma Invoices', s: 'title' }],
+            [{ v: `${rows.length} invoices${filters.length ? ` · ${filters.join(' · ')}` : ' · all'}`, s: 'muted' }],
+            head.map((h) => ({ v: h, s: 'header' as const })),
+            ...body,
+            total,
+          ],
+        },
+      ]);
+    } catch (err) {
+      alert(err instanceof Error ? `Could not export: ${err.message}` : 'Could not export the invoices.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const fetchInvoices = useCallback(async () => {
     setLoading(true);
     try {
@@ -297,14 +366,15 @@ function InvoicesManagementContent() {
         totalAmount: res.totalAmount || 0,
         totalReceived: res.totalReceived || 0,
         totalBalance: res.totalBalance || 0,
-        total: res.total || 0,
+        // The cards and the tab badge don't move with the status filter.
+        total: res.cardCount ?? res.total ?? 0,
       });
       setTotalPages(res.totalPages || 1);
 
       if (activeTab === 'sales') {
-        setSalesCount(res.total || 0);
+        setSalesCount(res.typeTotal ?? res.total ?? 0);
       } else if (activeTab === 'proforma') {
-        setProformaCount(res.total || 0);
+        setProformaCount(res.typeTotal ?? res.total ?? 0);
       }
     } catch (err) {
       console.error('Failed to load invoices:', err);
@@ -677,6 +747,21 @@ function InvoicesManagementContent() {
           </p>
         </div>
 
+        <div className="flex items-center gap-2">
+        {/* Excel export of what the filters show (Sales / Proforma tabs) */}
+        {(activeTab === 'sales' || activeTab === 'proforma') && (
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={exporting}
+            title="Download the filtered invoices as an Excel file"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+          >
+            <Download className="h-4 w-4 text-emerald-600" />
+            {exporting ? 'Exporting…' : 'Export Excel'}
+          </button>
+        )}
+
         {/* Create Document Split/Dropdown Button */}
         {hasAnyCreationPermission && (() => {
           // The main button creates the active tab's document when the user may; the
@@ -756,6 +841,7 @@ function InvoicesManagementContent() {
             </div>
           );
         })()}
+        </div>
       </div>
 
       {/* Tabs Navigation */}
@@ -1075,6 +1161,7 @@ function InvoicesManagementContent() {
             <option value="all">All Statuses</option>
             {activeTab === 'sales' ? (
               <>
+                <option value="outstanding">Outstanding Balance</option>
                 <option value="Draft">Draft</option>
                 <option value="Sent">Sent</option>
                 <option value="Partially Paid">Partially Paid</option>

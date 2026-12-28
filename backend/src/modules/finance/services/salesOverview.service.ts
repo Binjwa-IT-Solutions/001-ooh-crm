@@ -130,7 +130,7 @@ export const salesOverviewService = {
       Invoice.find(filter)
         .select('partyName partyId campaignId totalAmount amountReceived balanceAmount dueDate status')
         .lean(),
-      Invoice.find({ isDeleted: false, type: 'sales_invoice', status: { $ne: 'Cancelled' }, invoiceDate: { $gte: trendStart, $lte: now } })
+      Invoice.find({ isDeleted: false, type: 'sales_invoice', status: { $nin: ['Cancelled', 'Draft'] }, invoiceDate: { $gte: trendStart, $lte: now } })
         .select('invoiceDate totalAmount')
         .lean(),
       Invoice.find({ isDeleted: false, type: 'sales_invoice' }).distinct('_id'),
@@ -163,9 +163,9 @@ export const salesOverviewService = {
     const byState = new Map<InvoicePayState, { count: number; billed: number; toCollect: number }>(
       (Object.keys(STATE_LABELS) as InvoicePayState[]).map((k) => [k, { count: 0, billed: 0, toCollect: 0 }]),
     );
-    const live = invoices.filter((i) => i.status !== 'Cancelled');
+    const live = invoices.filter((i) => i.status !== 'Cancelled' && i.status !== 'Draft');
 
-    for (const inv of invoices) received += inv.amountReceived || 0;
+    for (const inv of live) received += inv.amountReceived || 0;
     for (const inv of live) {
       const total = inv.totalAmount || 0;
       const got = inv.amountReceived || 0;

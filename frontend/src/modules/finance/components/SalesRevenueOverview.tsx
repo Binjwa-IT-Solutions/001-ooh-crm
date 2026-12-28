@@ -44,6 +44,7 @@ export function SalesSummaryCards({ overview }: { overview: SalesOverview | null
       iconBox: 'bg-blue-50 text-[#4361EE]',
       icon: <FileText className="h-4 w-4" />,
       extra: null as React.ReactNode,
+      href: undefined as string | undefined,
     },
     {
       label: 'Money Received',
@@ -54,6 +55,7 @@ export function SalesSummaryCards({ overview }: { overview: SalesOverview | null
       iconBox: 'bg-emerald-50 text-[#06D6A0]',
       icon: <CheckCircle className="h-4 w-4" />,
       extra: null,
+      href: undefined,
     },
     {
       label: 'Still to Collect',
@@ -63,6 +65,7 @@ export function SalesSummaryCards({ overview }: { overview: SalesOverview | null
       accent: 'border-l-[#F77F00]',
       iconBox: 'bg-amber-50 text-[#F77F00]',
       icon: <Clock className="h-4 w-4" />,
+      href: '/finance/invoices?status=outstanding',
       extra:
         o && o.overdue > 0 ? (
           <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-red-600">
@@ -79,6 +82,7 @@ export function SalesSummaryCards({ overview }: { overview: SalesOverview | null
       accent: 'border-l-indigo-600',
       iconBox: 'bg-indigo-50 text-indigo-600',
       icon: <span className="text-xs font-bold">%</span>,
+      href: undefined,
       extra: (
         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
           <div
@@ -92,8 +96,10 @@ export function SalesSummaryCards({ overview }: { overview: SalesOverview | null
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {cards.map((c) => (
-        <div key={c.label} className={`rounded-xl border border-gray-100 border-l-4 bg-white p-5 shadow-xs ${c.accent}`}>
+      {cards.map((c) => {
+        const cls = `rounded-xl border border-gray-100 border-l-4 bg-white p-5 shadow-xs ${c.accent}`;
+        const body = (
+          <>
           <div className="mb-2 flex items-center justify-between text-gray-500">
             <span className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wider">
               {c.label}
@@ -110,8 +116,23 @@ export function SalesSummaryCards({ overview }: { overview: SalesOverview | null
           )}
           <p className="mt-1.5 text-xs text-gray-500">{c.hint}</p>
           {c.extra}
-        </div>
-      ))}
+          </>
+        );
+        return c.href ? (
+          <Link
+            key={c.label}
+            href={c.href}
+            title="Click to see these invoices"
+            className={`${cls} block cursor-pointer transition-shadow hover:shadow-md`}
+          >
+            {body}
+          </Link>
+        ) : (
+          <div key={c.label} className={cls}>
+            {body}
+          </div>
+        );
+      })}
     </div>
   );
 }
