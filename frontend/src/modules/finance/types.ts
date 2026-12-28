@@ -371,6 +371,10 @@ export interface PaginatedInvoices {
   totalAmount: number;
   totalReceived: number;
   totalBalance: number;
+  /** Every live invoice of this type, whatever the filters (tab badge). */
+  typeTotal?: number;
+  /** Invoices the summary cards add up (any status). */
+  cardCount?: number;
   page: number;
   pageSize: number;
   totalPages: number;
